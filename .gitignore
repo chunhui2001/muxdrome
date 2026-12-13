@@ -1,0 +1,16 @@
+/target/
+**/*.rs.bk
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Apple credentials / signing material — never commit
+*.p12
+*.pem
+*.mobileprovision
+*.cer
+*.certSigningRequest
+pairing/*.plist
+anisette-cache/
+credentials.json

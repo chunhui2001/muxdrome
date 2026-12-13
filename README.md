@@ -1,0 +1,51 @@
+# muxdrome
+
+用 Rust 实现的 iOS / Apple Silicon 侧载工具（Sideloadly 类替代方案）。
+
+目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
+
+> 状态：文档与空脚手架就绪，实现尚未开始。
+
+## 文档索引
+
+| 文档 | 内容 |
+|------|------|
+| [docs/01-background.md](docs/01-background.md) | 问题背景、为何自研、与 Sideloadly 的关系 |
+| [docs/02-architecture.md](docs/02-architecture.md) | 模块划分与数据流 |
+| [docs/03-open-source.md](docs/03-open-source.md) | 可复用的开源库与参考实现 |
+| [docs/04-apple-limits.md](docs/04-apple-limits.md) | 免费/付费账号限制与合规边界 |
+| [docs/05-roadmap.md](docs/05-roadmap.md) | MVP → 完整功能路线图 |
+| [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
+
+## 快速原则
+
+1. **优先复用开源**：签名 / 门户 / 设备通信不要从零协议堆砌（见 `03-open-source.md`）。
+2. **先 CLI，后 GUI**：clap 打通「签 + 装」，再考虑 egui / Tauri。
+3. **不逆向 Sideloadly**：闭源兼容性差时，对照 Impactor / isideload / sideport 修协议更稳。
+4. **密钥不进仓库**：Apple ID、p12、配对文件只放本机钥匙串或 gitignore 路径。
+
+## 仓库结构（预期）
+
+```text
+muxdrome/
+├── Cargo.toml          # workspace
+├── crates/
+│   └── cli/            # 命令行入口（脚手架）
+├── docs/               # 背景与设计文档
+└── README.md
+```
+
+后续可拆：`auth`、`portal`、`resign`、`device`、`refresh` 等 crate。
+
+## 开发
+
+```bash
+cargo check -p muxdrome-cli
+```
+
+## 相关上游
+
+- [isideload](https://github.com/nab138/isideload) — Apple ID 侧载库  
+- [idevice](https://github.com/jkcoxson/idevice) — 设备协议  
+- [Impactor](https://github.com/claration/Impactor) — 完整侧载应用参考  
+- [sideport](https://github.com/van1dalgrr-arch/sideport) — 终端侧载参考  

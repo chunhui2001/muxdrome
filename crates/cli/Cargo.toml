@@ -1,0 +1,15 @@
+[package]
+name = "muxdrome-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for signing and installing IPAs with an Apple ID (scaffold)"
+
+[[bin]]
+name = "muxdrome"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true

@@ -1,0 +1,90 @@
+# 架构
+
+## 总览
+
+侧载工具复刻的是 **Xcode 免费/付费开发者安装流程**，而不是「破解安装」：
+
+```text
+IPA (unsigned / foreign-signed)
+        │
+        ▼
+┌───────────────┐
+│ 1. Auth       │  Apple ID + 2FA + Anisette
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│ 2. Portal     │  注册设备 / 证书 / App ID / 描述文件
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│ 3. Transform  │  （可选）改名、Bundle ID、去插件、注入
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│ 4. Resign     │  codesign + entitlements + embed profile
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│ 5. Install    │  usbmuxd → lockdown → AFC → installation_proxy
+└───────────────┘
+```
+
+## 模块建议（crate 边界）
+
+| 模块 | 职责 | 建议依赖 |
+|------|------|----------|
+| `auth` | Apple ID 登录、会话、Anisette 数据源 | 参考 isideload |
+| `portal` | Developer Services：证书、App ID、profile、设备 UDID | 同 isideload |
+| `ipa` | 解压 / 改 Info.plist / 重打包 | zip、plist |
+| `resign` | 代码签名、entitlements | apple-codesign 系 |
+| `device` | 列设备、配对、上传、安装、日志 | idevice |
+| `refresh` | 到期前重签重装（守护进程或 cron） | 组合上述模块 |
+| `cli` | 用户入口 | clap |
+
+第一阶段可全部放在 `crates/cli`，稳定后再拆。
+
+## 关键数据流
+
+```text
+install(ipa_path, apple_id):
+  session  = auth.login(apple_id)
+  team     = portal.ensure_team(session)
+  device   = device.pick_connected()
+  portal.register_device(udid)
+  cert     = portal.ensure_development_cert()   # 私钥本地保管
+  app_id   = portal.ensure_app_id(bundle_id)
+  profile  = portal.fetch_profile(app_id, cert, devices)
+  bundle   = ipa.prepare(ipa_path, overrides?)
+  signed   = resign.sign(bundle, cert, profile)
+  device.install(signed)
+```
+
+## Anisette
+
+免费开发者登录通常需要 **Anisette**（类 Xcode 的设备证明数据）。常见做法：
+
+- 本机提供（依赖本机 Apple 相关组件 / 服务）
+- 自建或第三方 Anisette 服务器（可控性与隐私需自行权衡）
+
+实现时把 Anisette 做成可插拔后端，避免写死单一来源。
+
+## 配置与密钥存放
+
+| 数据 | 建议位置 |
+|------|----------|
+| Apple ID 会话 / 密码 | macOS Keychain（或用户明确选择的加密存储） |
+| 开发证书私钥 / p12 | 本机专用目录 + gitignore；可导出给 SideStore 类工具 |
+| 设备配对文件 | 系统已有配对；AltStore 风格配对文件按需生成 |
+| CLI 配置 | `~/.config/muxdrome/config.toml` |
+
+## 错误模型
+
+对用户暴露可行动的错误，而不是原始 HTTP：
+
+- 2FA 需要验证码
+- 证书数量达上限（是否撤销旧证书需确认）
+- 本周 App ID 额度用尽
+- 设备未信任 / 未配对
+- 安装被 iOS 版本或 entitlements 拒绝
+
+日志分级：`user`（默认）/ `debug`（协议细节，可脱敏）。
