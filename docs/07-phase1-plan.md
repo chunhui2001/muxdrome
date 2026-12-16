@@ -29,7 +29,7 @@
 ## 建议测试环境
 
 - macOS，本机 `usbmuxd` 可用。
-- 一台已「信任此电脑」、已开开发者模式的 iPhone。
+- 一台已「信任此电脑」的 iPhone 或 iPad。`devices` 不要求开发者模式。安装并冷启动进启动页之前，要在 iOS 16 / iPadOS 16 及以后打开：设置 → 隐私与安全性 → 开发者模式，然后按提示重启并确认。
 - 一个备用 Apple ID。
 - 一份自有流水线的 unsigned IPA。负向测试可以另用损坏文件，不要用无权安装的包。
 
@@ -91,24 +91,43 @@ anisette_url = "https://anisette.example"
 
 ## 迭代 3 — `muxdrome devices`
 
+状态：列出 USB 真机、无设备、`usbmuxd` 不可达，锁屏和亮屏下列出同一台 USB 设备，以及拔线后的两种结果，已在本机核对（2026-12-17）。未打开无线显示时拔线回到无设备；打开无线后拔线，同一台以 `network` 列出。关闭开发者模式尚未核对。
+
 用 `idevice` 连接本机 `usbmuxd`，列出设备。每台打出 UDID、连接类型（USB / 网络）、usbmuxd 设备号。
+
+iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后，应和其他 USB 真机一样列出 UDID、`USB` 和 usbmuxd 设备号。锁屏时通常也能看到。模拟器不经过 `usbmuxd`，`devicectl list devices` 里 Reality 为 `simulated` 的设备不会出现；本机只有模拟器时，日志仍是无设备。
+
+列出设备不需要开发者模式。插上并解锁就能看到 UDID；「信任此电脑」是为了后面的安装。安装并打开开发证书签过的 App 才需要开发者模式：iOS 16 / iPadOS 16 及以后，在设置 → 隐私与安全性 → 开发者模式中打开，重启后再确认一次。
+
+不插线也可以被列出来。先用数据线配对并点过「信任此电脑」，再打开无线显示，拔线后和这台电脑在同一个 Wi-Fi。
+
+访达里打开无线显示：
+
+1. 左侧「位置」里点这台设备。左边没有时，打开「访达 → 设置 → 边栏」，勾选「CD、DVD 和 iOS 设备」。
+2. 在「通用」页最下面勾选「在 Wi-Fi 上显示此 iPhone」或「在 Wi-Fi 上显示此 iPad」。
+3. 勾上后先不要拔线，等访达同步完。
+
+也可以用 Xcode：菜单 Window → Devices and Simulators，选中这台设备，勾选 Connect via network。
+
+然后再拔线。这时日志里的连接类型是 `network`，不是 `USB`。本阶段的 `install` 仍要求恰好一台 USB 设备，Wi-Fi 安装留在 Phase 2。没有打开无线显示时，拔线后应回到无设备。
 
 无设备：退出码 0，日志说明当前没有设备。`usbmuxd` 连不上：退出码非 0，说明检查线缆和「信任此电脑」，不把底层栈当成给用户的主消息。
 
 ### 验收清单
 
-- [ ] `devices` 不再返回 “not implemented”。
-- [ ] 不插手机时退出码 0，且有明确的「无设备」日志。
-- [ ] 插入一台 USB iPhone 时，UDID 与 `idevice_id -l`（或“访达”里该设备）一致。
-- [ ] `usbmuxd` 不可达时，错误说明下一步，而不是只剩传输层报错。
+- [x] `devices` 不再返回 “not implemented”。
+- [x] 不插真机时退出码 0，且有明确的「无设备」日志。只有模拟器时同样如此。
+- [x] 插入一台 USB iPhone 或 iPad 时，UDID 与 `idevice_id -l`（或“访达”里该设备）一致。本次与 `devicectl` 中同一台 iPad 的 UDID 一致。开发者模式关闭时也必须能列出：这一条尚未单独复核。
+- [x] 已打开「在 Wi-Fi 上显示」并拔线后，同一台设备以 `network` 列出。未打开时，拔线后为无设备。本阶段不通过 Wi-Fi 安装。
+- [x] `usbmuxd` 不可达时，错误说明下一步，而不是只剩传输层报错。默认日志要求检查线缆和「信任此电脑」；`RUST_LOG=debug` 才出现底层 `No such file or directory`。
 
 ### 功能测试点
 
-1. 不插设备运行 `make run-release ARGS="devices"`。
-2. USB 连接一台已信任手机，对比系统列出的 UDID。
-3. 拔线后立刻再运行，回到「无设备」。
-4. 锁屏和亮屏各列一次，两次都能看到同一台 USB 设备。
-5. 日志行包含 `muxdrome::crates/cli/...:行号`。
+1. 通过。不插真机时 `make run-release ARGS="devices"` 退出码 0，日志为 `no devices connected`。当时 `devicectl` 里只有模拟器。
+2. 通过。USB 连接的 iPad，日志为 `udid … connection USB usbmuxd 1`，UDID 与 `devicectl` 一致。开发者模式是否关闭未单独复核。
+3. 通过。未打开无线显示时拔线回到无设备；打开无线后拔线为 `udid … connection network usbmuxd 2`，与 USB 时是同一台。
+4. 通过。锁屏和亮屏各列一次，看到的是同一台 USB 设备。
+5. 通过。日志行包含 `muxdrome::crates/cli/src/main.rs:行号`。
 
 ---
 

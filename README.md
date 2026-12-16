@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 进行中。迭代 2 已完成：配置放在 `$MUXDROME_HOME`（默认 `~/.config/muxdrome/`），`doctor` 报告路径和邮箱。
+> 状态：Phase 1 进行中。迭代 3：`devices` 已能经 `usbmuxd` 列出 USB 真机。锁屏和亮屏看到的是同一台；未开无线显示时拔线回到无设备，打开无线后拔线为 `network`。关闭开发者模式尚未核对。
 
 ## 文档索引
 

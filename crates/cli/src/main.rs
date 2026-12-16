@@ -2,6 +2,7 @@
 //! See docs/07-phase1-plan.md.
 
 mod config;
+mod devices;
 mod logging;
 
 use anyhow::{anyhow, bail, Result};
@@ -21,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// List connected iOS devices (not implemented yet)
+    /// List devices connected through usbmuxd
     Devices,
     /// Sign and install an IPA (not implemented yet)
     Install {
@@ -40,8 +41,6 @@ async fn main() -> Result<()> {
     logging::init();
     // Before clap, so a bad init fails every command the same way.
     init_isideload()?;
-    // Names the pinned usbmuxd API. No device connection in this iteration.
-    let _ = std::any::type_name::<idevice::usbmuxd::UsbmuxdConnection>();
 
     let cli = Cli::parse();
     match cli.command {
@@ -51,9 +50,7 @@ async fn main() -> Result<()> {
             log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
             config::doctor_report()
         }
-        Commands::Devices => {
-            bail!("not implemented yet — see docs/05-roadmap.md Phase 1")
-        }
+        Commands::Devices => report_devices().await,
         Commands::Install { ipa, udid } => {
             let _ = udid;
             if !ipa.exists() {
@@ -69,4 +66,29 @@ async fn main() -> Result<()> {
 
 fn init_isideload() -> Result<()> {
     isideload::init().map_err(|err| anyhow!("isideload init failed: {err}"))
+}
+
+async fn report_devices() -> Result<()> {
+    match devices::list().await {
+        Ok(devices) if devices.is_empty() => {
+            log::info!("no devices connected");
+            Ok(())
+        }
+        Ok(devices) => {
+            for device in devices {
+                log::info!(
+                    "udid {} connection {} usbmuxd {}",
+                    device.udid,
+                    device.connection,
+                    device.device_id
+                );
+            }
+            Ok(())
+        }
+        Err(err) => {
+            log::error!("{}", err.message);
+            log::debug!("usbmuxd: {}", err.detail);
+            bail!("{}", err.message);
+        }
+    }
 }
