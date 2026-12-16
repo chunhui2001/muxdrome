@@ -10,6 +10,8 @@
 
 验收标准：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。
 
+迭代拆分、每步验收清单和功能测试点见 [07-phase1-plan.md](07-phase1-plan.md)。
+
 - [ ] 接入 `isideload::init` + minimal 示例等价流程
 - [ ] `muxdrome devices` 列出已连接设备
 - [ ] `muxdrome install <ipa>`：登录 → 门户 → 重签 → 安装
