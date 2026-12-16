@@ -14,5 +14,11 @@ license = "MIT"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
+# idevice breaks its API on every 0.1.x until 0.2. Keep this on the same
+# release isideload uses, with defaults off so its aws-lc backend stays off
+# (isideload selects ring). usbmuxd is the device transport for later steps.
+idevice = { version = "=0.1.68", default-features = false, features = ["usbmuxd"] }
+# install is also a default feature; name it so the sideload path stays on.
+isideload = { version = "=0.6.4", features = ["install"] }
 log = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

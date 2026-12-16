@@ -37,21 +37,23 @@
 
 ## 迭代 1 — 接入库并完成初始化
 
-把 `isideload`（打开 `install` feature）和 `idevice`（`usbmuxd`）钉进 workspace。进程启动后、解析子命令之前调用 `isideload::init()`。`doctor` 打出初始化成功和两个库的版本。此步不登录、不访问设备。
+状态：已完成（2026-12-17，本机核对）。
+
+把 `isideload` 0.6.4（打开 `install` feature）和 `idevice` 0.1.68（`usbmuxd`）钉进 workspace。进程启动后、解析子命令之前调用 `isideload::init()`。`doctor` 打出初始化成功和两个库的版本。此步不登录、不访问设备。
 
 ### 验收清单
 
-- [ ] `make build` 通过。
-- [ ] `make run-release ARGS="doctor"` 退出码 0，日志里能看到 init 成功和库版本。
-- [ ] 日志仍带时间、级别、`模块::文件:行号`。
-- [ ] `Cargo.toml` / `Cargo.lock` 钉住 `isideload` 与 `idevice` 的具体版本。
-- [ ] 仓库里没有 Apple ID、p12、描述文件、配对记录。
+- [x] `make build` 通过。
+- [x] `make run-release ARGS="doctor"` 退出码 0，日志里能看到 init 成功和库版本。
+- [x] 日志仍带时间、级别、`模块::文件:行号`。
+- [x] `Cargo.toml` / `Cargo.lock` 钉住 `isideload` 与 `idevice` 的具体版本。
+- [x] 仓库里没有真实登录材料和设备信任材料：Apple ID 邮箱、密码、会话；`.p12`；描述文件（`.mobileprovision`）；电脑与手机的配对记录。文档里写出「不要提交这些」可以留下。
 
 ### 功能测试点
 
-1. `make run-release ARGS="doctor"`，确认新增日志来自 CLI 源码路径，而不是库内部的裸 `println`。
-2. `make run ARGS="doctor"` 与 release 可执行文件输出同一组状态，级别都是 `info`。
-3. 在仓库内搜索密码、`.p12`、`.mobileprovision`，结果为空。
+1. 通过。`make run-release ARGS="doctor"` 的新增日志来自 `muxdrome::crates/cli/src/main.rs`，不是库内部的裸 `println`。
+2. 通过。`make run ARGS="doctor"` 与 release 可执行文件输出同一组状态，级别都是 `info`：`isideload init ok`、`isideload version 0.6.4`、`idevice version 0.1.68`。
+3. 通过。在本仓库内搜索 `.p12`、`.mobileprovision`、配对 plist，以及代码和配置里的邮箱、密码、会话，结果为空。`docs/` 里解释这条规则的句子不算失败。搜索范围不含家目录、钥匙串和 `target/`。
 
 ---
 

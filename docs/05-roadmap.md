@@ -1,12 +1,12 @@
 # 路线图
 
-## Phase 0 — 文档与仓库（当前）
+## Phase 0 — 文档与仓库
 
 - [x] 建立仓库与脚手架
 - [x] 背景 / 架构 / 开源 / 限制 / 未签名 IPA 衔接文档
 - [x] Cargo workspace + 空 CLI 脚手架
 
-## Phase 1 — MVP CLI（签 + 装）
+## Phase 1 — MVP CLI（签 + 装）（当前）
 
 验收标准：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。
 
@@ -52,3 +52,4 @@
 |------|--------|
 | 2026-12-13 | 仓库与背景文档建立 |
 | 2026-12-13 | 定名 muxdrome；文档去产品耦合 |
+| 2026-12-17 | Phase 1 迭代 1：钉住 isideload 0.6.4 与 idevice 0.1.68，启动时 init，doctor 打出版本 |

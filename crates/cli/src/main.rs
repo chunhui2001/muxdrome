@@ -1,9 +1,9 @@
-//! Scaffold only — install/sign logic lands in later phases.
-//! See docs/05-roadmap.md.
+//! CLI entry. Sign and install land in later Phase 1 iterations.
+//! See docs/07-phase1-plan.md.
 
 mod logging;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -30,19 +30,24 @@ enum Commands {
         #[arg(long)]
         udid: Option<String>,
     },
-    /// Log project status / doc pointers
+    /// Report init status and pinned library versions
     Doctor,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     logging::init();
+    // Before clap, so a bad init fails every command the same way.
+    init_isideload()?;
+    // Names the pinned usbmuxd API. No device connection in this iteration.
+    let _ = std::any::type_name::<idevice::usbmuxd::UsbmuxdConnection>();
+
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => {
-            log::info!("muxdrome scaffold OK");
-            log::info!("docs: ./docs/");
-            log::info!("next: Phase 1 — wire isideload + idevice (see docs/05-roadmap.md)");
+            log::info!("isideload init ok");
+            log::info!("isideload version {}", env!("MUXDROME_ISIDELOAD_VERSION"));
+            log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
             Ok(())
         }
         Commands::Devices => {
@@ -59,4 +64,8 @@ async fn main() -> Result<()> {
             )
         }
     }
+}
+
+fn init_isideload() -> Result<()> {
+    isideload::init().map_err(|err| anyhow!("isideload init failed: {err}"))
 }

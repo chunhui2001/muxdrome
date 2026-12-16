@@ -49,10 +49,14 @@ package: ## 发布构建并打包二进制
 	@echo "packed $(ARCHIVE)"
 	@cat $(ARCHIVE).sha256
 
-run: ## 调试构建并运行（make run ARGS="doctor"）
+## 调试构建并运行
+# make run ARGS="doctor"
+run:
 	$(CARGO) run -p $(PACKAGE) -- $(ARGS)
 
-run-release: ## 构建并运行 release 可执行文件（make run-release ARGS="doctor"）
+## 构建并运行 release 可执行文件
+# make run-release ARGS="doctor"
+run-release:
 	$(CARGO) build --release -p $(PACKAGE)
 	./$(RELEASE_BIN) $(ARGS)
 

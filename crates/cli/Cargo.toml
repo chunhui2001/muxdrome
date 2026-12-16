@@ -3,7 +3,7 @@ name = "muxdrome-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "CLI for signing and installing IPAs with an Apple ID (scaffold)"
+description = "CLI for signing and installing IPAs with an Apple ID"
 
 [[bin]]
 name = "muxdrome"
@@ -13,5 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 env_logger.workspace = true
+idevice.workspace = true
+isideload.workspace = true
 log.workspace = true
 tokio.workspace = true
