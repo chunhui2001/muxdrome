@@ -53,3 +53,4 @@
 | 2026-12-13 | 仓库与背景文档建立 |
 | 2026-12-13 | 定名 muxdrome；文档去产品耦合 |
 | 2026-12-17 | Phase 1 迭代 1：钉住 isideload 0.6.4 与 idevice 0.1.68，启动时 init，doctor 打出版本 |
+| 2026-12-17 | Phase 1 迭代 2：本地配置目录 `$MUXDROME_HOME`，doctor 报告路径和邮箱 |

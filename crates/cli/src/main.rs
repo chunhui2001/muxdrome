@@ -1,6 +1,7 @@
 //! CLI entry. Sign and install land in later Phase 1 iterations.
 //! See docs/07-phase1-plan.md.
 
+mod config;
 mod logging;
 
 use anyhow::{anyhow, bail, Result};
@@ -30,7 +31,7 @@ enum Commands {
         #[arg(long)]
         udid: Option<String>,
     },
-    /// Report init status and pinned library versions
+    /// Report init status, library versions, and local config
     Doctor,
 }
 
@@ -48,7 +49,7 @@ async fn main() -> Result<()> {
             log::info!("isideload init ok");
             log::info!("isideload version {}", env!("MUXDROME_ISIDELOAD_VERSION"));
             log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
-            Ok(())
+            config::doctor_report()
         }
         Commands::Devices => {
             bail!("not implemented yet — see docs/05-roadmap.md Phase 1")

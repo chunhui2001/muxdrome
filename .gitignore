@@ -6,6 +6,9 @@
 .env.*
 !.env.example
 
+# Real config lives in $MUXDROME_HOME, never in the repo.
+/config.toml
+
 # Apple credentials / signing material — never commit
 *.p12
 *.pem

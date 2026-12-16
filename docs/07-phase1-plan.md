@@ -59,6 +59,8 @@
 
 ## 迭代 2 — 本地配置目录
 
+状态：已完成（2026-12-17，本机核对）。
+
 约定配置根目录：`$MUXDROME_HOME`，未设置时为 `~/.config/muxdrome/`。
 
 `config.toml` 只放非秘密项：
@@ -73,17 +75,17 @@ anisette_url = "https://anisette.example"
 
 ### 验收清单
 
-- [ ] 没有配置文件时，`doctor` 仍成功，并写明应创建的路径和字段。
-- [ ] `MUXDROME_HOME` 指向临时目录时，不读写用户真实家目录。
-- [ ] 非法 toml 或未知 `anisette` 值：退出码非 0，日志指出哪一项不对。
-- [ ] 示例配置不含密码、cookie、机器密钥、p12。
+- [x] 没有配置文件时，`doctor` 仍成功，并写明应创建的路径和字段。
+- [x] `MUXDROME_HOME` 指向临时目录时，不读写用户真实家目录。
+- [x] 非法 toml 或未知 `anisette` 值：退出码非 0，日志指出哪一项不对。
+- [x] 示例配置没有密码、cookie、机器密钥或 p12 的值。注释可以说明密码在终端输入。
 
 ### 功能测试点
 
-1. 临时空目录作为 `MUXDROME_HOME`，运行 `doctor`。
-2. 写入只有 `apple_id` 的合法配置，再运行 `doctor`，日志里出现该邮箱。
-3. 把 `anisette` 改成 `nope`，确认失败信息点名这个字段。
-4. 检查临时目录，确认没有被写入口令或证书。
+1. 通过。临时空目录作为 `MUXDROME_HOME` 时，`doctor` 退出码 0。日志给出 `config.toml` 路径，并用 `👉 You need to create <path> ...` 写明要自己创建，以及字段 `apple_id, anisette, anisette_url`。程序不写这个文件。
+2. 通过。只有 `apple_id` 的合法配置会在日志里打出该邮箱。
+3. 通过。`anisette = "nope"` 时退出码非 0，错误日志点名 `anisette`。非法 toml 同样非 0，并点名出错字段。
+4. 通过。临时目录里只有测试写入的 `config.toml`，没有口令或证书。设置了 `MUXDROME_HOME` 时不会碰真实家目录。
 
 ---
 

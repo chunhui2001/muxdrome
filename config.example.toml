@@ -1,0 +1,31 @@
+# 用来签名和安装的 Apple ID 邮箱。login 会读取它；没写时再在终端询问。
+# 密码不写在这里，登录时再从终端输入。示例邮箱是占位符。
+apple_id = "dev@example.com"
+
+# Anisette 来源。目前只接受 remote-v3。
+# Anisette 是 Apple ID 开发者登录附带的设备证明：邮箱和密码说明你是谁，Anisette 说明这次请求来自一台已登记的 Mac。
+# 本机有 Xcode 时，由系统的 akd 生成这组数据。没有它，免费账号的登录、证书和描述文件都走不下去。
+# remote-v3 把生成工作交给 anisette_url 那台服务器，muxdrome 只负责拿结果并交给 Apple。签名和安装仍由 muxdrome 完成。
+# 第一次会登记一台虚拟 Mac：本机准备设备标识，同时连接 Apple 和这台服务器。服务器在中间完成登记，然后交给本机一份长期凭证。凭证存在本机，不进仓库。
+# 之后每次登录前，用这份凭证向服务器换一组大约一分钟就过期的请求头，连同 Apple ID 一起发给 Apple。过期后再换一组。
+# 密码直接发给 Apple。服务器不接收、也不保存密码；它能看到的是设备登记和换取请求头这两类请求。
+anisette = "remote-v3"
+
+# 上面那台 Anisette v3 服务器的地址。必须显式写出，程序不内置、也不默认选择公共服务器。
+# 没有这个地址时，login 会拒绝登录，并且不会发出登录请求。
+# https://anisette.example 是占位符，不是公共服务。
+# 公共服务器都是社区运营的，不是 Apple 提供的。2026-10 起 Apple 拒绝用 Android 库生成的证明，旧地址常常登录失败。
+# 写进本机 config.toml，不要改这个示例文件。上一个登录失败再换下一个。长期凭证跟第一次登记的那台服务器绑在一起，中途换地址通常要重新登记。
+# 2026-12-17 的建议顺序（当时 /v3/client_info 都返回 HTTP 200；这只说明服务器活着，不代表 Apple 会接受登录）：
+#   1. https://mac-ani.jkcoxson.com     iloader 当前默认，先配这个
+#   2. https://ani.iloader.app          isideload 库里的默认地址
+#   3. https://ani3.stikstore.app       仍在 iloader 现用名单
+#   4. https://new.ani.sidestore.io     仍在现用名单；2026-12-10 有过无响应
+# https://ani.jkcoxson.com 和 https://ani2.stikstore.app 先别用：iloader 已从选项里拿掉，大约一半时间能用，而且短信验证码不可用。
+# SideStore 的完整推荐名单：https://servers.sidestore.io/servers.json （含 ani.sidestore.io 等旧服务器，名单会变）。
+# 这些公开地址可以免费连接：不用注册，也不用 API 密钥。机器费用由运营者自己承担，所以会宕机、限流，或从名单里消失。
+# 连 Anisette 服务器不另收费。登录、证书和描述文件仍然走你自己的 Apple ID。
+# 选定之后，那台服务器能看到设备登记和换取请求头的流量。
+# 测单个地址是否还活着。把地址换成要测的那一个。退出码 0 且打印 JSON 表示接口有响应：
+#   curl -fsS -m 8 https://mac-ani.jkcoxson.com/v3/client_info
+anisette_url = "https://anisette.example"

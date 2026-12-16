@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 进行中。迭代 1 已完成：已接入 `isideload` 与 `idevice`，`doctor` 报告初始化。
+> 状态：Phase 1 进行中。迭代 2 已完成：配置放在 `$MUXDROME_HOME`（默认 `~/.config/muxdrome/`），`doctor` 报告路径和邮箱。
 
 ## 文档索引
 
