@@ -12,12 +12,12 @@
 
 迭代拆分、每步验收清单和功能测试点见 [07-phase1-plan.md](07-phase1-plan.md)。
 
-- [ ] 接入 `isideload::init` + minimal 示例等价流程
-- [ ] `muxdrome devices` 列出已连接设备
+- [x] 接入 `isideload::init` + minimal 示例等价流程
+- [x] `muxdrome devices` 列出已连接设备
 - [ ] `muxdrome install <ipa>`：登录 → 门户 → 重签 → 安装
-- [ ] 2FA 交互输入
-- [ ] 可读错误（未配对、证书满、安装失败）
-- [ ] 密钥不写进仓库；本地配置目录约定落地
+- [x] 2FA 交互输入（`login`；多账号 + `logout`）
+- [ ] 可读错误（未配对、证书满、安装失败；登录侧单行错误已有）
+- [x] 密钥不写进仓库；本地配置目录约定落地（`accounts` + 钥匙串按邮箱存密码）
 
 ## Phase 2 — 实用增强
 
@@ -55,3 +55,7 @@
 | 2026-12-17 | Phase 1 迭代 1：钉住 isideload 0.6.4 与 idevice 0.1.68，启动时 init，doctor 打出版本 |
 | 2026-12-17 | Phase 1 迭代 2：本地配置目录 `$MUXDROME_HOME`，doctor 报告路径和邮箱 |
 | 2026-12-17 | Phase 1 迭代 3：`devices` 经 usbmuxd 列出 UDID、连接类型和设备号 |
+| 2026-12-17 | Phase 1 迭代 4：`login` 终端密码与 2FA；Anisette 进钥匙串 `muxdrome`；无 `anisette_url` 拒登 |
+| 2026-12-17 | 迭代 4 补丁：启动时安装 rustls ring；登录错误收成单行；负向 Anisette/账号路径本机核对 |
+| 2026-12-17 | 配置支持多账号：`accounts` 列表 + `apple_id` 当前项；旧单字段配置仍可读 |
+| 2026-12-17 | 迭代 4 完成：多账号 `login` 切换 / 写回配置；`logout` 按账号或全部清钥匙串；成功登录与钥匙串复用已核对 |

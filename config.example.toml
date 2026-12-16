@@ -1,6 +1,13 @@
-# 用来签名和安装的 Apple ID 邮箱。login 会读取它；没写时再在终端询问。
-# 密码不写在这里，登录时再从终端输入。示例邮箱是占位符。
+# 当前选中的 Apple ID。login / sign / install 用这一项。
+# 密码不写在这里，登录成功后进本机钥匙串。示例邮箱是占位符。
 apple_id = "dev@example.com"
+
+# 已知的 Apple ID 列表（可多个）。login 里可选已有账号，或输入新邮箱并自动追加。
+# 只有 apple_id、没有 accounts 的旧配置仍然有效：程序会把 apple_id 当成唯一账号。
+accounts = [
+  "dev@example.com",
+  "other@example.com",
+]
 
 # Anisette 来源。目前只接受 remote-v3。
 # Anisette 是 Apple ID 开发者登录附带的设备证明：邮箱和密码说明你是谁，Anisette 说明这次请求来自一台已登记的 Mac。

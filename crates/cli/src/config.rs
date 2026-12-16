@@ -1,7 +1,8 @@
 //! Local non-secret settings.
 //!
 //! Root directory is `$MUXDROME_HOME`, or `~/.config/muxdrome/` when that
-//! variable is unset. This module only reads `config.toml`.
+//! variable is unset. Reads `config.toml`; `login` may update `apple_id` /
+//! `accounts`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -10,11 +11,14 @@ use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 
 const FILE_NAME: &str = "config.toml";
-const FIELDS: &str = "apple_id, anisette, anisette_url";
+const FIELDS: &str = "apple_id, accounts, anisette, anisette_url";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// Currently selected Apple ID.
     pub apple_id: Option<String>,
+    /// Known Apple IDs (passwords stay in the keychain).
+    pub accounts: Vec<String>,
     pub anisette: Option<Anisette>,
     pub anisette_url: Option<String>,
 }
@@ -49,6 +53,8 @@ impl std::fmt::Display for Anisette {
 struct ConfigFile {
     #[serde(default)]
     apple_id: Option<String>,
+    #[serde(default)]
+    accounts: Vec<String>,
     #[serde(default)]
     anisette: Option<String>,
     #[serde(default)]
@@ -85,6 +91,265 @@ pub fn doctor_report() -> Result<()> {
     report_root(&config_root()?)
 }
 
+/// Load `config.toml` for commands that need settings. Missing file is an error.
+pub fn load() -> Result<(PathBuf, Config)> {
+    let root = config_root()?;
+    let path = config_path(&root);
+    let config = load_from(&path)?;
+    Ok((path, config))
+}
+
+fn load_from(path: &Path) -> Result<Config> {
+    if !path.exists() {
+        let msg = format!(
+            "config file missing: create {} with fields {FIELDS} (see config.example.toml)",
+            path.display()
+        );
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    if !path.is_file() {
+        let msg = format!("config file {}: expected a file", path.display());
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    read_config_file(path)
+}
+
+/// Set the current Apple ID and ensure it appears in `accounts`.
+pub fn set_current_account(path: &Path, email: &str) -> Result<()> {
+    let email = required_text("apple_id", email.to_string())?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    let parsed = parse_config_text(&text)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+
+    let mut accounts = parsed.accounts;
+    if !accounts.iter().any(|item| item == &email) {
+        accounts.push(email.clone());
+    }
+
+    let mut updated = replace_or_insert_field(&text, "apple_id", &email);
+    updated = replace_or_insert_string_array(&updated, "accounts", &accounts);
+    let check = parse_config_text(&updated)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    if check.apple_id.as_deref() != Some(email.as_str())
+        || !check.accounts.iter().any(|item| item == &email)
+    {
+        let msg = format!("config file {}: failed to set current account", path.display());
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    std::fs::write(path, updated)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    Ok(())
+}
+
+/// Update `anisette_url` in place, keeping comments and other fields.
+pub fn set_anisette_url(path: &Path, url: &str) -> Result<()> {
+    set_toml_string(path, "anisette_url", url, |parsed, value| {
+        parsed.anisette_url.as_deref() == Some(value)
+    })
+}
+
+fn set_toml_string(
+    path: &Path,
+    field: &str,
+    value: &str,
+    check: impl Fn(&Config, &str) -> bool,
+) -> Result<()> {
+    let value = required_text(field, value.to_string())?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    let updated = replace_or_insert_field(&text, field, &value);
+    let parsed = parse_config_text(&updated)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    if !check(&parsed, &value) {
+        let msg = format!("config file {}: failed to set {field}", path.display());
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    std::fs::write(path, updated)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    Ok(())
+}
+
+fn replace_or_insert_field(text: &str, field: &str, value: &str) -> String {
+    let quoted = toml_basic_string(value);
+    let new_line = format!("{field} = {quoted}");
+    let mut replaced = false;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if !replaced && is_field_assignment(line, field) {
+                replaced = true;
+                new_line.clone()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+
+    if !replaced {
+        // Keep a leading comment block together; insert before the first real
+        // assignment, otherwise at the top.
+        let insert_at = insert_index_for_field(&lines);
+        lines.insert(insert_at, new_line);
+        if insert_at + 1 < lines.len() && !lines[insert_at + 1].trim().is_empty() {
+            lines.insert(insert_at + 1, String::new());
+        }
+    }
+
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') || text.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn is_field_assignment(line: &str, field: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('#') {
+        return false;
+    }
+    let Some((key, _)) = trimmed.split_once('=') else {
+        return false;
+    };
+    key.trim() == field
+}
+
+fn insert_index_for_field(lines: &[String]) -> usize {
+    let mut index = 0;
+    while index < lines.len() {
+        let trimmed = lines[index].trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    index
+}
+
+fn replace_or_insert_string_array(text: &str, field: &str, values: &[String]) -> String {
+    let block = format_string_array(field, values);
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len() + values.len() + 2);
+
+    if let Some((start, end)) = find_field_block(&lines, field) {
+        out_lines.extend(lines.iter().take(start).cloned());
+        out_lines.extend(block.lines().map(str::to_string));
+        out_lines.extend(lines.iter().skip(end + 1).cloned());
+    } else {
+        // Prefer placing accounts right after apple_id when present.
+        let mut insert_at = insert_index_for_field(&lines);
+        if let Some((_, apple_end)) = find_field_block(&lines, "apple_id") {
+            insert_at = apple_end + 1;
+        }
+        out_lines.extend(lines.iter().take(insert_at).cloned());
+        if insert_at > 0
+            && !out_lines
+                .last()
+                .map(|line| line.trim().is_empty())
+                .unwrap_or(true)
+        {
+            // keep a blank line only when the next section isn't already blank
+        }
+        out_lines.extend(block.lines().map(str::to_string));
+        if insert_at < lines.len() && !lines[insert_at].trim().is_empty() {
+            out_lines.push(String::new());
+        }
+        out_lines.extend(lines.iter().skip(insert_at).cloned());
+    }
+
+    let mut out = out_lines.join("\n");
+    if text.ends_with('\n') || text.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn format_string_array(field: &str, values: &[String]) -> String {
+    if values.is_empty() {
+        return format!("{field} = []");
+    }
+    let mut out = format!("{field} = [\n");
+    for value in values {
+        out.push_str("  ");
+        out.push_str(&toml_basic_string(value));
+        out.push_str(",\n");
+    }
+    out.push(']');
+    out
+}
+
+/// Inclusive line range of a top-level assignment, including multiline arrays.
+fn find_field_block(lines: &[String], field: &str) -> Option<(usize, usize)> {
+    for (index, line) in lines.iter().enumerate() {
+        if !is_field_assignment(line, field) {
+            continue;
+        }
+        if bracket_balance(line) >= 0 && line.contains(']') {
+            return Some((index, index));
+        }
+        let mut depth = bracket_balance(line);
+        for end in (index + 1)..lines.len() {
+            depth += bracket_balance(&lines[end]);
+            if depth <= 0 {
+                return Some((index, end));
+            }
+        }
+        return Some((index, index));
+    }
+    None
+}
+
+fn bracket_balance(line: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
+}
+
+fn toml_basic_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn report_root(root: &Path) -> Result<()> {
     let path = config_path(root);
     log::info!("config path {}", path.display());
@@ -109,8 +374,13 @@ fn report_root(root: &Path) -> Result<()> {
         Some(email) => log::info!("apple_id {email}"),
         None => log::info!("apple_id not set"),
     }
+    if config.accounts.is_empty() {
+        log::info!("accounts (none)");
+    } else {
+        log::info!("accounts {}", config.accounts.join(", "));
+    }
     if let Some(anisette) = config.anisette {
-        log::info!("anisette {anisette}");
+        log::info!("anisette_provider {anisette}");
     }
     if let Some(url) = &config.anisette_url {
         log::info!("anisette_url {url}");
@@ -128,10 +398,25 @@ fn read_config_file(path: &Path) -> Result<Config> {
 fn parse_config_text(text: &str) -> Result<Config> {
     let file: ConfigFile = toml::from_str(text).map_err(|err| anyhow!(toml_problem(text, &err)))?;
 
+    let mut accounts = Vec::new();
+    for value in file.accounts {
+        let email = required_text("accounts", value)?;
+        if !accounts.iter().any(|item| item == &email) {
+            accounts.push(email);
+        }
+    }
+
     let apple_id = match file.apple_id {
-        Some(value) => Some(required_text("apple_id", value)?),
-        None => None,
+        Some(value) => {
+            let email = required_text("apple_id", value)?;
+            if !accounts.iter().any(|item| item == &email) {
+                accounts.insert(0, email.clone());
+            }
+            Some(email)
+        }
+        None => accounts.first().cloned(),
     };
+
     let anisette = match file.anisette {
         Some(value) => Some(Anisette::parse(value.trim())?),
         None => None,
@@ -143,6 +428,7 @@ fn parse_config_text(text: &str) -> Result<Config> {
 
     Ok(Config {
         apple_id,
+        accounts,
         anisette,
         anisette_url,
     })
@@ -255,8 +541,41 @@ mod tests {
             config.apple_id.as_deref(),
             Some("only-apple-id@example.com")
         );
+        assert_eq!(config.accounts, vec!["only-apple-id@example.com".to_string()]);
         assert_eq!(config.anisette, None);
         assert_eq!(config.anisette_url, None);
+    }
+
+    #[test]
+    fn accounts_list_sets_current_from_first_when_apple_id_missing() {
+        let config = parse_config_text(
+            "accounts = [\"one@example.com\", \"two@example.com\"]\n",
+        )
+        .unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("one@example.com"));
+        assert_eq!(
+            config.accounts,
+            vec![
+                "one@example.com".to_string(),
+                "two@example.com".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn apple_id_not_in_accounts_is_prepended() {
+        let config = parse_config_text(
+            "apple_id = \"current@example.com\"\naccounts = [\"other@example.com\"]\n",
+        )
+        .unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("current@example.com"));
+        assert_eq!(
+            config.accounts,
+            vec![
+                "current@example.com".to_string(),
+                "other@example.com".to_string()
+            ]
+        );
     }
 
     #[test]
@@ -286,6 +605,13 @@ mod tests {
     fn example_config_parses() {
         let config = parse_config_text(include_str!("../../../config.example.toml")).unwrap();
         assert_eq!(config.apple_id.as_deref(), Some("dev@example.com"));
+        assert_eq!(
+            config.accounts,
+            vec![
+                "dev@example.com".to_string(),
+                "other@example.com".to_string()
+            ]
+        );
         assert_eq!(config.anisette, Some(Anisette::RemoteV3));
         assert_eq!(
             config.anisette_url.as_deref(),
@@ -301,6 +627,99 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         report_root(&root).unwrap();
         assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_from_missing_file_is_an_error() {
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-config-load-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = config_path(&root);
+        let err = load_from(&path).unwrap_err();
+        assert!(err.to_string().contains("config file missing"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_apple_id_keeps_comments() {
+        let text = include_str!("../../../config.example.toml");
+        let updated = replace_or_insert_field(text, "apple_id", "new@example.com");
+        assert!(updated.contains("apple_id = \"new@example.com\""));
+        assert!(updated.contains("# 当前选中的 Apple ID"));
+        assert!(updated.contains("anisette = \"remote-v3\""));
+        let config = parse_config_text(&updated).unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("new@example.com"));
+    }
+
+    #[test]
+    fn insert_apple_id_when_missing() {
+        let text = "anisette = \"remote-v3\"\nanisette_url = \"https://ani.example\"\n";
+        let updated = replace_or_insert_field(text, "apple_id", "only@example.com");
+        let config = parse_config_text(&updated).unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("only@example.com"));
+        assert!(updated.contains("anisette = \"remote-v3\""));
+    }
+
+    #[test]
+    fn set_current_account_updates_accounts_list() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-config-accounts-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = config_path(&root);
+        std::fs::write(
+            &path,
+            "apple_id = \"old@example.com\"\nanisette = \"remote-v3\"\n",
+        )
+        .unwrap();
+        set_current_account(&path, "fresh@example.com").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = parse_config_text(&text).unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("fresh@example.com"));
+        assert!(config.accounts.contains(&"old@example.com".to_string()));
+        assert!(config.accounts.contains(&"fresh@example.com".to_string()));
+        assert!(text.contains("accounts = ["));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_anisette_url_keeps_comments() {
+        let text = include_str!("../../../config.example.toml");
+        let updated =
+            replace_or_insert_field(text, "anisette_url", "https://mac-ani.jkcoxson.com");
+        assert!(updated.contains("anisette_url = \"https://mac-ani.jkcoxson.com\""));
+        assert!(updated.contains("# 上面那台 Anisette v3 服务器的地址"));
+        // Placeholder may remain in comments; the assignment must be updated.
+        assert!(!updated.contains("anisette_url = \"https://anisette.example\""));
+        let config = parse_config_text(&updated).unwrap();
+        assert_eq!(
+            config.anisette_url.as_deref(),
+            Some("https://mac-ani.jkcoxson.com")
+        );
+    }
+
+    #[test]
+    fn set_apple_id_writes_file() {
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-config-set-apple-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = config_path(&root);
+        std::fs::write(
+            &path,
+            "# keep me\napple_id = \"old@example.com\"\nanisette = \"remote-v3\"\n",
+        )
+        .unwrap();
+        set_current_account(&path, "fresh@example.com").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep me"));
+        assert!(text.contains("apple_id = \"fresh@example.com\""));
+        assert!(text.contains("old@example.com")); // remains in accounts
+        assert!(text.contains("fresh@example.com"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

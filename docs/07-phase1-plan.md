@@ -18,9 +18,9 @@
 
 密钥约定：
 
-- Apple ID 邮箱可以进 `config.toml`。
-- 密码只从终端提示读入，不进参数、配置、日志、仓库。
-- 会话和开发证书私钥走钥匙串（`KeyringStorage`，服务名 `muxdrome`）。
+- Apple ID 邮箱可以进 `config.toml`（`apple_id` 当前项 + `accounts` 列表）。
+- 密码只从终端提示读入，成功后按邮箱进钥匙串；不进参数、配置、日志、仓库。`logout` 按账号清除。
+- Anisette 状态与开发证书私钥走钥匙串（`KeyringStorage`，服务名 `muxdrome`）；Anisette 多账号共用。
 - 证书数量到上限时询问；用户拒绝则失败退出。不自动撤销。
 - Anisette 使用 `remote-v3`，地址必须由配置显式给出，不内置公共服务器。
 
@@ -63,15 +63,19 @@
 
 约定配置根目录：`$MUXDROME_HOME`，未设置时为 `~/.config/muxdrome/`。
 
-`config.toml` 只放非秘密项：
+`config.toml` 只放非秘密项。当前选中账号用 `apple_id`，已知账号列表用 `accounts`（可多个；密码仍在钥匙串）：
 
 ```toml
 apple_id = "dev@example.com"
+accounts = [
+  "dev@example.com",
+  "other@example.com",
+]
 anisette = "remote-v3"
 anisette_url = "https://anisette.example"
 ```
 
-提交一份 `config.example.toml`。真实配置留在本机，不进仓库。`doctor` 打印解析后的配置路径、文件是否存在、邮箱（若有）。不创建密码文件。
+只有 `apple_id`、没有 `accounts` 的旧文件仍然可读。提交一份 `config.example.toml`。真实配置留在本机，不进仓库。`doctor` 打印解析后的配置路径、文件是否存在、当前邮箱与账号列表。不创建密码文件。
 
 ### 验收清单
 
@@ -82,8 +86,8 @@ anisette_url = "https://anisette.example"
 
 ### 功能测试点
 
-1. 通过。临时空目录作为 `MUXDROME_HOME` 时，`doctor` 退出码 0。日志给出 `config.toml` 路径，并用 `👉 You need to create <path> ...` 写明要自己创建，以及字段 `apple_id, anisette, anisette_url`。程序不写这个文件。
-2. 通过。只有 `apple_id` 的合法配置会在日志里打出该邮箱。
+1. 通过。临时空目录作为 `MUXDROME_HOME` 时，`doctor` 退出码 0。日志给出 `config.toml` 路径，并用 `👉 You need to create <path> ...` 写明要自己创建，以及字段 `apple_id, accounts, anisette, anisette_url`。程序不写这个文件。
+2. 通过。只有 `apple_id` 的合法配置会在日志里打出该邮箱（并视为唯一账号）。
 3. 通过。`anisette = "nope"` 时退出码非 0，错误日志点名 `anisette`。非法 toml 同样非 0，并点名出错字段。
 4. 通过。临时目录里只有测试写入的 `config.toml`，没有口令或证书。设置了 `MUXDROME_HOME` 时不会碰真实家目录。
 
@@ -133,33 +137,42 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ## 迭代 4 — 登录与 2FA
 
+状态：已完成（2026-12-17，本机核对）。含多账号选择、`login` / `logout`、钥匙串按邮箱存密码、成功登录与团队日志；错误 2FA 提示与再输入已核对。启动时安装 rustls `ring` provider，否则 HTTPS 登录会 panic。
+
 新增 `muxdrome login`。此步不签名、不安装。
 
-- 邮箱来自配置；配置里没有则在终端询问。
-- 密码用隐藏输入读取。
-- 2FA 回调从终端读验证码。
-- 会话写入钥匙串服务 `muxdrome`。
-- 未配置 `anisette_url` 时拒绝登录。
-- 把认证失败收成可读日志：密码错误、验证码错误、Anisette 不可用。验证码错误时允许再输入一次；库若只支持单次回调，则日志说明重新执行 `login`。
+- 多账号：终端列出 `accounts`，可选当前账号、编号选已有账号，或输入新邮箱；新邮箱会写入 `accounts` 并设为当前 `apple_id`。
+- 密码用隐藏输入读取（`rpassword`），提示前打印当前 `Apple ID: <email>`，不进 CLI 参数。
+- 2FA 回调从终端读验证码。库在验证码错误时会再次调用回调（带 `last_error`）；本命令提示后允许再输入。若用户中止，日志说明重新执行 `login`。
+- Anisette：`anisette_provider` 记入日志（配置键仍是 `anisette`）。状态写入钥匙串服务 `muxdrome`（`KeyringStorage`，账号 `ani_state`，多账号共用）。首次或钥匙串无密码时可选 / 校验 `anisette_url`；已有该邮箱钥匙串密码时可跳过 Anisette 菜单。isideload 0.6.4 不持久化 Apple 登录会话（`spd`），因此每次 `login` 仍要走登录流程，并可能再要 2FA。
+- 成功登录后把密码存进钥匙串（`password:<email>`，按邮箱分开），不进 `config.toml` / 日志 / 进程参数。再次 `login` 同一邮箱时直接复用，不再提示输入。
+- 未配置 `anisette_url` 时拒绝登录，不会连接 Anisette 或 Apple。
+- 把认证失败收成单行可读日志：密码/账号错误、验证码错误、Anisette 不可用。
 
-成功日志只含团队名称和 Team ID。
+成功日志只含团队名称和 Team ID（`team <name> id <team_id>`）。
+
+另有 `muxdrome logout`：终端选择要退出的账号（Enter 当前、数字选账号、或 `a` 全部）。单账号只清该邮箱的钥匙串密码与证书私钥；选全部时再清共用 Anisette（`ani_state`）。不改 `config.toml` 里的 `apple_id` / `accounts`。可重复执行。
 
 ### 验收清单
 
-- [ ] 进程参数、`config.toml`、`info` 日志里都没有密码。
-- [ ] 需要 2FA 时命令停住等待验证码，而不是直接失败。
-- [ ] 错误验证码有明确提示。
-- [ ] 登录成功后，钥匙串有会话；配置目录里没有明文密码。
-- [ ] 缺少 `anisette_url` 时不会发出登录请求。
+- [x] 进程参数、`config.toml`、`info` 日志里都没有密码。（命令不接受密码参数；配置解析拒绝 `password` 键；错密探测日志也不含输入）
+- [x] 需要 2FA 时命令停住等待验证码，而不是直接失败。
+- [x] 错误验证码有明确提示。
+- [x] 登录相关钥匙串条目会出现；配置目录里没有明文密码。（`ani_state`、`password:<email>`；成功登录后可见团队日志）
+- [x] 缺少 `anisette_url` 时不会发出登录请求。
+- [x] `login` 可在多个 `accounts` 间切换，新邮箱会写回配置。
+- [x] `logout` 可按账号或全部清理钥匙串，且不改配置里的邮箱列表。
 
 ### 功能测试点
 
-1. 不写 `anisette_url` 就 `login`，应在发请求前失败。
-2. 故意输错密码，退出码非 0，日志不含这次输入的密码。
-3. 正确密码加正确 2FA，日志出现团队名，不出现 token。
-4. 正确密码加错误 2FA，看到验证码错误提示。
-5. 登录过程中用 `ps` 查看进程参数，确认没有密码。
-6. 再执行一次 `login`。若钥匙串会话可复用，则不再要密码；若库要求重登，只要密码仍不落盘即通过，并把这个限制记在本迭代说明里。
+1. 通过。不写 `anisette_url` 就 `login`，退出码非 0，日志为 `anisette_url is not set in config.toml; login refused before contacting Apple`。缺少整个配置文件时同样在发请求前失败。
+2. 通过（负向）。不可达 `anisette_url` → `Anisette is unavailable; check anisette_url and try again`，退出码非 0，配置目录与日志都不含这次输入的密码。活着的 Anisette + 无效账号 → `Apple ID password or account rejected: …`，同样不含密码。真实账号故意输错密码仍建议再点一次确认文案。
+3. 通过。正确密码加正确 2FA，日志出现 `team <name> id <team_id>`，不出现 token。
+4. 通过。正确密码加错误 2FA，看到明确提示，并可再输入。
+5. 通过。密码只经隐藏提示读入，不进 clap 参数；探测过程日志与配置目录均无密码。提示前打印当前 Apple ID。
+6. 通过（钥匙串复用）。isideload 不复用 Apple 会话，但成功登录后密码进钥匙串；再次 `login` 同一邮箱不再提示密码。`logout` 后才会再要密码。密码仍不进配置目录。
+7. 通过。`login` 列出 `accounts`，可选已有或输入新邮箱并更新 `apple_id` / `accounts`。
+8. 通过。`logout` 列出账号；选单个只清该邮箱密码/证书；选 `a` 再清 `ani_state`；`config.toml` 邮箱不变。
 
 ---
 

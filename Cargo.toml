@@ -19,8 +19,18 @@ env_logger = "0.11"
 # (isideload selects ring). usbmuxd is the device transport for later steps.
 idevice = { version = "=0.1.68", default-features = false, features = ["usbmuxd"] }
 # install is also a default feature; name it so the sideload path stays on.
+# default features also pull keyring-storage for Anisette/session material.
 isideload = { version = "=0.6.4", features = ["install"] }
 log = "0.4"
+# Same major line isideload 0.6.4 uses for login Result/Report types.
+rootcause = "0.13"
+rpassword = "7"
+# Match isideload: rustls-no-provider; process installs ring in main.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+# isideload / reqwest use rustls-no-provider; install ring before any HTTPS.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 toml = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

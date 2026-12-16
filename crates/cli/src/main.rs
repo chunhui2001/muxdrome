@@ -2,8 +2,11 @@
 //! See docs/07-phase1-plan.md.
 
 mod config;
+mod credentials;
 mod devices;
 mod logging;
+mod login;
+mod logout;
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Parser, Subcommand};
@@ -24,6 +27,10 @@ struct Cli {
 enum Commands {
     /// List devices connected through usbmuxd
     Devices,
+    /// Sign in with an Apple ID (2FA in the terminal; no sign or install)
+    Login,
+    /// Log out a chosen account (keychain password / cert; optional shared Anisette)
+    Logout,
     /// Sign and install an IPA (not implemented yet)
     Install {
         /// Path to .ipa
@@ -40,7 +47,7 @@ enum Commands {
 async fn main() -> Result<()> {
     logging::init();
     // Before clap, so a bad init fails every command the same way.
-    init_isideload()?;
+    init_runtime()?;
 
     let cli = Cli::parse();
     match cli.command {
@@ -51,6 +58,8 @@ async fn main() -> Result<()> {
             config::doctor_report()
         }
         Commands::Devices => report_devices().await,
+        Commands::Login => login::run().await,
+        Commands::Logout => logout::run(),
         Commands::Install { ipa, udid } => {
             let _ = udid;
             if !ipa.exists() {
@@ -64,7 +73,14 @@ async fn main() -> Result<()> {
     }
 }
 
-fn init_isideload() -> Result<()> {
+fn init_runtime() -> Result<()> {
+    // reqwest is built with rustls-no-provider; HTTPS (login / Anisette) needs this first.
+    // Prefer ring to match isideload; aws-lc is intentionally not pulled in here.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    provider
+        .install_default()
+        .map_err(|_| anyhow!("failed to install rustls crypto provider"))?;
     isideload::init().map_err(|err| anyhow!("isideload init failed: {err}"))
 }
 
