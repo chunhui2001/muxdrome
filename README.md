@@ -40,8 +40,16 @@ muxdrome/
 ## 开发
 
 ```bash
-cargo check -p muxdrome-cli
+make help
+make update              # 更新依赖
+make build               # 调试构建
+make package             # 发布构建并打包到 dist/
+make run ARGS="doctor"          # 调试构建并运行
+make run-release ARGS="doctor"  # 运行 release 可执行文件
+make release                    # 推送当前分支、打 tag、创建 GitHub Release
 ```
+
+版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release`。
 
 ## 相关上游
 

@@ -1,6 +1,8 @@
 //! Scaffold only — install/sign logic lands in later phases.
 //! See docs/05-roadmap.md.
 
+mod logging;
+
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -28,18 +30,19 @@ enum Commands {
         #[arg(long)]
         udid: Option<String>,
     },
-    /// Print project status / doc pointers
+    /// Log project status / doc pointers
     Doctor,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    logging::init();
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => {
-            println!("muxdrome scaffold OK");
-            println!("docs: ./docs/");
-            println!("next: Phase 1 — wire isideload + idevice (see docs/05-roadmap.md)");
+            log::info!("muxdrome scaffold OK");
+            log::info!("docs: ./docs/");
+            log::info!("next: Phase 1 — wire isideload + idevice (see docs/05-roadmap.md)");
             Ok(())
         }
         Commands::Devices => {
