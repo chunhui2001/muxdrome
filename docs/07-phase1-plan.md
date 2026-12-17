@@ -178,28 +178,82 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ## 迭代 5 — 只重签
 
-新增 `muxdrome sign <ipa>`，调用 `sign_app`，把签好的包放在 `$MUXDROME_HOME/work/`，日志打出路径。不连接设备。
+状态：已完成（2026-12-17，本机核对）。
+
+新增 `muxdrome sign <ipa>`，调用 `sign_app`，把签好的 `.app` 放在 `$MUXDROME_HOME/work/`，日志打出路径并紧接着提示 `verify with: codesign -dv <path>`，再自动跑 `codesign -dvv` 并以 ANSI 表格输出简化摘要（identifier / team / authority / signed / format；`authority` 为实际签名证书）。不连接设备。
 
 未登录：提示先执行 `login`。证书达到上限：先询问是否撤销；默认拒绝，拒绝后退出并说明证书仍在。不调用自动撤销。
 
 ### 验收清单
 
-- [ ] 未登录时不会开始签名。
-- [ ] 一份真实 unsigned IPA 得到已签名产物，日志给出路径。
-- [ ] 证书满时，拒绝撤销不会删掉已有开发证书。
-- [ ] 产物和私钥都不在 git 仓库内。
+- [x] 未登录时不会开始签名。
+- [x] 一份真实 unsigned IPA 得到已签名产物，日志给出路径。
+- [x] 证书满时，拒绝撤销不会删掉已有开发证书。（单测覆盖「询问后拒绝 → 不返回序列号」；本机满证路径已核对：询问后可选撤销再签）
+- [x] 产物和私钥都不在 git 仓库内。（写到 `$MUXDROME_HOME/work/`，不在仓库）
 
 ### 功能测试点
 
-1. 清掉钥匙串会话后执行 `sign`，应提示先登录。
-2. 路径不存在，沿用现在的「IPA not found」，退出码非 0。
-3. 把普通文本文件改名为 `.ipa`，得到可读的包格式错误。
-4. 对自有 unsigned IPA 签名，再用 `codesign -dv` 查看产物，确认是开发证书签名。
-5. 没有「证书已满」的备用账号时，用单测覆盖「询问后拒绝」这条路径，确认撤销函数未被调用。有这种账号时，再做一次人工确认：拒绝之后旧证书仍在。
+1. 通过。清掉钥匙串密码后执行 `sign`，提示 `not logged in; run muxdrome login first`。
+2. 通过。路径不存在，沿用「IPA not found」，退出码非 0。
+3. 通过。把普通文本文件改名为 `.ipa`，得到「invalid IPA」类文案。
+4. 通过。对自有 unsigned IPA（`arkomobile-unsigned.ipa`）签名，产物为 `$MUXDROME_HOME/work/arkomobile.app`；日志有路径与 `verify with: codesign -dv …`，并以 ANSI 表格输出 `codesign` 摘要（`authority` 为实际签名证书）。Bundle ID 带 team 后缀。
+5. 通过。单测覆盖默认拒绝撤销；本机核对：`logout` 清私钥后旧 Apple 证仍占名额，再 `sign` 会提示满额；选 `y` 撤销 `muxdrome` 证后可完成签名。`logout` 不撤 Apple 侧证书为预期。
+
+### 重复签名与额度（依据 isideload）
+
+正常重复签同一份包：一般不会再耗一张开发证书，也不会再占新的 App ID 名额。
+
+| 资源 | 重复 `sign` 时 |
+|------|----------------|
+| 开发证书 | 钥匙串里已有该 Apple ID 的私钥，且 Apple 上还能匹配到 `machine_name=muxdrome` 的证书 → **复用**，不再申请新证 |
+| App ID | 先 list；已有同 Bundle ID（含 team 后缀）→ **跳过创建**；只有新 ID / 新 extension 才占每周额度 |
+| 描述文件 | 每次会重新下载；这不占用「证书张数 / App ID 周额度」那种硬限额 |
+
+会重新耗证书名额的情况主要是：
+
+- 跑过 `logout`（清掉了私钥）后再签 → 可能再申请一张新证
+- 在开发者后台把这张证撤了
+- 换账号，或本机钥匙串里的钥丢了
+
+因此反复签同一份 unsigned IPA，主要是再走一遍登录 / 门户 / 重签；同一 App、同一账号、没 `logout`，通常不额外烧证书和 App ID。免费账号签名约 7 天过期，到期重签本来就是预期用法。更完整的账号限制见 [04-apple-limits.md](04-apple-limits.md)。
+
+钥匙串：密码 / Anisette / 证书私钥已合并为一条 vault（`muxdrome` / `secrets`），避免 `sign` 时三次授权弹窗；说明见 [04-apple-limits.md](04-apple-limits.md)「钥匙串读取」。
 
 ---
 
-## 迭代 6 — USB 安装
+## 迭代 6 — 列出开发证书
+
+新增 `muxdrome certs`：用当前 `apple_id` 的已登录材料（钥匙串密码 + Anisette）登录门户，调用 isideload 的 `list_ios_certs`，列出该开发队下的开发证书。
+
+每条至少打出：序号、名称、`machine_name`、序列号（可截断）、是否与本机钥匙串私钥匹配（即 muxdrome 当前会复用的那张）。不连接设备。不提供撤销子命令（撤销仍只在 `sign` / `install` 证书满时询问）。
+
+未登录：提示先执行 `login`。默认日志不打印证书 DER / p12 / 私钥。
+
+### 验收清单
+
+- [ ] 未登录时不会请求门户。
+- [ ] 已登录时能列出至少本机 `sign` 用过的那张证（`machine_name` 含 `muxdrome` 或匹配标记为 yes）。
+- [ ] 输出不含证书正文、私钥、密码、token。
+
+### 功能测试点
+
+1. 清掉钥匙串密码后执行 `certs`，提示先登录。
+2. `login` + 至少成功 `sign` 一次后执行 `certs`，列表里能看到 `muxdrome` 相关证书，且「本机匹配」为是。
+3. 若账号上还有其它机器签发的证，一并列出，但匹配标记为否。
+4. `RUST_LOG=info` 下没有 DER / hex 证书正文。
+
+### 免费 Apple ID 与开发者协议
+
+普通个人 Apple ID 可签发免费开发证书，一般不必加入付费 Apple Developer Program。账号通常需要**曾接受过开发者相关协议**：
+
+- 常见途径：第一次用 Xcode 登录该 Apple ID，或打开 [developer.apple.com](https://developer.apple.com) 用该账号登录并点同意协议。
+- 有的账号从未碰过开发者功能，工具里直接 `login` 可能报错，这时才需要去官网或 Xcode 走一遍。
+
+若 `login` 已能列出 team，说明协议与免费个人开发者队已就绪。
+
+---
+
+## 迭代 7 — USB 安装
 
 `muxdrome install <ipa>` 在已有登录态上签名并安装。
 
@@ -226,7 +280,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ---
 
-## 迭代 7 — 错误收口
+## 迭代 8 — 错误收口
 
 把前面各步已经遇到的失败收成固定用户文案。`error` 一行说明原因和下一步；`RUST_LOG=debug` 才保留底层报告。默认不设置 `DEBUG_SENSITIVE`。
 
@@ -253,7 +307,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 1. 拔掉配对后再 `install`，对照上表的「未配对」文案。
 2. 用损坏 IPA 安装，确认文案归到包无效，而不是设备错误。
-3. 证书上限用迭代 5 的单测或备用账号复核，确认文案包含「撤销会使已装 App 失效」。
+3. 证书上限用迭代 5 / 6 的单测或备用账号复核，确认文案包含「撤销会使已装 App 失效」。
 4. 分别在默认级别和 `RUST_LOG=debug` 下登录一次，对比两次输出，确认只有 debug 出现底层报告，且两边都没有密码。
 5. 跑两次 `doctor`：一次空环境，一次登录后插着手机。摘要字段齐全，且与 `devices` 的数量一致。
 
@@ -261,7 +315,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ## Phase 1 完成线
 
-迭代 7 通过后，再做一次总场景，全部满足才算 Phase 1 完成：
+迭代 8 通过后，再做一次总场景，全部满足才算 Phase 1 完成：
 
 1. 使用免费备用 Apple ID。
 2. 输入是自有流水线的 unsigned IPA。

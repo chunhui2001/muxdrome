@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 进行中。迭代 1–4 已完成；下一步迭代 5（`sign`）。`login` / `logout` 支持多账号（`accounts` + 当前 `apple_id`）；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
+> 状态：Phase 1 进行中。迭代 1–5 已完成；下一步迭代 6（`certs`）。`sign` 把已签名 `.app` 写到 `$MUXDROME_HOME/work/`；`login` / `logout` 支持多账号；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
 
 ## 文档索引
 

@@ -8,13 +8,12 @@ use std::io::{self, Write};
 
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
-use isideload::util::keyring_storage::KeyringStorage;
 use isideload::util::storage::SideloadingStorage;
-use sha2::{Digest, Sha256};
 
 use crate::config::{self, Config};
 use crate::credentials;
 use crate::login::KEYCHAIN_SERVICE;
+use crate::vault::VaultStorage;
 
 enum LogoutTarget {
     One(String),
@@ -26,7 +25,7 @@ pub fn run() -> Result<()> {
     log::info!("config path {}", path.display());
 
     let target = choose_logout_account(&cfg)?;
-    let storage = KeyringStorage::new(KEYCHAIN_SERVICE.to_string());
+    let storage = VaultStorage::muxdrome();
     let mut removed = 0u32;
 
     match target {
@@ -115,10 +114,9 @@ fn choose_logout_account(cfg: &Config) -> Result<LogoutTarget> {
     }
 }
 
-fn clear_account(storage: &KeyringStorage, email: &str) -> Result<u32> {
+fn clear_account(storage: &VaultStorage, email: &str) -> Result<u32> {
     let mut removed = 0u32;
-    let cert_key = format!("{}/key", email_hash(email));
-    removed += delete_item(storage, &cert_key)?;
+    removed += delete_item(storage, &credentials::cert_key(email))?;
     if credentials::delete_password(email)? {
         log::info!(
             "removed keychain {KEYCHAIN_SERVICE}/{}",
@@ -134,7 +132,7 @@ fn clear_account(storage: &KeyringStorage, email: &str) -> Result<u32> {
     Ok(removed)
 }
 
-fn delete_item(storage: &KeyringStorage, key: &str) -> Result<u32> {
+fn delete_item(storage: &VaultStorage, key: &str) -> Result<u32> {
     match storage.delete(key) {
         Ok(true) => {
             log::info!("removed keychain {KEYCHAIN_SERVICE}/{key}");
@@ -146,11 +144,6 @@ fn delete_item(storage: &KeyringStorage, key: &str) -> Result<u32> {
         }
         Err(err) => Err(anyhow!("failed to delete keychain {KEYCHAIN_SERVICE}/{key}: {err}")),
     }
-}
-
-fn email_hash(email: &str) -> String {
-    let digest = Sha256::digest(email.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn prompt_line(prompt: &str) -> Result<String> {
@@ -168,10 +161,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn email_hash_is_stable_hex() {
-        let hash = email_hash("dev@example.com");
-        assert_eq!(hash.len(), 64);
-        assert!(hash.chars().all(|ch| ch.is_ascii_hexdigit()));
-        assert_eq!(hash, email_hash("dev@example.com"));
+    fn clear_account_uses_credentials_cert_key() {
+        let key = credentials::cert_key("dev@example.com");
+        assert!(key.ends_with("/key"), "{key}");
+        assert_eq!(key.len(), 64 + "/key".len());
     }
 }

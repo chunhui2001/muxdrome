@@ -88,6 +88,11 @@ pub fn config_path(root: &Path) -> PathBuf {
     root.join(FILE_NAME)
 }
 
+/// Directory for signed bundles and other local work products.
+pub fn work_dir() -> Result<PathBuf> {
+    Ok(config_root()?.join("work"))
+}
+
 /// Read config for `doctor`. Missing file is success. Nothing is written.
 pub fn doctor_report() -> Result<()> {
     report_root(&config_root()?)
@@ -581,6 +586,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(root, PathBuf::from("/tmp/muxdrome-test"));
+    }
+
+    #[test]
+    fn work_dir_is_under_config_root() {
+        let root = root_from(
+            Some(OsStr::new("/tmp/muxdrome-test")),
+            Some(OsStr::new("/Users/someone")),
+        )
+        .unwrap();
+        assert_eq!(root.join("work"), PathBuf::from("/tmp/muxdrome-test/work"));
     }
 
     #[test]

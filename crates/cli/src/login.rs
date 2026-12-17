@@ -10,10 +10,10 @@ use isideload::auth::apple_account::{
 };
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::{DeveloperTeam, TeamsApi};
-use isideload::util::keyring_storage::KeyringStorage;
 use rootcause::Report;
 
 use crate::config;
+use crate::vault::VaultStorage;
 
 pub const KEYCHAIN_SERVICE: &str = "muxdrome";
 const MISSING_ANISETTE_URL: &str =
@@ -88,15 +88,14 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-async fn attempt_login(
+pub(crate) async fn attempt_login(
     email: &str,
     anisette_url: &str,
     password: &str,
 ) -> Result<AppleAccount, String> {
-    let storage = KeyringStorage::new(KEYCHAIN_SERVICE.to_string());
     let provider = RemoteV3AnisetteProvider::new(
         anisette_url,
-        Box::new(storage),
+        Box::new(VaultStorage::muxdrome()),
         "0".to_string(),
     )
     .map_err(|err| classify_login_error(&err.to_string()))?;
@@ -108,7 +107,7 @@ async fn attempt_login(
         .map_err(|err| classify_login_error(&err.to_string()))
 }
 
-fn looks_like_password_rejection(message: &str) -> bool {
+pub(crate) fn looks_like_password_rejection(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("password") || lower.contains("account rejected")
 }

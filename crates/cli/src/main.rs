@@ -1,4 +1,4 @@
-//! CLI entry. Sign and install land in later Phase 1 iterations.
+//! CLI entry. Install lands in a later Phase 1 iteration.
 //! See docs/07-phase1-plan.md.
 
 mod config;
@@ -7,6 +7,8 @@ mod devices;
 mod logging;
 mod login;
 mod logout;
+mod sign;
+mod vault;
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Parser, Subcommand};
@@ -31,6 +33,11 @@ enum Commands {
     Login,
     /// Log out a chosen account (keychain password / cert; optional shared Anisette)
     Logout,
+    /// Resign an IPA into $MUXDROME_HOME/work (no device)
+    Sign {
+        /// Path to .ipa
+        ipa: PathBuf,
+    },
     /// Sign and install an IPA (not implemented yet)
     Install {
         /// Path to .ipa
@@ -60,6 +67,7 @@ async fn main() -> Result<()> {
         Commands::Devices => report_devices().await,
         Commands::Login => login::run().await,
         Commands::Logout => logout::run(),
+        Commands::Sign { ipa } => sign::run(ipa).await,
         Commands::Install { ipa, udid } => {
             let _ = udid;
             if !ipa.exists() {
