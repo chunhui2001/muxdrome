@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 进行中。迭代 1–6 已完成；下一步迭代 7（`install`）。`certs` 列出当前账号开发证书及本机私钥是否匹配；`sign` 把已签名 `.app` 写到 `$MUXDROME_HOME/work/`；`login` / `logout` 支持多账号；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
+> 状态：Phase 1 进行中。迭代 1–7 已完成；下一步迭代 8（错误收口）。`install` 先签名再装到恰好一台 USB 设备（无设备时已签名包进 `work/`）；`certs` 列出开发证书及本机匹配；`sign` 把已签名 `.app` 写到 `$MUXDROME_HOME/work/`；`login` / `logout` 支持多账号；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
 
 ## 文档索引
 
@@ -56,7 +56,6 @@ make run ARGS="logout"
 make run ARGS="certs"
 make run ARGS="sign ./app-unsigned.ipa"
 make run ARGS="install ./app-unsigned.ipa"
-make run ARGS="install ./app-unsigned.ipa --udid 00008030-XXXXXXXX"
 ```
 
 版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release`。

@@ -1,10 +1,10 @@
-//! CLI entry. Install lands in a later Phase 1 iteration.
-//! See docs/07-phase1-plan.md.
+//! CLI entry. See docs/07-phase1-plan.md.
 
 mod certs;
 mod config;
 mod credentials;
 mod devices;
+mod install;
 mod logging;
 mod login;
 mod logout;
@@ -41,13 +41,10 @@ enum Commands {
     },
     /// List development certificates for the logged-in Apple ID (no device)
     Certs,
-    /// Sign and install an IPA (not implemented yet)
+    /// Sign an IPA, then install over USB (exactly one USB device at install time)
     Install {
         /// Path to .ipa
         ipa: PathBuf,
-        /// Device UDID (optional; default = first connected)
-        #[arg(long)]
-        udid: Option<String>,
     },
     /// Report init status, library versions, and local config
     Doctor,
@@ -72,16 +69,7 @@ async fn main() -> Result<()> {
         Commands::Logout => logout::run(),
         Commands::Sign { ipa } => sign::run(ipa).await,
         Commands::Certs => certs::run().await,
-        Commands::Install { ipa, udid } => {
-            let _ = udid;
-            if !ipa.exists() {
-                bail!("IPA not found: {}", ipa.display());
-            }
-            bail!(
-                "install not implemented yet for {} — see docs/05-roadmap.md Phase 1",
-                ipa.display()
-            )
-        }
+        Commands::Install { ipa } => install::run(ipa).await,
     }
 }
 

@@ -16,7 +16,7 @@
 - [x] `muxdrome devices` 列出已连接设备
 - [x] `muxdrome sign <ipa>`：已登录会话 → 门户 → 重签 → `$MUXDROME_HOME/work/`
 - [x] `muxdrome certs`：列出当前账号开发证书（本机是否匹配）
-- [ ] `muxdrome install <ipa>`：登录 → 门户 → 重签 → 安装
+- [x] `muxdrome install <ipa>`：登录 → 门户 → 重签 →（恰好一台 USB）安装
 - [x] 2FA 交互输入（`login`；多账号 + `logout`）
 - [ ] 可读错误（未配对、证书满、安装失败；登录 / 签名侧单行错误已有）
 - [x] 密钥不写进仓库；本地配置目录约定落地（`accounts` + 钥匙串按邮箱存密码）
@@ -65,3 +65,4 @@
 | 2026-12-17 | Phase 1 迭代 5：`sign` 调用 `sign_app`，产物进 `$MUXDROME_HOME/work/`；证书满默认拒绝撤销 |
 | 2026-12-17 | 迭代 5 完成：`sign`、codesign ANSI 摘要、满证询问/撤销、钥匙串 vault 本机核对通过 |
 | 2026-12-17 | Phase 1 迭代 6：`certs` 列出门户开发证书与本机匹配；多账号选择；ANSI 表格（含 team / 完整 serial） |
+| 2026-12-17 | Phase 1 迭代 7：`install` 先签名再装；安装阶段要求恰好一台 USB；无设备时已签名包进 work/ |

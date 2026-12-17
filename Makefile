@@ -16,7 +16,6 @@
 #   make run ARGS=certs
 #   make run ARGS='sign ./app-unsigned.ipa'
 #   make run ARGS='install ./app-unsigned.ipa'
-#   make run ARGS='install ./app-unsigned.ipa --udid 00008030-XXXXXXXX'
 #   make run-release ARGS=certs
 
 CARGO   ?= cargo
@@ -53,7 +52,6 @@ help: ## 显示快捷指令
 	@echo '  RUST_LOG=debug make run ARGS=certs'
 	@echo "  RUST_LOG=debug make run ARGS='sign ./app-unsigned.ipa'"
 	@echo "  RUST_LOG=debug make run ARGS='install ./app-unsigned.ipa'"
-	@echo "  RUST_LOG=debug make run ARGS='install ./app-unsigned.ipa --udid 00008030-XXXXXXXX'"
 	@echo '  RUST_LOG=debug make run-release ARGS=certs'
 	@echo ''
 	@echo '当前版本 $(VERSION)  目标 $(HOST)'

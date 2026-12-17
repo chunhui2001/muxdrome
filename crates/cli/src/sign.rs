@@ -20,9 +20,10 @@ use crate::credentials;
 use crate::login;
 use crate::vault::VaultStorage;
 
-const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
-const CERT_LIMIT_REFUSED: &str = "certificate limit reached; existing certificates were not revoked \
+pub(crate) const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
+pub(crate) const CERT_LIMIT_REFUSED: &str = "certificate limit reached; existing certificates were not revoked \
 (revoking would invalidate apps already signed with them)";
+pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
 pub async fn run(ipa: PathBuf) -> Result<()> {
     if !ipa.exists() {
@@ -94,7 +95,7 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
         ExtensionsBehavior::RegisterAll,
     ))
     .storage(Box::new(VaultStorage::muxdrome()))
-    .machine_name("muxdrome".to_string())
+    .machine_name(MACHINE_NAME.to_string())
     .build();
 
     log::info!("signing {}", ipa.display());
@@ -283,7 +284,7 @@ fn display_width(text: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(text)
 }
 
-async fn max_certs_prompt(
+pub(crate) async fn max_certs_prompt(
     certs: Vec<DevelopmentCertificate>,
 ) -> Result<Option<Vec<String>>, Report> {
     log::error!("development certificate limit reached");
@@ -354,7 +355,7 @@ fn serials_for_selection(
     }
 }
 
-fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBuf> {
+pub(crate) fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBuf> {
     let name = signed_temp
         .file_name()
         .ok_or_else(|| anyhow!("signed app path has no file name: {}", signed_temp.display()))?;
@@ -412,7 +413,7 @@ fn read_line() -> Result<String, Report> {
     Ok(line.trim().to_string())
 }
 
-fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
+pub(crate) fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
     let detail = err.to_string();
     let message = classify_sign_error(&detail);
     log::error!("{message}");
@@ -420,7 +421,7 @@ fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
     anyhow!(message)
 }
 
-fn classify_sign_error(text: &str) -> String {
+pub(crate) fn classify_sign_error(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if lower.contains("7460") || lower.contains("maximum number of certificates") {
         return CERT_LIMIT_REFUSED.to_string();
