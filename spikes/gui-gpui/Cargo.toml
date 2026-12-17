@@ -1,0 +1,11 @@
+[package]
+name = "gui-gpui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Disposable Phase 3 spike: gpui + async delayed task"
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit"] }

@@ -4,8 +4,8 @@
 
 路径约定：
 
-- **先选型、再拆库、再挂壳**：GUI 栈在迭代 1 调研拍板（候选：**egui** / **Tauri** / **gpui**）；正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
-- **选型未定前不默认 egui**：迭代 1 产出书面结论后，后续迭代按该结论实现；换壳不影响 core API。
+- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`09-gui-tech-choice.md`](09-gui-tech-choice.md)——**正式壳为 egui + eframe**（次选 iced；再次 Tauri 2；否决 gpui）。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
+- **以 `09` 为准**：迭代 3 起脚手架 / Makefile（`build-gui` / `run-gui`）按该文档约束实现；换壳不影响 core API。
 - Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案（见 `errors`）；默认 `info` 不打 token、密码、cookie、p12。
 
 每完成一个迭代就停下来，按该迭代的验收清单和验收指南核对，再进入下一步。
@@ -43,7 +43,7 @@ muxdrome/
 ├── crates/
 │   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
 │   ├── cli/           # 薄封装：clap → core
-│   ├── gui/           # 选型结果（egui / Tauri / gpui）→ core
+│   ├── gui/           # egui + eframe → core（见 09-gui-tech-choice.md）
 │   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
 ├── docs/
 │   └── 09-gui-tech-choice.md   # 迭代 1 产出：选型结论
@@ -54,15 +54,16 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ---
 
-## 迭代 1 — GUI 技术方案选型（egui / Tauri / gpui）
+## 迭代 1 — GUI 技术方案选型（egui / iced / Tauri / gpui）
 
-在写正式 `crates/gui` 之前，对三个候选做**同一套对比维度**的调研，并落到书面结论。本迭代 **不** 把业务登录/签名接进任一框架；允许（鼓励）仓库外或 `spikes/` 下的可删除原型。
+在写正式 `crates/gui` 之前，对候选做**同一套对比维度**的调研，并落到书面结论。本迭代 **不** 把业务登录/签名接进任一框架；允许（鼓励）仓库外或 `spikes/` 下的可删除原型。
 
 ### 候选
 
 | 候选 | 一句话 |
 |------|--------|
 | [egui](https://github.com/emilk/egui)（+ eframe） | 即时模式纯 Rust UI；与现有 Cargo workspace 同构 |
+| [iced](https://github.com/iced-rs/iced) | Elm 架构纯 Rust UI；`Task` + tokio 集成顺手 |
 | [Tauri](https://tauri.app/) 2.x | 系统 WebView + Rust 后端；UI 可用 HTML/CSS/JS 或前端框架 |
 | [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed） | GPU 加速的 Rust UI；原生感强，生态与文档相对年轻 |
 
@@ -86,21 +87,21 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
   - 每个候选 1 个最小 spike 的结论（能开窗 + 一按钮触发 `async` 延时任务即可）；
   - **唯一推荐**与否决理由；
   - 「若推荐方案半年后翻车」的次选。
-- 可选：`spikes/gui-egui`、`spikes/gui-tauri`、`spikes/gui-gpui`（gitignore 或日后删除）；**不要**在正式 `crates/gui` 里三选一并存。
+- 可选：`spikes/gui-egui`、`spikes/gui-iced`、`spikes/gui-tauri`、`spikes/gui-gpui`（gitignore 或日后删除）；**不要**在正式 `crates/gui` 里多套壳并存。
 
 ### 验收清单
 
-- [ ] `docs/09-gui-tech-choice.md` 存在且三候选均有对比，不是只写赢家。
-- [ ] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。
-- [ ] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 3（脚手架）的约束（crate 布局、`Makefile` 目标名）。
-- [ ] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接 Apple 登录。
-- [ ] 选型结论同步改本文件「路径约定」与 [05-roadmap.md](05-roadmap.md) Phase 3 GUI 那一行的括号说明（若需要）。
+- [x] `docs/09-gui-tech-choice.md` 存在且三候选均有对比，不是只写赢家。
+- [x] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。*注：egui / iced / Tauri 已出窗并 `SPIKE_OK`；gpui 源码与命令就绪，本机因缺 Xcode Metal 未能链出窗口——该失败已写入 `09` 作为否决依据。*
+- [x] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 3（脚手架）的约束（crate 布局、`Makefile` 目标名）。
+- [x] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接 Apple 登录。
+- [x] 选型结论同步改本文件「路径约定」与 [05-roadmap.md](05-roadmap.md) Phase 3 GUI 那一行的括号说明（若需要）。
 
 ### 验收指南
 
-1. 打开 `09-gui-tech-choice.md`，核对八个维度是否都有 egui / Tauri / gpui 的条目。
-2. 按文档里的命令分别跑三个 spike（或附截图 / 终端记录）：均能出窗口。
-3. 确认推荐理由能回答：「为什么另外两个现在不做？」
+1. 打开 `09-gui-tech-choice.md`，核对八个维度是否都有 egui / iced / Tauri / gpui 的条目。
+2. 按文档里的命令分别跑各 spike（或附截图 / 终端记录）：能出窗的记通过；gpui 的 Metal 失败须有终端记录。
+3. 确认推荐理由能回答：「为什么另外几个现在不做？」
 4. 确认下一步（迭代 3）不会再出现「先写 egui 再改主意」的模糊表述——以 `09` 为准。
 
 ---

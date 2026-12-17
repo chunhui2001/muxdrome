@@ -32,10 +32,10 @@
 
 ## Phase 3 — 体验
 
-迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型调研（egui / Tauri / gpui）**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
+迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
 
-- [ ] GUI 技术方案选型（egui / Tauri / gpui）→ 结论见计划中的 `09-gui-tech-choice.md`
-- [ ] 简单 GUI（选型结果），复用同一库
+- [x] GUI 技术方案选型 → **egui + eframe**（次选 iced；再次 Tauri 2；否决 gpui）见 [09-gui-tech-choice.md](09-gui-tech-choice.md)
+- [ ] 简单 GUI（egui + eframe），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
 
@@ -71,3 +71,4 @@
 | 2026-12-17 | Phase 1 迭代 7：`install` 先签名再装；安装阶段要求恰好一台 USB；无设备时已签名包进 work/ |
 | 2026-12-17 | Phase 1 迭代 8：错误文案收口；`doctor` 摘要（会话 / usbmuxd / USB 数） |
 | 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
+| 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |

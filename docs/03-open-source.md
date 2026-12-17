@@ -48,6 +48,10 @@
 - [ ] sideport 中 usbmuxd → lockdown → AFC → install 的调用链
 - [ ] 当前目标 iOS 版本下 pairing / installation 的已知 breaking change
 
+## GUI 壳（Phase 3）
+
+正式 GUI 选型见 [09-gui-tech-choice.md](09-gui-tech-choice.md)：**egui + eframe**（次选 iced；再次 Tauri 2；本阶段不用 gpui）。业务仍只走共享 core，不在 UI 层复制门户 / 签名。
+
 ## 与本仓库的关系
 
 本仓库定位为 **自有产品化侧载工具**（CLI 优先，可对接未签名 IPA 打包流水线），代码可吸收上游库；文档记录选型与分叉原因，升级依赖时回看本文。

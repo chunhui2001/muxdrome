@@ -1,5 +1,7 @@
 /target/
 /dist/
+**/node_modules/
+spikes/**/target/
 **/*.rs.bk
 .DS_Store
 .env

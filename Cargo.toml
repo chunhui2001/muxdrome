@@ -4,6 +4,13 @@ members = [
     "crates/cli",
     "third_party/isideload",
 ]
+# Spikes are disposable prototypes (Phase 3 iter 1); keep them out of the workspace.
+exclude = [
+    "spikes/gui-egui",
+    "spikes/gui-tauri/src-tauri",
+    "spikes/gui-gpui",
+    "spikes/gui-iced",
+]
 default-members = ["crates/cli"]
 
 [workspace.package]
