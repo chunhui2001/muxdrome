@@ -16,6 +16,8 @@
 | [docs/04-apple-limits.md](docs/04-apple-limits.md) | 免费/付费账号限制与合规边界 |
 | [docs/05-roadmap.md](docs/05-roadmap.md) | MVP → 完整功能路线图 |
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
+| [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
+| [docs/08-phase3-plan.md](docs/08-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
 
 ## 快速原则
 

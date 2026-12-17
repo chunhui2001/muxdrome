@@ -32,9 +32,12 @@
 
 ## Phase 3 — 体验
 
+迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型调研（egui / Tauri / gpui）**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
+
+- [ ] GUI 技术方案选型（egui / Tauri / gpui）→ 结论见计划中的 `09-gui-tech-choice.md`
+- [ ] 简单 GUI（选型结果），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
-- [ ] 简单 GUI（egui 或 Tauri），复用同一库
 
 ## Phase 4 — 高级（按需）
 

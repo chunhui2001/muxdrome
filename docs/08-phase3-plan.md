@@ -1,0 +1,319 @@
+# Phase 3 开发计划 — 体验（选型 → GUI → Wi‑Fi → 刷新守护）
+
+总验收（来自 [05-roadmap.md](05-roadmap.md)）：在 macOS 上用 **GUI** 完成与 CLI 等价的「登录 → 选包 → 签/装」；同一套核心库驱动；随后支持 **Wi‑Fi 安装**（在已配对前提下）；最后可选 **定时刷新守护**（launchd），到期前重签重装。
+
+路径约定：
+
+- **先选型、再拆库、再挂壳**：GUI 栈在迭代 1 调研拍板（候选：**egui** / **Tauri** / **gpui**）；正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
+- **选型未定前不默认 egui**：迭代 1 产出书面结论后，后续迭代按该结论实现；换壳不影响 core API。
+- Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案（见 `errors`）；默认 `info` 不打 token、密码、cookie、p12。
+
+每完成一个迭代就停下来，按该迭代的验收清单和验收指南核对，再进入下一步。
+
+## 前置条件
+
+| 条件 | 说明 |
+|------|------|
+| Phase 1 完成线 | GUI 主流程验收需要真机签+装；未完成前可先做迭代 1–5（选型、拆库、脚手架、登录、设备列表） |
+| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB） |
+| `refresh` 命令 | **阻塞**迭代 9（守护）的「真重签」勾选。若 Phase 2 的 `refresh` 尚未落地，迭代 9 只验收 launchd 安装/卸载与空跑心跳，真正重签留待 `refresh` 可用后再补勾 |
+
+## 本阶段不做
+
+这些仍属 Phase 2 / 4 或明确延后：
+
+- 完整复制 Sideloadly 全部长尾 UI
+- Windows 优先；本阶段只保证 macOS（选型文档可记「日后 Windows」影响，但不作为 Phase 3 验收）
+- dylib 注入、去 extension、Apple Silicon 装 iOS App
+- GUI 内嵌公共 Anisette；地址仍须配置显式给出
+- 自动撤销证书（满额仍询问；拒绝则失败）
+
+## 建议测试环境
+
+- macOS，本机 `usbmuxd` 可用。
+- 一台已「信任此电脑」的 iPhone / iPad（USB；Wi‑Fi 迭代另需无线显示 / 配对仍有效）。
+- 备用 Apple ID + 自有流水线 unsigned IPA（与 Phase 1 相同）。
+- GUI 验收在本机窗口操作；守护验收用 `launchctl` 与日志文件，不依赖 GUI 常驻。
+- 选型迭代：三份最小可运行 spike（可丢弃），不必接钥匙串或真机。
+
+## 目标仓库形态（本阶段结束时）
+
+```text
+muxdrome/
+├── crates/
+│   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
+│   ├── cli/           # 薄封装：clap → core
+│   ├── gui/           # 选型结果（egui / Tauri / gpui）→ core
+│   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
+├── docs/
+│   └── 09-gui-tech-choice.md   # 迭代 1 产出：选型结论
+└── …
+```
+
+CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CLI。
+
+---
+
+## 迭代 1 — GUI 技术方案选型（egui / Tauri / gpui）
+
+在写正式 `crates/gui` 之前，对三个候选做**同一套对比维度**的调研，并落到书面结论。本迭代 **不** 把业务登录/签名接进任一框架；允许（鼓励）仓库外或 `spikes/` 下的可删除原型。
+
+### 候选
+
+| 候选 | 一句话 |
+|------|--------|
+| [egui](https://github.com/emilk/egui)（+ eframe） | 即时模式纯 Rust UI；与现有 Cargo workspace 同构 |
+| [Tauri](https://tauri.app/) 2.x | 系统 WebView + Rust 后端；UI 可用 HTML/CSS/JS 或前端框架 |
+| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed） | GPU 加速的 Rust UI；原生感强，生态与文档相对年轻 |
+
+### 必须对比的维度
+
+用同一张表给三个候选打分或写「通过 / 有条件 / 否」：
+
+1. **与 `muxdrome-core` 集成**：从 UI 线程调 async Rust（登录 / 装包）是否顺手；是否易注入 2FA / 满证询问回调。
+2. **macOS 打包与分发**：本地 `make run-gui`、签名/公证难度（本阶段可只要求本地可跑）。
+3. **密钥边界**：密码输入控件是否容易误记入日志 / WebView 持久化；是否便于「只走钥匙串」。
+4. **文件选择与长任务**：选 `.ipa`、后台签名时 UI 不卡死的惯用写法。
+5. **系统能力**：若 Phase 3 后期要托盘 / 通知，成本如何（可不做，但记一笔）。
+6. **学习与维护成本**：文档、示例、破坏性变更频率；一人维护是否吃力。
+7. **许可与依赖体积**：license、冷启动体感、依赖树大小（量级即可）。
+8. **风险**：gpui 是否适合「非 Zed 应用」独立使用；Tauri 是否引入不必要的前端栈；egui 观感是否可接受。
+
+### 产出物
+
+- 新文档 [`docs/09-gui-tech-choice.md`](09-gui-tech-choice.md)（本迭代创建），至少包含：
+  - 对比表（上列维度）；
+  - 每个候选 1 个最小 spike 的结论（能开窗 + 一按钮触发 `async` 延时任务即可）；
+  - **唯一推荐**与否决理由；
+  - 「若推荐方案半年后翻车」的次选。
+- 可选：`spikes/gui-egui`、`spikes/gui-tauri`、`spikes/gui-gpui`（gitignore 或日后删除）；**不要**在正式 `crates/gui` 里三选一并存。
+
+### 验收清单
+
+- [ ] `docs/09-gui-tech-choice.md` 存在且三候选均有对比，不是只写赢家。
+- [ ] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。
+- [ ] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 3（脚手架）的约束（crate 布局、`Makefile` 目标名）。
+- [ ] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接 Apple 登录。
+- [ ] 选型结论同步改本文件「路径约定」与 [05-roadmap.md](05-roadmap.md) Phase 3 GUI 那一行的括号说明（若需要）。
+
+### 验收指南
+
+1. 打开 `09-gui-tech-choice.md`，核对八个维度是否都有 egui / Tauri / gpui 的条目。
+2. 按文档里的命令分别跑三个 spike（或附截图 / 终端记录）：均能出窗口。
+3. 确认推荐理由能回答：「为什么另外两个现在不做？」
+4. 确认下一步（迭代 3）不会再出现「先写 egui 再改主意」的模糊表述——以 `09` 为准。
+
+---
+
+## 迭代 2 — 抽出 `muxdrome-core`
+
+把 `crates/cli` 里可复用的逻辑（至少：`config`、`credentials`/`vault`、`devices`、`errors`、`login`/`logout`、`sign`、`certs`、`install` 编排）迁到 library crate。`cli` 只保留参数解析、终端 I/O（密码 / 2FA / 满证询问）和日志初始化，业务调用 core。
+
+本迭代 **不改** 用户可见 CLI 行为，不新增正式 GUI。可与迭代 1 部分并行，但正式 `crates/gui` 须等迭代 1 结论 + 本迭代 core API 稳定后再开。
+
+### 验收清单
+
+- [ ] `make build` / `cargo test -p muxdrome-cli`（及 core 单测）通过。
+- [ ] 现有 CLI 子命令（`doctor` / `devices` / `login` / `logout` / `certs` / `sign` / `install`）行为与迁库前一致（抽查：无 USB 时 `install` 仍签名后黄字跳过）。
+- [ ] GUI / 其它 crate 尚未出现第二套登录或签名实现。
+- [ ] 仓库仍无真实密钥材料。
+
+### 验收指南
+
+1. `git diff` 确认业务逻辑主要在 `crates/core`，`cli` 变薄。
+2. `make run-release ARGS="doctor"` 与迁库前字段一致（配置路径、会话、usbmuxd、设备数）。
+3. 跑一遍 `cargo test`；重点看 `errors` / `config` 单测仍绿。
+4. 可选：对同一 unsigned IPA 再 `sign` 一次，产物仍进 `$MUXDROME_HOME/work/`。
+
+---
+
+## 迭代 3 — GUI 脚手架与状态页
+
+按 [`09-gui-tech-choice.md`](09-gui-tech-choice.md) 的结论新增 `crates/gui`。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不登录、不选包。
+
+`Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。
+
+### 验收清单
+
+- [ ] `make build-gui`（或等价）通过；能启动窗口。
+- [ ] 实现栈与 `09-gui-tech-choice.md` 推荐一致（不是 spike 残留的另一套）。
+- [ ] 首页展示：配置路径是否存在、当前 `apple_id`（可脱敏显示邮箱）、钥匙串会话有/无、`usbmuxd` 可达性、USB / 总设备数、isideload / idevice 版本。
+- [ ] 关闭窗口进程干净退出；不写密码文件。
+- [ ] 文档写明如何启动 GUI。
+
+### 验收指南
+
+1. `make run-gui`：窗口出现，状态与同机 `muxdrome doctor` 一致（允许刷新按钮后对齐）。
+2. 空 `MUXDROME_HOME` 与真实配置各开一次：前者提示需登录 / 缺配置；后者显示会话与设备摘要。
+3. 确认 UI 与日志默认不出现密码、token、p12。
+
+---
+
+## 迭代 4 — 账号与登录（GUI）
+
+GUI 内完成与 CLI 等价的登录路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则引导去配置或应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `login` 相同。提供退出当前账号（对齐 `logout` 单账号）。
+
+终端专用回调改为 core 可注入的 **交互 trait**（CLI 用 stdin；GUI 用对话框 / 面板）。
+
+### 验收清单
+
+- [ ] GUI 登录成功后，`doctor` / GUI 状态页均显示 keychain session present。
+- [ ] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。
+- [ ] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
+- [ ] GUI `logout`（或等价）后，再装/再签会要求重新登录。
+
+### 验收指南
+
+1. 未登录 → GUI 登录 → 成功 → 状态页会话变为 present。
+2. 故意错密一次：固定拒绝文案；配置文件无密码字段。
+3. 需要 2FA 时窗口可输入验证码并完成登录（与 CLI 同账号）。
+4. 退出账号后再打开 GUI：会话 missing。
+
+---
+
+## 迭代 5 — 设备列表（GUI）
+
+GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd 设备号。提供手动刷新。多 USB 时明确提示「安装需要恰好一台 USB」（与 Phase 1 规则一致；若 Phase 2 已有 `--udid`，本迭代可只展示，选择留到迭代 6）。
+
+### 验收清单
+
+- [ ] 列表字段与 `muxdrome devices` 一致。
+- [ ] 拔线 / 插线后点刷新，列表变化正确。
+- [ ] `usbmuxd` 不可达时显示固定文案（与 `errors` / CLI 一致），不崩溃。
+
+### 验收指南
+
+1. 无设备、一台 USB、（若有）网络设备：GUI 与 CLI 对照。
+2. 人为造成 usbmuxd 不可达（或模拟错误路径）：UI 显示可达性失败文案。
+3. 两台 USB（若可得）：UI 警告安装约束，而不是静默选一台。
+
+---
+
+## 迭代 6 — 签名与安装主流程（GUI）
+
+主界面：选择 `.ipa` → **Sign** 与/或 **Install**。调用 core，与 CLI 同规则：
+
+- 签名产物进 `$MUXDROME_HOME/work/`。
+- 安装要求恰好一台 USB（或 Phase 2 已支持的 UDID 选择）。
+- 无 USB 时：签名可完成，安装跳过并给出与 CLI 同语义的警告（退出码对 CLI；GUI 用非模态状态 / 横幅）。
+- 满证：GUI 内询问是否撤销；拒绝则固定「未撤销 / 会使已签 App 失效」文案。
+- 用户可见错误继续走 `errors` 固定文案；细节仅 debug。
+
+进度：若 Phase 2 已有百分比，GUI 显示；否则至少有阶段文案（登录中 / 门户 / 签名 / 安装）。
+
+### 验收清单
+
+- [ ] GUI Sign：产物路径可见，可用 `codesign -dv` 抽查。
+- [ ] GUI Install（一台已信任 USB + unsigned IPA）：手机主屏出现图标。
+- [ ] 冷启动能进启动页（与 Phase 1 完成线同标准）。
+- [ ] 无 USB 时 Install：不装设备，work/ 有签名包，UI 说明原因。
+- [ ] 损坏 IPA / 未配对：固定文案，无密钥泄漏。
+
+### 验收指南
+
+1. 对照 CLI：同一 IPA、同一账号，GUI Sign 与 `muxdrome sign` 产物均可 `codesign -dv`。
+2. 插一台信任机，GUI Install → 主屏图标 → 冷启动启动页。
+3. 拔掉手机再 Install：签名成功 + 跳过安装提示。
+4. 负向：坏 IPA、（可选）取消信任后安装，文案落在「包无效」或「未配对/未信任」。
+
+---
+
+## 迭代 7 — 证书与设置面板（GUI）
+
+- **证书页**：等价 `muxdrome certs`（team / name / machine / serial / local 匹配），只读表格。
+- **设置页**：只编辑非秘密项（当前账号切换、`anisette_url`、打开配置目录）；密码仍只在登录流出现。
+- 可选：在状态页保留一键「复制 doctor 摘要」（不含密钥）。
+
+### 验收清单
+
+- [ ] 证书表与 CLI `certs` 一致（含 local 匹配列语义）。
+- [ ] 设置里改 `anisette_url` 会写回 `config.toml`；不含密码键。
+- [ ] 输出区域无 DER / 私钥 / 密码。
+
+### 验收指南
+
+1. CLI `certs` 与 GUI 证书页并排核对行数与 serial。
+2. 改 Anisette URL → 重启 GUI → 状态 / 配置文件均为新值。
+3. 搜索 GUI 日志与配置：无 `password =`、无 p12 正文。
+
+---
+
+## 迭代 8 — Wi‑Fi 安装
+
+在 **已配对且 usbmuxd 仍能看见该设备（connection = network）** 的前提下，允许安装目标为网络设备（CLI + GUI + core 同一开关）。
+
+须写清限制（文档 + UI 提示）：
+
+- 首次仍通常要 USB 信任 / 配对；无线显示关闭后设备可能消失。
+- 多设备时的选择规则（沿用 Phase 2 `--udid`，或「恰好一台可用安装目标」）。
+
+### 验收清单
+
+- [ ] 文档说明 Wi‑Fi 安装前置条件与失败文案。
+- [ ] CLI：在仅网络可见的一台已配对设备上，`install` 能装上（或明确的跳过/失败文案，若系统拒绝）。
+- [ ] GUI：可选网络设备作为安装目标，行为与 CLI 一致。
+- [ ] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。
+
+### 验收指南
+
+1. USB 安装并信任一次 → 打开无线显示 → 拔掉线 → `devices` 见 network。
+2. `muxdrome install <ipa>`（及 GUI）对应该设备，确认主屏更新 / 重装成功。
+3. 关闭无线显示后再装：应得到清晰「无可用设备」类文案，而不是悬挂。
+4. 对照错误表：配对失效时仍指向信任 / 配对，而不是原始协议错误。
+
+---
+
+## 迭代 9 — 后台 / 定时刷新守护（可选 launchd）
+
+提供可安装的用户级 launchd agent（或等价）：按间隔调用 core 的 refresh（重签已装 / 已知 bundle）。GUI 或 CLI 能 **安装 / 卸载** agent，并显示最近一次运行结果（成功 / 固定错误文案）。
+
+依赖：Phase 2 `muxdrome refresh`（或 core 等价 API）。若尚未就绪：
+
+- 本迭代交付：agent plist 模板、`muxdrome daemon install|uninstall|status`、心跳日志。
+- 验收勾「真正重签」项保持未完成，待 refresh 落地后补测。
+
+### 验收清单
+
+- [ ] 不自动提升权限；用户显式安装 agent。
+- [ ] `status` 能区分：未安装 / 已安装未跑 / 最近成功 / 最近失败（失败为固定文案）。
+- [ ] agent 日志与 GUI/CLI 默认级别均无密钥。
+- [ ] 卸载后 `launchctl` 不再加载该 job。
+- [ ] （若 refresh 已可用）到期或手动触发一次：App 被重签重装或给出明确跳过原因。
+
+### 验收指南
+
+1. `daemon install` → `launchctl print`（或 `list`）能看到 job。
+2. 等待一轮或手动 start → 日志有心跳或 refresh 结果。
+3. `daemon uninstall` → job 消失；再 status 为未安装。
+4. 负向：无登录会话时失败文案指向 `login`，不刷 token。
+
+---
+
+## Phase 3 完成线
+
+全部满足才算 Phase 3 完成：
+
+| # | 条件 | 说明 |
+|---|------|------|
+| 0 | 选型落地 | `09-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
+| 1 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
+| 2 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
+| 3 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |
+| 4 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
+| 5 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+
+迭代 1–7 构成「选型 + GUI 主线」；8–9 为体验增强。可在 1–7 完成后先标 **GUI 主线完成**，再继续 8–9。
+
+---
+
+## 与 Phase 2 的衔接（避免返工）
+
+| Phase 2 项 | 对 Phase 3 的影响 |
+|------------|-------------------|
+| `--udid` | 迭代 6/8 的设备选择可直接绑下拉框 |
+| 安装进度 | 迭代 6 进度条有数据源 |
+| `refresh` | 迭代 9 的实质重签 |
+| 脱敏 debug | GUI / 守护同样受益 |
+| 证书撤销命令 | 满额询问可复用；GUI 不必另做管理台 |
+
+建议：Phase 2 与 Phase 3 迭代 1（选型）/ 迭代 2（拆 core）可并行；**不要**在未拆 core、未完成选型前在正式 `gui` 里复制 `sign`/`install`。
