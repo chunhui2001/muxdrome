@@ -32,7 +32,9 @@
 muxdrome/
 ├── Cargo.toml          # workspace
 ├── crates/
-│   └── cli/            # 命令行入口（脚手架）
+│   └── cli/            # 命令行入口
+├── third_party/
+│   └── isideload/      # vendored：登录 / 门户 / 重签 / 安装（可改源码）
 ├── docs/               # 背景与设计文档
 └── README.md
 ```

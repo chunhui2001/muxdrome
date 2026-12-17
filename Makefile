@@ -48,6 +48,7 @@ help: ## 显示快捷指令
 	@echo '  RUST_LOG=debug make run ARGS=doctor'
 	@echo '  RUST_LOG=debug make run ARGS=devices'
 	@echo '  RUST_LOG=debug make run ARGS=login'
+	@echo '  MUXDROME_CURL_LOG=1 DEBUG_SENSITIVE=1 make run ARGS="login"'
 	@echo '  RUST_LOG=debug make run ARGS=logout'
 	@echo '  RUST_LOG=debug make run ARGS=certs'
 	@echo "  RUST_LOG=debug make run ARGS='sign ./app-unsigned.ipa'"

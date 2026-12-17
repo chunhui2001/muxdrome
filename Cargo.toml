@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/cli",
+    "third_party/isideload",
 ]
 default-members = ["crates/cli"]
 
@@ -18,9 +19,9 @@ env_logger = "0.11"
 # release isideload uses, with defaults off so its aws-lc backend stays off
 # (isideload selects ring). usbmuxd is the device transport for later steps.
 idevice = { version = "=0.1.68", default-features = false, features = ["usbmuxd"] }
+# Vendored under third_party/isideload (edit in-tree; see that crate’s VENDOR.md).
 # install is also a default feature; name it so the sideload path stays on.
-# default features also pull keyring-storage for Anisette/session material.
-isideload = { version = "=0.6.4", features = ["install"] }
+isideload = { path = "third_party/isideload", features = ["install"] }
 log = "0.4"
 # Same major line isideload 0.6.4 uses for login Result/Report types.
 rootcause = "0.13"

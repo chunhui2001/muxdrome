@@ -14,6 +14,8 @@
 *.pem
 *.mobileprovision
 *.cer
+# Public Apple CA certs embedded by vendored isideload (not credentials).
+!third_party/isideload/src/assets/*.cer
 *.certSigningRequest
 pairing/*.plist
 anisette-cache/

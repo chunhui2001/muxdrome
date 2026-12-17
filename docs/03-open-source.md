@@ -22,16 +22,17 @@
 
 ## 建议采用策略
 
-**路径 A（推荐起步）**
+**路径 A（当前）**
 
-1. 依赖 `isideload` + `idevice`。
-2. 自写 CLI：`muxdrome install ./app.ipa`。
-3. 兼容性问题优先向 Impactor / isideload 的 issue / 协议层对齐。
+1. **`isideload` 已 vendoring 进本仓库**（`third_party/isideload`，MIT，见该目录 `VENDOR.md` / `LICENSE`），path 依赖，可直接改源码；**不再** crates.io / git 引用上游仓库。
+2. `idevice` 仍用 crates.io 钉死版本。
+3. 自写 CLI：`muxdrome install ./app.ipa`。
+4. 兼容性问题可对照 Impactor 等开源实现；与上游官方 crate 同步时按 `VENDOR.md` 手工合并。
 
-**路径 B（深度可控）**
+**路径 B（更深可控）**
 
 1. 设备层自己基于 `idevice`（或自研协议，成本高）。
-2. 门户层对照开源重新封装，减少对单一库大版本绑定。
+2. 门户层对照开源重新封装，进一步减少对 vendored `isideload` 的依赖面。
 
 **不推荐**
 
