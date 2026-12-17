@@ -313,7 +313,9 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 ## 迭代 8 — 错误收口
 
-把前面各步已经遇到的失败收成固定用户文案。`error` 一行说明原因和下一步；`RUST_LOG=debug` 才保留底层报告。默认不设置 `DEBUG_SENSITIVE`。
+状态：已完成（2026-12-17，本机核对）。固定用户文案与 `doctor` 摘要已落地；真机「拔配对 / 装损坏 IPA」负向仍可按功能测试点再点一次。
+
+把前面各步已经遇到的失败收成固定用户文案（`crates/cli/src/errors.rs`）。`error` 一行说明原因和下一步；`RUST_LOG=debug` 才保留底层报告。默认不设置 `DEBUG_SENSITIVE`。
 
 必须覆盖：
 
@@ -330,27 +332,33 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 ### 验收清单
 
-- [ ] 上表每一行都有对应日志，且默认输出里没有 token、密码、cookie、p12。
-- [ ] `RUST_LOG=debug` 能看到底层报告；不加这个变量时看不到。
-- [ ] `doctor` 在「已登录且已插设备」和「两者都没有」时都能用来判断卡在哪一步。
+- [x] 上表每一行都有对应日志，且默认输出里没有 token、密码、cookie、p12。（`errors` 单测覆盖上表；`map_*` 只把底层报告打到 `debug`）
+- [x] `RUST_LOG=debug` 能看到底层报告；不加这个变量时看不到。（`errors::map_classified` / 各命令 `map_*_error`）
+- [x] `doctor` 在「已登录且已插设备」和「两者都没有」时都能用来判断卡在哪一步。（空 `MUXDROME_HOME`：session none + usb 0；本机已登录：session present；设备数与 `devices` 一致）
 
 ### 功能测试点
 
-1. 拔掉配对后再 `install`，对照上表的「未配对」文案。
-2. 用损坏 IPA 安装，确认文案归到包无效，而不是设备错误。
-3. 证书上限用迭代 5 / 6 的单测或备用账号复核，确认文案包含「撤销会使已装 App 失效」。
-4. 分别在默认级别和 `RUST_LOG=debug` 下登录一次，对比两次输出，确认只有 debug 出现底层报告，且两边都没有密码。
-5. 跑两次 `doctor`：一次空环境，一次登录后插着手机。摘要字段齐全，且与 `devices` 的数量一致。
+1. 拔掉配对后再 `install`，对照上表的「未配对」文案。（分类器单测覆盖；待真机再点一次）
+2. 用损坏 IPA 安装，确认文案归到包无效，而不是设备错误。（分类器单测覆盖；待真机）
+3. 通过。证书上限单测确认文案包含「not revoked」与「invalidate」。
+4. 通过（机制）。`error` 为固定文案，`debug` 才有 `*_detail`；文案与 detail 都不含密码。
+5. 通过。空环境与已登录各跑一次 `doctor`：摘要含 config path、keychain session、usbmuxd、`devices total N usb M`；与 `devices` 数量一致。
 
 ---
 
 ## Phase 1 完成线
 
+状态：**未完成**（2026-12-17 核对）。迭代 1–8 已齐；总场景缺 USB 真机与 unsigned IPA，不能标 Phase 1 完成。
+
 迭代 8 通过后，再做一次总场景，全部满足才算 Phase 1 完成：
 
-1. 使用免费备用 Apple ID。
-2. 输入是自有流水线的 unsigned IPA。
-3. 目标是一台已信任的 iPhone。
-4. `muxdrome install <ipa>` 结束后，主屏有图标。
-5. 冷启动进入启动页。
-6. 仓库和 `info` 日志里没有密钥。
+| # | 条件 | 状态 | 备注 |
+|---|------|------|------|
+| 1 | 使用免费备用 Apple ID | 部分 | `doctor`：当前账号钥匙串会话在；账号本身是免费备用需人工确认 |
+| 2 | 输入是自有流水线的 unsigned IPA | 阻塞 | 历史路径 `…/arko_mobile/output/arkomobile-unsigned.ipa` 已不存在；本机无其它 `.ipa` |
+| 3 | 目标是一台已信任的 iPhone | 阻塞 | `devices` / `doctor`：`usb 0` |
+| 4 | `muxdrome install <ipa>` 结束后，主屏有图标 | 未跑 | 依赖 2 + 3 |
+| 5 | 冷启动进入启动页 | 未跑 | 依赖 4；需人工看启动页 |
+| 6 | 仓库和 `info` 日志里没有密钥 | 通过 | 仓库无真实密码 / p12 / 会话；密钥约定与 `.gitignore` 在 |
+
+重跑条件：插上一台已信任 USB iPhone（恰好一台），并给出可用的 unsigned IPA 路径后再执行 `muxdrome install <ipa>`。

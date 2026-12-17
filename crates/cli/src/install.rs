@@ -22,8 +22,9 @@ use isideload::util::device::IdeviceInfo;
 use crate::config;
 use crate::credentials;
 use crate::devices;
+use crate::errors;
 use crate::login;
-use crate::sign::{self, CERT_LIMIT_REFUSED, MACHINE_NAME, NOT_LOGGED_IN};
+use crate::sign::{self, MACHINE_NAME, NOT_LOGGED_IN};
 use crate::vault::VaultStorage;
 
 const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device Management \
@@ -182,47 +183,12 @@ fn warn_install_skipped(reason: &str, kept: &std::path::Path) {
 }
 
 fn map_install_error(err: impl std::fmt::Display) -> anyhow::Error {
-    let detail = err.to_string();
-    let message = classify_install_error(&detail);
-    log::error!("{message}");
-    log::debug!("install detail: {detail}");
-    anyhow!(message)
+    errors::map_classified(err, classify_install_error, "install detail")
 }
 
 fn classify_install_error(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-
-    if lower.contains("7460") || lower.contains("maximum number of certificates") {
-        return CERT_LIMIT_REFUSED.to_string();
-    }
-    if lower.contains("invalid bundle")
-        || lower.contains("failed to open application archive")
-        || lower.contains("no payload")
-        || (lower.contains("zip") && lower.contains("archive"))
-    {
-        return "invalid IPA: package is not a readable iOS app archive".to_string();
-    }
-    if login::looks_like_password_rejection(text) {
-        return "Apple ID password or account rejected; run muxdrome login again".to_string();
-    }
-    if lower.contains("anisette") {
-        return "Anisette is unavailable; check anisette_url and try again".to_string();
-    }
-    if lower.contains("2fa") || lower.contains("verification") {
-        return "verification code failed; run muxdrome install again".to_string();
-    }
-    if looks_like_pairing_or_trust(&lower) {
-        return "device is not paired or not trusted; unlock the iPhone and tap Trust, \
-or open Settings → General → VPN & Device Management"
-            .to_string();
-    }
-    if looks_like_install_reject(&lower) {
-        return "install rejected by iOS (entitlements or provisioning out of free-signing scope); \
-check the app capabilities, not a generic install failure"
-            .to_string();
-    }
-    if lower.contains("usbmuxd") || lower.contains("connection refused") {
-        return devices::UNREACHABLE.to_string();
+    if let Some(message) = errors::classify_install_like(text) {
+        return message;
     }
     let sign_message = sign::classify_sign_error(text);
     if sign_message != "signing failed" {
@@ -231,35 +197,15 @@ check the app capabilities, not a generic install failure"
     "install failed".to_string()
 }
 
-fn looks_like_pairing_or_trust(lower: &str) -> bool {
-    lower.contains("pair")
-        || lower.contains("pairing")
-        || lower.contains("trust")
-        || lower.contains("lockdown")
-        || lower.contains("get_pair_record")
-        || lower.contains("pairrecord")
-        || lower.contains("user denied")
-        || lower.contains("dialog response pending")
-}
-
-fn looks_like_install_reject(lower: &str) -> bool {
-    lower.contains("entitlement")
-        || lower.contains("provision")
-        || lower.contains("applicationverificationfailed")
-        || lower.contains("invalid code signature")
-        || lower.contains("mismatched application identifier")
-        || (lower.contains("installation")
-            && (lower.contains("denied") || lower.contains("reject")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errors::{INSTALL_REJECTED, INVALID_IPA, NOT_PAIRED_OR_TRUSTED};
 
     #[test]
     fn pairing_errors_point_to_trust() {
         let message = classify_install_error("Failed to get device pairing file: UserDeniedPairing");
-        assert!(message.contains("paired") || message.contains("Trust"), "{message}");
+        assert_eq!(message, NOT_PAIRED_OR_TRUSTED);
         assert!(!message.contains("UserDeniedPairing"), "{message}");
     }
 
@@ -268,15 +214,14 @@ mod tests {
         let message = classify_install_error(
             "InstallationProxy error: entitlement com.apple.push not allowed",
         );
-        assert!(message.contains("entitlements"), "{message}");
-        assert!(message.contains("free-signing"), "{message}");
+        assert_eq!(message, INSTALL_REJECTED);
     }
 
     #[test]
     fn invalid_ipa_is_labeled() {
         let message =
             classify_install_error("Failed to open application archive: invalid Zip archive");
-        assert!(message.contains("invalid IPA"), "{message}");
+        assert_eq!(message, INVALID_IPA);
     }
 
     #[test]

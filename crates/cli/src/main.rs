@@ -4,6 +4,7 @@ mod certs;
 mod config;
 mod credentials;
 mod devices;
+mod errors;
 mod install;
 mod logging;
 mod login;
@@ -58,12 +59,7 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
-        Commands::Doctor => {
-            log::info!("isideload init ok");
-            log::info!("isideload version {}", env!("MUXDROME_ISIDELOAD_VERSION"));
-            log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
-            config::doctor_report()
-        }
+        Commands::Doctor => doctor().await,
         Commands::Devices => report_devices().await,
         Commands::Login => login::run().await,
         Commands::Logout => logout::run(),
@@ -82,6 +78,47 @@ fn init_runtime() -> Result<()> {
         .install_default()
         .map_err(|_| anyhow!("failed to install rustls crypto provider"))?;
     isideload::init().map_err(|err| anyhow!("isideload init failed: {err}"))
+}
+
+/// Init + config + a short status block: usbmuxd, keychain session, USB count.
+async fn doctor() -> Result<()> {
+    log::info!("isideload init ok");
+    log::info!("isideload version {}", env!("MUXDROME_ISIDELOAD_VERSION"));
+    log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
+    let cfg = config::doctor_report()?;
+    doctor_session_summary(&cfg);
+    doctor_device_summary().await;
+    Ok(())
+}
+
+fn doctor_session_summary(cfg: &config::Config) {
+    let Some(email) = cfg.apple_id.as_deref() else {
+        log::info!("keychain session none (no apple_id)");
+        return;
+    };
+    match credentials::load_password(email) {
+        Ok(Some(_)) => log::info!("keychain session present for {email}"),
+        Ok(None) => log::info!("keychain session missing for {email}"),
+        Err(err) => log::info!("keychain session unknown for {email}: {err}"),
+    }
+}
+
+async fn doctor_device_summary() {
+    match devices::list().await {
+        Ok(listed) => {
+            let usb = listed
+                .iter()
+                .filter(|device| device.connection == "USB")
+                .count();
+            log::info!("usbmuxd reachable");
+            log::info!("devices total {} usb {}", listed.len(), usb);
+        }
+        Err(err) => {
+            log::info!("usbmuxd unreachable");
+            log::info!("devices total 0 usb 0");
+            log::debug!("usbmuxd: {}", err.detail);
+        }
+    }
 }
 
 async fn report_devices() -> Result<()> {

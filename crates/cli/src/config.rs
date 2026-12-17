@@ -94,7 +94,10 @@ pub fn work_dir() -> Result<PathBuf> {
 }
 
 /// Read config for `doctor`. Missing file is success. Nothing is written.
-pub fn doctor_report() -> Result<()> {
+///
+/// Returns the parsed config (empty when the file is absent) so callers can
+/// add session / device summary without reloading.
+pub fn doctor_report() -> Result<Config> {
     report_root(&config_root()?)
 }
 
@@ -416,7 +419,7 @@ fn toml_basic_string(value: &str) -> String {
     out
 }
 
-fn report_root(root: &Path) -> Result<()> {
+fn report_root(root: &Path) -> Result<Config> {
     let path = config_path(root);
     log::info!("config path {}", path.display());
 
@@ -426,7 +429,7 @@ fn report_root(root: &Path) -> Result<()> {
             "👉 Run muxdrome login to create {} with fields {FIELDS} (see config.example.toml)",
             path.display()
         );
-        return Ok(());
+        return Ok(empty_config());
     }
     if !path.is_file() {
         let msg = format!("config file {}: expected a file", path.display());
@@ -451,7 +454,7 @@ fn report_root(root: &Path) -> Result<()> {
     if let Some(url) = &config.anisette_url {
         log::info!("anisette_url {url}");
     }
-    Ok(())
+    Ok(config)
 }
 
 fn read_config_file(path: &Path) -> Result<Config> {

@@ -17,12 +17,11 @@ use rootcause::prelude::*;
 
 use crate::config;
 use crate::credentials;
+use crate::errors::{self, CERT_LIMIT_REFUSED};
 use crate::login;
 use crate::vault::VaultStorage;
 
 pub(crate) const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
-pub(crate) const CERT_LIMIT_REFUSED: &str = "certificate limit reached; existing certificates were not revoked \
-(revoking would invalidate apps already signed with them)";
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
 pub async fn run(ipa: PathBuf) -> Result<()> {
@@ -414,35 +413,11 @@ fn read_line() -> Result<String, Report> {
 }
 
 pub(crate) fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
-    let detail = err.to_string();
-    let message = classify_sign_error(&detail);
-    log::error!("{message}");
-    log::debug!("sign detail: {detail}");
-    anyhow!(message)
+    errors::map_classified(err, classify_sign_error, "sign detail")
 }
 
 pub(crate) fn classify_sign_error(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("7460") || lower.contains("maximum number of certificates") {
-        return CERT_LIMIT_REFUSED.to_string();
-    }
-    if lower.contains("invalid bundle")
-        || lower.contains("failed to open application archive")
-        || lower.contains("no payload")
-        || lower.contains("zip")
-    {
-        return "invalid IPA: package is not a readable iOS app archive".to_string();
-    }
-    if login::looks_like_password_rejection(text) {
-        return format!("Apple ID password or account rejected; run muxdrome login again");
-    }
-    if lower.contains("anisette") {
-        return "Anisette is unavailable; check anisette_url and try again".to_string();
-    }
-    if lower.contains("2fa") || lower.contains("verification") {
-        return "verification code failed; run muxdrome sign again".to_string();
-    }
-    "signing failed".to_string()
+    errors::classify_sign_like(text).unwrap_or_else(|| "signing failed".to_string())
 }
 
 #[cfg(test)]
@@ -493,6 +468,7 @@ mod tests {
     #[test]
     fn cert_limit_message_mentions_invalidate() {
         let message = classify_sign_error("Developer error 7460: Maximum number of certificates reached");
+        assert_eq!(message, CERT_LIMIT_REFUSED);
         assert!(message.contains("not revoked"), "{message}");
         assert!(message.contains("invalidate"), "{message}");
     }
@@ -500,7 +476,15 @@ mod tests {
     #[test]
     fn invalid_archive_is_labeled() {
         let message = classify_sign_error("Failed to open application archive: invalid Zip archive");
-        assert!(message.contains("invalid IPA"), "{message}");
+        assert_eq!(message, errors::INVALID_IPA);
+    }
+
+    #[test]
+    fn app_id_quota_is_labeled() {
+        let message = classify_sign_error(
+            "Your maximum App ID limit has been reached. You may create up to 10 App IDs every 7 days.",
+        );
+        assert_eq!(message, errors::APP_ID_QUOTA);
     }
 
     #[test]

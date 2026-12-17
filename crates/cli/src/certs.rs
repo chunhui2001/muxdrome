@@ -296,25 +296,12 @@ fn load_local_public_key_der(email: &str) -> Result<Option<Vec<u8>>> {
 }
 
 fn map_certs_error(err: impl std::fmt::Display) -> anyhow::Error {
-    let detail = err.to_string();
-    let message = classify_certs_error(&detail);
-    log::error!("{message}");
-    log::debug!("certs detail: {detail}");
-    anyhow!(message)
+    crate::errors::map_classified(err, classify_certs_error, "certs detail")
 }
 
 fn classify_certs_error(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    if login::looks_like_password_rejection(text) {
-        return "Apple ID password or account rejected; run muxdrome login again".to_string();
-    }
-    if lower.contains("anisette") {
-        return "Anisette is unavailable; check anisette_url and try again".to_string();
-    }
-    if lower.contains("2fa") || lower.contains("verification") {
-        return "verification code failed; run muxdrome certs again".to_string();
-    }
-    "failed to list development certificates".to_string()
+    crate::errors::classify_certs_like(text)
+        .unwrap_or_else(|| "failed to list development certificates".to_string())
 }
 
 #[cfg(test)]
@@ -350,10 +337,7 @@ mod tests {
     #[test]
     fn classify_keeps_sensitive_detail_out_of_user_message() {
         let message = classify_certs_error("anisette timeout while fetching");
-        assert_eq!(
-            message,
-            "Anisette is unavailable; check anisette_url and try again"
-        );
+        assert_eq!(message, crate::errors::ANISETTE_UNAVAILABLE);
         assert!(!message.contains("timeout"));
     }
 

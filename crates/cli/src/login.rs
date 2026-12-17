@@ -116,8 +116,7 @@ pub(crate) async fn attempt_login(
 }
 
 pub(crate) fn looks_like_password_rejection(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("password") || lower.contains("account rejected")
+    crate::errors::looks_like_password_rejection(message)
 }
 
 fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<String> {
@@ -539,13 +538,13 @@ fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
 fn classify_login_error(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if looks_like_anisette(&lower) {
-        return "Anisette is unavailable; check anisette_url and try again".to_string();
+        return crate::errors::ANISETTE_UNAVAILABLE.to_string();
     }
     if let Some(apple_message) = auth_error_message(text) {
         return format!("Apple ID password or account rejected: {apple_message}");
     }
-    if lower.contains("2fa") || lower.contains("verification") {
-        return "verification code failed; run muxdrome login again".to_string();
+    if crate::errors::looks_like_verification(&lower) {
+        return crate::errors::verification_failed("login");
     }
     // Transient Apple / Anisette / network failures often land here; account
     // switches share one ani_state and can flake once before succeeding.

@@ -6,9 +6,9 @@
 - [x] 背景 / 架构 / 开源 / 限制 / 未签名 IPA 衔接文档
 - [x] Cargo workspace + 空 CLI 脚手架
 
-## Phase 1 — MVP CLI（签 + 装）（当前）
+## Phase 1 — MVP CLI（签 + 装）（当前；完成线未完成）
 
-验收标准：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。
+验收标准：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。完成线核对表见 [07-phase1-plan.md](07-phase1-plan.md)。
 
 迭代拆分、每步验收清单和功能测试点见 [07-phase1-plan.md](07-phase1-plan.md)。
 
@@ -18,7 +18,7 @@
 - [x] `muxdrome certs`：列出当前账号开发证书（本机是否匹配）
 - [x] `muxdrome install <ipa>`：登录 → 门户 → 重签 →（恰好一台 USB）安装
 - [x] 2FA 交互输入（`login`；多账号 + `logout`）
-- [ ] 可读错误（未配对、证书满、安装失败；登录 / 签名侧单行错误已有）
+- [x] 可读错误（未配对、证书满、App ID 额度、安装拒绝、2FA/密码；`doctor` 摘要）
 - [x] 密钥不写进仓库；本地配置目录约定落地（`accounts` + 钥匙串按邮箱存密码）
 
 ## Phase 2 — 实用增强
@@ -66,3 +66,5 @@
 | 2026-12-17 | 迭代 5 完成：`sign`、codesign ANSI 摘要、满证询问/撤销、钥匙串 vault 本机核对通过 |
 | 2026-12-17 | Phase 1 迭代 6：`certs` 列出门户开发证书与本机匹配；多账号选择；ANSI 表格（含 team / 完整 serial） |
 | 2026-12-17 | Phase 1 迭代 7：`install` 先签名再装；安装阶段要求恰好一台 USB；无设备时已签名包进 work/ |
+| 2026-12-17 | Phase 1 迭代 8：错误文案收口；`doctor` 摘要（会话 / usbmuxd / USB 数） |
+| 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
