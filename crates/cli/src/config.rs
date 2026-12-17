@@ -1,8 +1,9 @@
 //! Local non-secret settings.
 //!
 //! Root directory is `$MUXDROME_HOME`, or `~/.config/muxdrome/` when that
-//! variable is unset. Reads `config.toml`; `login` may update `apple_id` /
-//! `accounts`.
+//! variable is unset. Reads `config.toml`; a missing file is treated as empty
+//! so `login` can create it from prompts (`apple_id` / `accounts` /
+//! `anisette_url`).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use serde::Deserialize;
 
 const FILE_NAME: &str = "config.toml";
 const FIELDS: &str = "apple_id, accounts, anisette, anisette_url";
+const DEFAULT_ANISETTE: &str = "remote-v3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -91,7 +93,11 @@ pub fn doctor_report() -> Result<()> {
     report_root(&config_root()?)
 }
 
-/// Load `config.toml` for commands that need settings. Missing file is an error.
+/// Load `config.toml` for commands that need settings.
+///
+/// A missing file yields an empty config; `login` creates it when the user
+/// answers prompts. A path that exists but is not a regular file is still an
+/// error.
 pub fn load() -> Result<(PathBuf, Config)> {
     let root = config_root()?;
     let path = config_path(&root);
@@ -99,14 +105,22 @@ pub fn load() -> Result<(PathBuf, Config)> {
     Ok((path, config))
 }
 
+fn empty_config() -> Config {
+    Config {
+        apple_id: None,
+        accounts: Vec::new(),
+        anisette: None,
+        anisette_url: None,
+    }
+}
+
 fn load_from(path: &Path) -> Result<Config> {
     if !path.exists() {
-        let msg = format!(
-            "config file missing: create {} with fields {FIELDS} (see config.example.toml)",
+        log::info!(
+            "config file missing; run login to create {} (fields {FIELDS})",
             path.display()
         );
-        log::error!("{msg}");
-        bail!(msg);
+        return Ok(empty_config());
     }
     if !path.is_file() {
         let msg = format!("config file {}: expected a file", path.display());
@@ -117,10 +131,11 @@ fn load_from(path: &Path) -> Result<Config> {
 }
 
 /// Set the current Apple ID and ensure it appears in `accounts`.
+///
+/// Creates the config directory and file when they do not exist yet.
 pub fn set_current_account(path: &Path, email: &str) -> Result<()> {
     let email = required_text("apple_id", email.to_string())?;
-    let text = std::fs::read_to_string(path)
-        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    let (text, created) = read_config_text_or_empty(path)?;
     let parsed = parse_config_text(&text)
         .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
 
@@ -131,6 +146,7 @@ pub fn set_current_account(path: &Path, email: &str) -> Result<()> {
 
     let mut updated = replace_or_insert_field(&text, "apple_id", &email);
     updated = replace_or_insert_string_array(&updated, "accounts", &accounts);
+    updated = ensure_default_anisette(&updated);
     let check = parse_config_text(&updated)
         .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
     if check.apple_id.as_deref() != Some(email.as_str())
@@ -140,12 +156,16 @@ pub fn set_current_account(path: &Path, email: &str) -> Result<()> {
         log::error!("{msg}");
         bail!(msg);
     }
-    std::fs::write(path, updated)
-        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    write_config_file(path, &updated)?;
+    if created {
+        log::info!("created config file {}", path.display());
+    }
     Ok(())
 }
 
 /// Update `anisette_url` in place, keeping comments and other fields.
+///
+/// Creates the config directory and file when they do not exist yet.
 pub fn set_anisette_url(path: &Path, url: &str) -> Result<()> {
     set_toml_string(path, "anisette_url", url, |parsed, value| {
         parsed.anisette_url.as_deref() == Some(value)
@@ -159,9 +179,9 @@ fn set_toml_string(
     check: impl Fn(&Config, &str) -> bool,
 ) -> Result<()> {
     let value = required_text(field, value.to_string())?;
-    let text = std::fs::read_to_string(path)
-        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
-    let updated = replace_or_insert_field(&text, field, &value);
+    let (text, created) = read_config_text_or_empty(path)?;
+    let mut updated = replace_or_insert_field(&text, field, &value);
+    updated = ensure_default_anisette(&updated);
     let parsed = parse_config_text(&updated)
         .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
     if !check(&parsed, &value) {
@@ -169,9 +189,50 @@ fn set_toml_string(
         log::error!("{msg}");
         bail!(msg);
     }
-    std::fs::write(path, updated)
-        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    write_config_file(path, &updated)?;
+    if created {
+        log::info!("created config file {}", path.display());
+    }
     Ok(())
+}
+
+/// Read existing text, or empty string when the file is absent.
+fn read_config_text_or_empty(path: &Path) -> Result<(String, bool)> {
+    if !path.exists() {
+        return Ok((String::new(), true));
+    }
+    if !path.is_file() {
+        let msg = format!("config file {}: expected a file", path.display());
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    Ok((text, false))
+}
+
+fn write_config_file(path: &Path, text: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                logged_error(format!(
+                    "config directory {}: {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+    }
+    std::fs::write(path, text)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))
+}
+
+/// Insert `anisette = "remote-v3"` when the field is absent (new or partial file).
+fn ensure_default_anisette(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if find_field_block(&lines, "anisette").is_some() {
+        return text.to_string();
+    }
+    replace_or_insert_field(text, "anisette", DEFAULT_ANISETTE)
 }
 
 fn replace_or_insert_field(text: &str, field: &str, value: &str) -> String {
@@ -357,7 +418,7 @@ fn report_root(root: &Path) -> Result<()> {
     if !path.exists() {
         log::info!("config file missing");
         log::info!(
-            "👉 You need to create {} with fields {FIELDS} (see config.example.toml)",
+            "👉 Run muxdrome login to create {} with fields {FIELDS} (see config.example.toml)",
             path.display()
         );
         return Ok(());
@@ -631,14 +692,55 @@ mod tests {
     }
 
     #[test]
-    fn load_from_missing_file_is_an_error() {
+    fn load_from_missing_file_returns_empty() {
         let root =
             std::env::temp_dir().join(format!("muxdrome-config-load-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let path = config_path(&root);
-        let err = load_from(&path).unwrap_err();
-        assert!(err.to_string().contains("config file missing"), "{err}");
+        let config = load_from(&path).unwrap();
+        assert_eq!(config, empty_config());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_current_account_creates_missing_file_and_parent() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-config-create-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        // Parent directory intentionally absent.
+        let path = config_path(&root);
+        assert!(!root.exists());
+        set_current_account(&path, "new@example.com").unwrap();
+        assert!(path.is_file());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = parse_config_text(&text).unwrap();
+        assert_eq!(config.apple_id.as_deref(), Some("new@example.com"));
+        assert_eq!(config.accounts, vec!["new@example.com".to_string()]);
+        assert_eq!(config.anisette, Some(Anisette::RemoteV3));
+        assert!(text.contains("anisette = \"remote-v3\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_anisette_url_creates_missing_file() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-config-create-ani-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = config_path(&root);
+        set_anisette_url(&path, "https://mac-ani.jkcoxson.com").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = parse_config_text(&text).unwrap();
+        assert_eq!(
+            config.anisette_url.as_deref(),
+            Some("https://mac-ani.jkcoxson.com")
+        );
+        assert_eq!(config.anisette, Some(Anisette::RemoteV3));
         let _ = std::fs::remove_dir_all(&root);
     }
 
