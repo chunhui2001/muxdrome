@@ -3,15 +3,28 @@
 #   make update               更新依赖（刷新 Cargo.lock）
 #   make build                调试构建
 #   make package              发布构建，并把二进制打成 dist/ 归档
-#   make run ARGS="doctor"          调试构建并运行
-#   make run-release ARGS="doctor"  运行 release 可执行文件
-#   make release                    推送当前分支、打 tag、创建 GitHub Release
+#   make run ARGS=…           调试构建并运行（ARGS 原样传给 muxdrome）
+#   make run-release ARGS=…   运行 release 可执行文件
+#   make release              推送当前分支、打 tag、创建 GitHub Release
+#
+# ARGS 示范：
+#   make run ARGS=--help
+#   make run ARGS=doctor
+#   make run ARGS=devices
+#   make run ARGS=login
+#   make run ARGS=logout
+#   make run ARGS=certs
+#   make run ARGS='sign ./app-unsigned.ipa'
+#   make run ARGS='install ./app-unsigned.ipa'
+#   make run ARGS='install ./app-unsigned.ipa --udid 00008030-XXXXXXXX'
+#   make run-release ARGS=certs
 
 CARGO   ?= cargo
 PACKAGE ?= muxdrome-cli
 BIN     ?= muxdrome
 
-VERSION := $(shell awk '/^version = / { gsub(/"/, "", $$3); print $$3; exit }' Cargo.toml)
+# Strip surrounding quotes with tr octal \042 so this line has no raw " (keeps editor highlighting intact).
+VERSION := $(shell awk '/^version = / { print $$3; exit }' Cargo.toml | tr -d '\042')
 HOST    := $(shell rustc -vV | awk '/^host:/ { print $$2 }')
 DIST    := dist
 ARCHIVE := $(DIST)/$(BIN)-$(VERSION)-$(HOST).tar.gz
@@ -22,17 +35,28 @@ RELEASE_BIN := target/release/$(BIN)
 .DEFAULT_GOAL := help
 
 help: ## 显示快捷指令
-	@printf '%s\n' \
-		'muxdrome' \
-		'' \
-		'  make update                         更新依赖（cargo update，写入 Cargo.lock）' \
-		'  make build                          调试构建' \
-		'  make package                        发布构建并打包到 $(ARCHIVE)' \
-		'  make run ARGS="doctor"              调试构建并运行，参数经 ARGS 传入' \
-		'  make run-release ARGS="doctor"      构建并运行 $(RELEASE_BIN)' \
-		'  make release                        推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release' \
-		'' \
-		'当前版本 $(VERSION)  目标 $(HOST)'
+	@echo muxdrome
+	@echo ''
+	@echo '  make update                         更新依赖（cargo update，写入 Cargo.lock）'
+	@echo '  make build                          调试构建'
+	@echo '  make package                        发布构建并打包到 $(ARCHIVE)'
+	@echo '  make run ARGS=…                     调试构建并运行，参数经 ARGS 传入'
+	@echo '  make run-release ARGS=…             构建并运行 $(RELEASE_BIN)'
+	@echo '  make release                        推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release'
+	@echo ''
+	@echo 'ARGS 示范（run / run-release 通用）：'
+	@echo '  RUST_LOG=debug make run ARGS=--help'
+	@echo '  RUST_LOG=debug make run ARGS=doctor'
+	@echo '  RUST_LOG=debug make run ARGS=devices'
+	@echo '  RUST_LOG=debug make run ARGS=login'
+	@echo '  RUST_LOG=debug make run ARGS=logout'
+	@echo '  RUST_LOG=debug make run ARGS=certs'
+	@echo "  RUST_LOG=debug make run ARGS='sign ./app-unsigned.ipa'"
+	@echo "  RUST_LOG=debug make run ARGS='install ./app-unsigned.ipa'"
+	@echo "  RUST_LOG=debug make run ARGS='install ./app-unsigned.ipa --udid 00008030-XXXXXXXX'"
+	@echo '  RUST_LOG=debug make run-release ARGS=certs'
+	@echo ''
+	@echo '当前版本 $(VERSION)  目标 $(HOST)'
 
 update: ## 更新依赖
 	$(CARGO) update

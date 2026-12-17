@@ -1,0 +1,464 @@
+//! List development certificates for the logged-in Apple ID.
+//!
+//! Does not talk to a device. Does not revoke certificates (revocation stays
+//! behind the max-certs prompt in `sign` / `install`).
+
+use anyhow::{anyhow, bail, Result};
+use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
+use isideload::dev::certificates::{CertificatesApi, DevelopmentCertificate};
+use isideload::dev::developer_session::DeveloperSession;
+use isideload::dev::teams::TeamsApi;
+use isideload::util::storage::SideloadingStorage;
+use rsa::pkcs1::EncodeRsaPublicKey;
+use rsa::pkcs8::DecodePrivateKey;
+use rsa::RsaPrivateKey;
+use unicode_width::UnicodeWidthStr;
+use x509_cert::der::Decode;
+use x509_cert::Certificate;
+
+use crate::config;
+use crate::credentials;
+use crate::login;
+use crate::vault::VaultStorage;
+
+const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
+/// Same machine name `sign` uses when requesting / matching certificates.
+const MACHINE_NAME: &str = "muxdrome";
+
+pub async fn run() -> Result<()> {
+    let (path, cfg) = config::load()?;
+    log::info!("config path {}", path.display());
+
+    let email = login::choose_existing_account(&path, &cfg)?;
+    log::info!("using apple_id {email}");
+
+    // One vault unlock for password, Anisette, and the development-cert key.
+    let password_key = credentials::password_key(&email);
+    let cert_key = credentials::cert_key(&email);
+    VaultStorage::muxdrome().warmup(&[
+        password_key.as_str(),
+        ANISETTE_STATE_KEY,
+        cert_key.as_str(),
+    ])?;
+
+    let Some(password) = credentials::load_password(&email)? else {
+        bail!("{NOT_LOGGED_IN}");
+    };
+    log::info!("using keychain password for {email}");
+
+    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
+        bail!("anisette_url is not set; run muxdrome login first");
+    };
+    let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
+    log::info!("anisette_provider {anisette_provider}");
+    log::info!("using anisette_url {anisette_url}");
+
+    let mut account = match login::attempt_login(&email, &anisette_url, &password).await {
+        Ok(account) => account,
+        Err(err) if login::looks_like_password_rejection(&err) => {
+            log::error!("{err}");
+            let _ = credentials::delete_password(&email);
+            bail!("keychain password rejected; run muxdrome login again");
+        }
+        Err(err) => {
+            log::error!("{err}");
+            bail!("{err}");
+        }
+    };
+    drop(password);
+
+    let mut session = DeveloperSession::from_account(&mut account)
+        .await
+        .map_err(map_certs_error)?;
+    let teams = session.list_teams().await.map_err(map_certs_error)?;
+    let team = teams
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
+    let team_name = team.name.as_deref().unwrap_or("unnamed").to_string();
+    let team_id = team.team_id.clone();
+
+    let certs = session
+        .list_ios_certs(&team)
+        .await
+        .map_err(map_certs_error)?;
+
+    let local_public_key = load_local_public_key_der(&email)?;
+
+    if certs.is_empty() {
+        log::info!("no iOS development certificates for team {team_name} ({team_id})");
+        return Ok(());
+    }
+
+    let mut rows = Vec::with_capacity(certs.len());
+    for (index, cert) in certs.iter().enumerate() {
+        let matched = cert_matches_local(cert, local_public_key.as_deref());
+        rows.push(vec![
+            (index + 1).to_string(),
+            team_name.clone(),
+            team_id.clone(),
+            cn_short_id(cert).unwrap_or_else(|| "-".to_string()),
+            cert.name.as_deref().unwrap_or("unnamed").to_string(),
+            cert.machine_name.as_deref().unwrap_or("-").to_string(),
+            cert.serial_number.as_deref().unwrap_or("-").to_string(),
+            if matched { "yes" } else { "no" }.to_string(),
+        ]);
+    }
+    let table = render_certs_table(&rows);
+    log::info!(
+        "{} development certificate(s) for team {team_name} ({team_id}):\n{table}",
+        certs.len()
+    );
+    Ok(())
+}
+
+const CERTS_HEADERS: [&str; 8] = [
+    "#", "team", "team_id", "cn_id", "name", "machine", "serial", "local",
+];
+const LOCAL_COLUMN: usize = 7;
+
+/// Multi-column ANSI box table for certificate rows.
+fn render_certs_table(rows: &[Vec<String>]) -> String {
+    const RESET: &str = "\x1b[0m";
+    const BOLD: &str = "\x1b[1m";
+    const DIM: &str = "\x1b[2m";
+    const CYAN: &str = "\x1b[36m";
+
+    let cols = CERTS_HEADERS.len();
+    let mut widths = vec![0usize; cols];
+    for (i, header) in CERTS_HEADERS.iter().enumerate() {
+        widths[i] = display_width(header);
+    }
+    for row in rows {
+        for (i, cell) in row.iter().enumerate().take(cols) {
+            widths[i] = widths[i].max(display_width(cell));
+        }
+    }
+
+    let rule = |left: &str, mid: &str, right: &str| -> String {
+        let mut line = String::from(left);
+        for (i, width) in widths.iter().enumerate() {
+            if i > 0 {
+                line.push_str(mid);
+            }
+            line.push('─');
+            line.push_str(&"─".repeat(*width));
+            line.push('─');
+        }
+        line.push_str(right);
+        line
+    };
+
+    let mut out = String::new();
+    out.push_str(DIM);
+    out.push_str(&rule("┌", "┬", "┐"));
+    out.push_str(RESET);
+    out.push('\n');
+
+    out.push_str(DIM);
+    out.push('│');
+    out.push_str(RESET);
+    for (i, header) in CERTS_HEADERS.iter().enumerate() {
+        out.push(' ');
+        out.push_str(BOLD);
+        out.push_str(CYAN);
+        out.push_str(&pad_cell(header, widths[i]));
+        out.push_str(RESET);
+        out.push(' ');
+        out.push_str(DIM);
+        out.push('│');
+        out.push_str(RESET);
+    }
+    out.push('\n');
+
+    out.push_str(DIM);
+    out.push_str(&rule("├", "┼", "┤"));
+    out.push_str(RESET);
+    out.push('\n');
+
+    for row in rows {
+        out.push_str(DIM);
+        out.push('│');
+        out.push_str(RESET);
+        for (i, cell) in row.iter().enumerate().take(cols) {
+            let emphasize = i == LOCAL_COLUMN && cell == "yes";
+            out.push(' ');
+            if emphasize {
+                out.push_str(BOLD);
+            }
+            out.push_str(&pad_cell(cell, widths[i]));
+            if emphasize {
+                out.push_str(RESET);
+            }
+            out.push(' ');
+            out.push_str(DIM);
+            out.push('│');
+            out.push_str(RESET);
+        }
+        out.push('\n');
+    }
+
+    out.push_str(DIM);
+    out.push_str(&rule("└", "┴", "┘"));
+    out.push_str(RESET);
+    out
+}
+
+fn pad_cell(text: &str, width: usize) -> String {
+    let pad = width.saturating_sub(display_width(text));
+    format!("{text}{}", " ".repeat(pad))
+}
+
+fn display_width(text: &str) -> usize {
+    // CJK ideographs are two terminal columns; chars().count() mis-aligns tables.
+    UnicodeWidthStr::width(text)
+}
+
+/// True when this is the certificate `sign` would reuse for `MACHINE_NAME`.
+fn cert_matches_local(cert: &DevelopmentCertificate, local_public_key: Option<&[u8]>) -> bool {
+    is_reusable_local_cert(
+        cert.machine_name.as_deref(),
+        cert_public_key_der(cert).as_deref(),
+        local_public_key,
+    )
+}
+
+/// Same criteria isideload uses when deciding to reuse a development cert.
+fn is_reusable_local_cert(
+    machine_name: Option<&str>,
+    cert_public_key: Option<&[u8]>,
+    local_public_key: Option<&[u8]>,
+) -> bool {
+    machine_name == Some(MACHINE_NAME)
+        && cert_public_key.is_some()
+        && cert_public_key == local_public_key
+}
+
+fn cert_public_key_der(cert: &DevelopmentCertificate) -> Option<Vec<u8>> {
+    let x509 = parse_cert_der(cert)?;
+    x509.tbs_certificate
+        .subject_public_key_info
+        .subject_public_key
+        .as_bytes()
+        .map(|bytes| bytes.to_vec())
+}
+
+fn parse_cert_der(cert: &DevelopmentCertificate) -> Option<Certificate> {
+    let der = cert.cert_content.as_ref()?.as_ref();
+    Certificate::from_der(der).ok()
+}
+
+/// Short ID in the leaf cert CN parentheses, e.g. `TJRPG4YGUV` from
+/// `iPhone Developer: email@x.com (TJRPG4YGUV)`. Same value codesign shows
+/// in Authority; distinct from `team_id`.
+fn cn_short_id(cert: &DevelopmentCertificate) -> Option<String> {
+    let x509 = parse_cert_der(cert)?;
+    let subject = x509.tbs_certificate.subject.to_string();
+    extract_cn_paren_id(&subject)
+}
+
+/// Parse `(SHORTID)` out of a subject DN or a bare CN / Authority string.
+fn extract_cn_paren_id(subject_or_cn: &str) -> Option<String> {
+    let cn = if let Some(idx) = subject_or_cn.find("CN=") {
+        subject_or_cn[idx + 3..].split(',').next().unwrap_or("")
+    } else {
+        subject_or_cn
+    };
+    let open = cn.rfind('(')?;
+    let close = cn[open + 1..].find(')')? + open + 1;
+    let id = cn[open + 1..close].trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
+/// Load the stored development private key and return its PKCS#1 public DER.
+/// Missing key → `None` (do not generate a new one).
+fn load_local_public_key_der(email: &str) -> Result<Option<Vec<u8>>> {
+    let key = credentials::cert_key(email);
+    let Some(encoded) = VaultStorage::muxdrome()
+        .retrieve_data(&key)
+        .map_err(|err| anyhow!("failed to read development private key: {err}"))?
+    else {
+        return Ok(None);
+    };
+    let private_key = RsaPrivateKey::from_pkcs8_der(&encoded)
+        .map_err(|err| anyhow!("stored development private key is invalid: {err}"))?;
+    let public_der = private_key
+        .to_public_key()
+        .to_pkcs1_der()
+        .map_err(|err| anyhow!("failed to encode development public key: {err}"))?
+        .as_bytes()
+        .to_vec();
+    Ok(Some(public_der))
+}
+
+fn map_certs_error(err: impl std::fmt::Display) -> anyhow::Error {
+    let detail = err.to_string();
+    let message = classify_certs_error(&detail);
+    log::error!("{message}");
+    log::debug!("certs detail: {detail}");
+    anyhow!(message)
+}
+
+fn classify_certs_error(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if login::looks_like_password_rejection(text) {
+        return "Apple ID password or account rejected; run muxdrome login again".to_string();
+    }
+    if lower.contains("anisette") {
+        return "Anisette is unavailable; check anisette_url and try again".to_string();
+    }
+    if lower.contains("2fa") || lower.contains("verification") {
+        return "verification code failed; run muxdrome certs again".to_string();
+    }
+    "failed to list development certificates".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_match_requires_machine_and_matching_key() {
+        let local = b"public-key-bytes";
+        assert!(is_reusable_local_cert(
+            Some(MACHINE_NAME),
+            Some(local),
+            Some(local)
+        ));
+        assert!(!is_reusable_local_cert(
+            Some("other"),
+            Some(local),
+            Some(local)
+        ));
+        assert!(!is_reusable_local_cert(
+            Some(MACHINE_NAME),
+            Some(b"other-key"),
+            Some(local)
+        ));
+        assert!(!is_reusable_local_cert(Some(MACHINE_NAME), Some(local), None));
+        assert!(!is_reusable_local_cert(Some(MACHINE_NAME), None, Some(local)));
+
+        // Without cert_content the parsed key is missing → not a match.
+        let cert = sample_cert(MACHINE_NAME);
+        assert!(!cert_matches_local(&cert, Some(local)));
+    }
+
+    #[test]
+    fn classify_keeps_sensitive_detail_out_of_user_message() {
+        let message = classify_certs_error("anisette timeout while fetching");
+        assert_eq!(
+            message,
+            "Anisette is unavailable; check anisette_url and try again"
+        );
+        assert!(!message.contains("timeout"));
+    }
+
+    #[test]
+    fn extract_cn_paren_id_from_subject_and_authority() {
+        assert_eq!(
+            extract_cn_paren_id(
+                "CN=iPhone Developer: chunhui2001@gmail.com (TJRPG4YGUV),OU=Y2N8B86PXV,O=chunhui Zhang,C=US"
+            )
+            .as_deref(),
+            Some("TJRPG4YGUV")
+        );
+        assert_eq!(
+            extract_cn_paren_id("iPhone Developer: chunhui2001@gmail.com (TJRPG4YGUV)")
+                .as_deref(),
+            Some("TJRPG4YGUV")
+        );
+        assert_eq!(extract_cn_paren_id("CN=no-parens-here,OU=TEAM"), None);
+        assert_eq!(extract_cn_paren_id(""), None);
+    }
+
+    #[test]
+    fn certs_table_has_headers_and_local_yes() {
+        let rows = [vec![
+            "1".into(),
+            "张 春晖".into(),
+            "Y2N8B86PXV".into(),
+            "TJRPG4YGUV".into(),
+            "iOS Development: Example".into(),
+            "muxdrome".into(),
+            "3BFF265388B5CAFE01".into(),
+            "yes".into(),
+        ]];
+        let table = render_certs_table(&rows);
+        assert!(table.contains("team"), "{table}");
+        assert!(table.contains("team_id"), "{table}");
+        assert!(table.contains("cn_id"), "{table}");
+        assert!(table.contains("name"), "{table}");
+        assert!(table.contains("machine"), "{table}");
+        assert!(table.contains("serial"), "{table}");
+        assert!(table.contains("local"), "{table}");
+        assert!(table.contains("Y2N8B86PXV"), "{table}");
+        assert!(table.contains("TJRPG4YGUV"), "{table}");
+        assert!(table.contains("muxdrome"), "{table}");
+        assert!(table.contains("3BFF265388B5CAFE01"), "{table}");
+        assert!(table.contains("yes"), "{table}");
+        assert!(table.contains('┌'), "{table}");
+    }
+
+    #[test]
+    fn display_width_counts_cjk_as_double() {
+        assert_eq!(display_width("abc"), 3);
+        assert_eq!(display_width("张"), 2);
+        assert_eq!(display_width("张 春晖"), 2 + 1 + 2 + 2);
+        assert_eq!(display_width("iOS Development: 张 春晖"), "iOS Development: ".chars().count() + 7);
+    }
+
+    #[test]
+    fn certs_table_pads_cjk_name_to_header_rule() {
+        let rows = [vec![
+            "1".into(),
+            "张 春晖".into(),
+            "Y2N8B86PXV".into(),
+            "TJRPG4YGUV".into(),
+            "iOS Development: 张 春晖".into(),
+            "muxdrome".into(),
+            "3BFF265388B5CAFE01".into(),
+            "yes".into(),
+        ]];
+        let table = render_certs_table(&rows);
+        // Each data row's visible border length should match the header rule.
+        let lines: Vec<&str> = table.lines().collect();
+        let top = strip_ansi(lines[0]);
+        let header = strip_ansi(lines[1]);
+        let data = strip_ansi(lines[3]);
+        assert_eq!(display_width(&top), display_width(&header), "{top}\n{header}");
+        assert_eq!(display_width(&header), display_width(&data), "{header}\n{data}");
+    }
+
+    fn strip_ansi(text: &str) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\u{1b}' {
+                while chars.next().is_some_and(|c| c != 'm') {}
+                continue;
+            }
+            out.push(ch);
+        }
+        out
+    }
+
+    fn sample_cert(machine: &str) -> DevelopmentCertificate {
+        DevelopmentCertificate {
+            name: Some("iPhone Developer: Example".into()),
+            certificate_id: Some("ABC".into()),
+            serial_number: Some("DEADBEEFCAFE".into()),
+            machine_id: Some("MACHINE".into()),
+            machine_name: Some(machine.into()),
+            cert_content: None,
+            certificate_platform: Some("ios".into()),
+            certificate_type: None,
+            status: Some("Issued".into()),
+            status_code: Some(0),
+            expiration_date: None,
+        }
+    }
+}

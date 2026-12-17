@@ -35,12 +35,7 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let email = cfg
-        .apple_id
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!(NOT_LOGGED_IN))?
-        .to_string();
+    let email = login::choose_existing_account(&path, &cfg)?;
     log::info!("using apple_id {email}");
 
     // One keychain vault read (plus one-time legacy migration) for password,
@@ -285,7 +280,7 @@ fn render_ansi_table(header: &[(&str, &str)], rows: &[(&str, &str)]) -> String {
 }
 
 fn display_width(text: &str) -> usize {
-    text.chars().count()
+    unicode_width::UnicodeWidthStr::width(text)
 }
 
 async fn max_certs_prompt(

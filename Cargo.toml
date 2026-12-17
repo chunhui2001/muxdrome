@@ -34,5 +34,10 @@ serde_json = "1"
 sha2 = "0.10"
 toml = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# Terminal column width for CJK in ANSI tables (certs / codesign summary).
+unicode-width = "0.2"
 # Same line isideload uses; vault consolidates secrets into one keychain item.
 keyring = { version = "3.6.3", features = ["apple-native", "linux-native-sync-persistent", "windows-native"] }
+# Match isideload: compare development-cert public keys for `certs` local=yes.
+rsa = "0.9"
+x509-cert = "=0.2.5"

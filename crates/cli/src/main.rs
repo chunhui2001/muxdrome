@@ -1,6 +1,7 @@
 //! CLI entry. Install lands in a later Phase 1 iteration.
 //! See docs/07-phase1-plan.md.
 
+mod certs;
 mod config;
 mod credentials;
 mod devices;
@@ -38,6 +39,8 @@ enum Commands {
         /// Path to .ipa
         ipa: PathBuf,
     },
+    /// List development certificates for the logged-in Apple ID (no device)
+    Certs,
     /// Sign and install an IPA (not implemented yet)
     Install {
         /// Path to .ipa
@@ -68,6 +71,7 @@ async fn main() -> Result<()> {
         Commands::Login => login::run().await,
         Commands::Logout => logout::run(),
         Commands::Sign { ipa } => sign::run(ipa).await,
+        Commands::Certs => certs::run().await,
         Commands::Install { ipa, udid } => {
             let _ = udid;
             if !ipa.exists() {

@@ -223,24 +223,27 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ## 迭代 6 — 列出开发证书
 
-新增 `muxdrome certs`：用当前 `apple_id` 的已登录材料（钥匙串密码 + Anisette）登录门户，调用 isideload 的 `list_ios_certs`，列出该开发队下的开发证书。
+状态：已完成（2026-12-17，本机核对）。
 
-每条至少打出：序号、名称、`machine_name`、序列号（可截断）、是否与本机钥匙串私钥匹配（即 muxdrome 当前会复用的那张）。不连接设备。不提供撤销子命令（撤销仍只在 `sign` / `install` 证书满时询问）。
+新增 `muxdrome certs`：用已登录材料（钥匙串密码 + Anisette）登录门户，调用 isideload 的 `list_ios_certs`，列出该开发队下的开发证书。多账号时终端选择（与 `login` 相同：Enter 当前、数字选已有）；选中后写回 `apple_id`。
+
+每条以 ANSI 表格打出：序号、`team` / `team_id`、叶子证书 CN 括号短 ID（`cn_id`，与 codesign Authority 一致）、证书名称、`machine_name`、完整序列号、是否与本机钥匙串私钥匹配（即 muxdrome 当前会复用的那张）。列宽按 East Asian Width 对齐中文。不连接设备。不提供撤销子命令（撤销仍只在 `sign` / `install` 证书满时询问）。
 
 未登录：提示先执行 `login`。默认日志不打印证书 DER / p12 / 私钥。
 
 ### 验收清单
 
-- [ ] 未登录时不会请求门户。
-- [ ] 已登录时能列出至少本机 `sign` 用过的那张证（`machine_name` 含 `muxdrome` 或匹配标记为 yes）。
-- [ ] 输出不含证书正文、私钥、密码、token。
+- [x] 未登录时不会请求门户。（空 `MUXDROME_HOME` / 无钥匙串密码时直接 `not logged in`）
+- [x] 已登录时能列出至少本机 `sign` 用过的那张证（`machine_name=muxdrome` 且 `local=yes`）。
+- [x] 输出不含证书正文、私钥、密码、token。（表格只打 team / name / machine / 完整 serial / local）
+- [x] 多账号时可选择；选中后写回 `apple_id`。（与 `sign` 共用选择逻辑）
 
 ### 功能测试点
 
-1. 清掉钥匙串密码后执行 `certs`，提示先登录。
-2. `login` + 至少成功 `sign` 一次后执行 `certs`，列表里能看到 `muxdrome` 相关证书，且「本机匹配」为是。
-3. 若账号上还有其它机器签发的证，一并列出，但匹配标记为否。
-4. `RUST_LOG=info` 下没有 DER / hex 证书正文。
+1. 通过。空配置目录执行 `certs` → `not logged in; run muxdrome login first`，退出码非 0。
+2. 通过。已登录账号执行 `certs`，ANSI 表格含 `machine=muxdrome`、完整 `serial`、`local=yes`，以及 `team` / `team_id`。
+3. 通过。多账号菜单可选；无证账号显示 `no iOS development certificates for team …`；有证账号 `local=yes`。匹配逻辑单测覆盖「其它 machine → local=no」。
+4. 通过。默认 `info` 输出无 DER / hex 证书正文、无私钥与密码。
 
 ### 免费 Apple ID 与开发者协议
 
@@ -250,6 +253,32 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 - 有的账号从未碰过开发者功能，工具里直接 `login` 可能报错，这时才需要去官网或 Xcode 走一遍。
 
 若 `login` 已能列出 team，说明协议与免费个人开发者队已就绪。
+
+### Team ID 与叶子证书 CN 短 ID
+
+`certs` 表格和 `sign` 的 codesign 摘要里会出现两类容易混淆的 10 位标识，含义不同：
+
+| 字段 | 典型来源 | 是什么 |
+|------|----------|--------|
+| `team` / `team_id` | 开发者门户的 team；codesign 摘要的 `team` | **开发者队 ID**。免费个人账号通常只有一支个人队。Bundle ID 后缀、描述文件、App ID 都挂在这支队上。例：`Y2N8B86PXV`。 |
+| `cn_id` | 叶子开发证书 Subject 的 Common Name 括号；codesign `authority` 行括号 | **这张开发证书 CN 上的短 ID**。Apple 签发证书时写进 CN，例如 `iPhone Developer: you@example.com (TJRPG4YGUV)` 里的 `TJRPG4YGUV`。用来标识这张签名身份，**不是** Team ID。 |
+
+对照例子（同一账号、同一张证）：
+
+```text
+codesign authority │ iPhone Developer: you@example.com (TJRPG4YGUV)
+codesign team      │ Y2N8B86PXV
+
+certs team_id      │ Y2N8B86PXV          ← 开发者队
+certs cn_id        │ TJRPG4YGUV          ← 叶子证书 CN 短 ID（与 authority 括号一致）
+certs name         │ iOS Development: …  ← 门户里的证书显示名（可与 CN 文案略有不同）
+```
+
+补充：
+
+- 同一支 `team_id` 下可以有多张开发证书（不同机器 / 不同私钥）；每张证的 `cn_id`、`serial` 各自不同。
+- `machine`（muxdrome 为 `muxdrome`）是申请 CSR 时上报的机器名，用来和门户上的证对应；与 `cn_id` / `team_id` 都无关。
+- `local=yes` 表示本机钥匙串私钥与该远端证公钥匹配，且 `machine=muxdrome`——即下次 `sign` 会复用的那张。
 
 ---
 

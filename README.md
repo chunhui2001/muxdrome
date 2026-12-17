@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 进行中。迭代 1–5 已完成；下一步迭代 6（`certs`）。`sign` 把已签名 `.app` 写到 `$MUXDROME_HOME/work/`；`login` / `logout` 支持多账号；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
+> 状态：Phase 1 进行中。迭代 1–6 已完成；下一步迭代 7（`install`）。`certs` 列出当前账号开发证书及本机私钥是否匹配；`sign` 把已签名 `.app` 写到 `$MUXDROME_HOME/work/`；`login` / `logout` 支持多账号；密码按邮箱进钥匙串；Anisette / 密码都不进 config。
 
 ## 文档索引
 
@@ -44,9 +44,19 @@ make help
 make update              # 更新依赖
 make build               # 调试构建
 make package             # 发布构建并打包到 dist/
-make run ARGS="doctor"          # 调试构建并运行
-make run-release ARGS="doctor"  # 运行 release 可执行文件
+make run ARGS="doctor"          # 调试构建并运行（ARGS 原样传给 muxdrome）
+make run-release ARGS="certs"   # 运行 release 可执行文件
 make release                    # 推送当前分支、打 tag、创建 GitHub Release
+
+# ARGS 示范
+make run ARGS="--help"
+make run ARGS="devices"
+make run ARGS="login"
+make run ARGS="logout"
+make run ARGS="certs"
+make run ARGS="sign ./app-unsigned.ipa"
+make run ARGS="install ./app-unsigned.ipa"
+make run ARGS="install ./app-unsigned.ipa --udid 00008030-XXXXXXXX"
 ```
 
 版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release`。

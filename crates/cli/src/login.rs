@@ -98,13 +98,21 @@ pub(crate) async fn attempt_login(
         Box::new(VaultStorage::muxdrome()),
         "0".to_string(),
     )
-    .map_err(|err| classify_login_error(&err.to_string()))?;
+    .map_err(|err| {
+        let detail = err.to_string();
+        log::debug!("login provider detail: {detail}");
+        classify_login_error(&detail)
+    })?;
 
     AppleAccount::builder(email)
         .anisette_provider(provider)
         .login(password, two_factor_prompt)
         .await
-        .map_err(|err| classify_login_error(&err.to_string()))
+        .map_err(|err| {
+            let detail = err.to_string();
+            log::debug!("login detail: {detail}");
+            classify_login_error(&detail)
+        })
 }
 
 pub(crate) fn looks_like_password_rejection(message: &str) -> bool {
@@ -116,15 +124,7 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
     let current = cfg.apple_id.clone();
     let accounts = &cfg.accounts;
 
-    match current.as_deref() {
-        Some(email) => log::info!("apple_id {email}"),
-        None => log::info!("apple_id not set"),
-    }
-    if accounts.is_empty() {
-        log::info!("accounts (none)");
-    } else {
-        log::info!("accounts {}", accounts.join(", "));
-    }
+    log_account_list(current.as_deref(), accounts);
 
     if accounts.is_empty() && current.is_none() {
         let entered = prompt_line("Apple ID email: ")?;
@@ -179,6 +179,104 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
         log::info!("updated accounts in {}", path.display());
     }
     Ok(chosen)
+}
+
+/// Pick a configured account for `certs` / `sign`. Does not accept new emails.
+///
+/// Multiple accounts → terminal menu (Enter keeps current). One account → use it.
+/// Switching updates `apple_id` / `accounts` like `login`.
+pub(crate) fn choose_existing_account(
+    path: &std::path::Path,
+    cfg: &config::Config,
+) -> Result<String> {
+    let current = cfg.apple_id.as_deref().filter(|value| !value.is_empty());
+    let accounts = known_accounts(current, &cfg.accounts);
+    log_account_list(current, &accounts);
+
+    if accounts.is_empty() {
+        bail!("no accounts in config.toml; run muxdrome login first");
+    }
+
+    let chosen = if accounts.len() == 1 {
+        accounts[0].clone()
+    } else {
+        eprintln!("Choose Apple ID:");
+        if current.is_some() {
+            eprintln!("  Enter  keep current");
+        }
+        for (index, email) in accounts.iter().enumerate() {
+            let mark = if current == Some(email.as_str()) {
+                " (current)"
+            } else {
+                ""
+            };
+            eprintln!("  {}  {email}{mark}", index + 1);
+        }
+
+        let entered = prompt_line("> ")?;
+        match parse_existing_account_choice(&entered, current, &accounts) {
+            Some(email) => email,
+            None if entered.is_empty() => bail!("no current apple_id; pick a listed number"),
+            None => bail!("unknown account; pick a listed number (new emails need muxdrome login)"),
+        }
+    };
+
+    if current != Some(chosen.as_str()) {
+        config::set_current_account(path, &chosen)?;
+        log::info!("updated apple_id to {chosen} in {}", path.display());
+    }
+    Ok(chosen)
+}
+
+fn log_account_list(current: Option<&str>, accounts: &[String]) {
+    match current {
+        Some(email) => log::info!("apple_id {email}"),
+        None => log::info!("apple_id not set"),
+    }
+    if accounts.is_empty() {
+        log::info!("accounts (none)");
+    } else {
+        log::info!("accounts {}", accounts.join(", "));
+    }
+}
+
+/// Current account first (if set), then the rest of `accounts` without duplicates.
+fn known_accounts(current: Option<&str>, accounts: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(email) = current {
+        out.push(email.to_string());
+    }
+    for email in accounts {
+        if email.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|item| item == email) {
+            out.push(email.clone());
+        }
+    }
+    out
+}
+
+/// Parse chooser input: empty → current; `1..n` → list entry; otherwise exact email match.
+fn parse_existing_account_choice(
+    input: &str,
+    current: Option<&str>,
+    accounts: &[String],
+) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return current.map(str::to_string);
+    }
+    if let Ok(index) = trimmed.parse::<usize>() {
+        if (1..=accounts.len()).contains(&index) {
+            return Some(accounts[index - 1].clone());
+        }
+        return None;
+    }
+    if accounts.iter().any(|item| item == trimmed) || current == Some(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    None
 }
 
 async fn resolve_anisette_url_for_login(
@@ -449,7 +547,9 @@ fn classify_login_error(text: &str) -> String {
     if lower.contains("2fa") || lower.contains("verification") {
         return "verification code failed; run muxdrome login again".to_string();
     }
-    "Apple ID login failed".to_string()
+    // Transient Apple / Anisette / network failures often land here; account
+    // switches share one ani_state and can flake once before succeeding.
+    "Apple ID login failed; retry, or run with RUST_LOG=debug for detail".to_string()
 }
 
 fn auth_error_message(text: &str) -> Option<String> {
@@ -564,5 +664,39 @@ GrandSlam error during initial login request
         );
         assert!(!message.contains('●'), "{message}");
         assert_eq!(message.lines().count(), 1, "{message}");
+    }
+
+    #[test]
+    fn known_accounts_puts_current_first_without_dupes() {
+        let accounts = known_accounts(
+            Some("a@ex.com"),
+            &["b@ex.com".into(), "a@ex.com".into()],
+        );
+        assert_eq!(accounts, vec!["a@ex.com", "b@ex.com"]);
+    }
+
+    #[test]
+    fn existing_account_choice_parses_enter_index_and_email() {
+        let accounts = vec!["a@ex.com".into(), "b@ex.com".into()];
+        assert_eq!(
+            parse_existing_account_choice("", Some("a@ex.com"), &accounts).as_deref(),
+            Some("a@ex.com")
+        );
+        assert_eq!(
+            parse_existing_account_choice("2", Some("a@ex.com"), &accounts).as_deref(),
+            Some("b@ex.com")
+        );
+        assert_eq!(
+            parse_existing_account_choice("b@ex.com", Some("a@ex.com"), &accounts).as_deref(),
+            Some("b@ex.com")
+        );
+        assert_eq!(
+            parse_existing_account_choice("9", Some("a@ex.com"), &accounts),
+            None
+        );
+        assert_eq!(
+            parse_existing_account_choice("new@ex.com", Some("a@ex.com"), &accounts),
+            None
+        );
     }
 }
