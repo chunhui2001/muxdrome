@@ -1,6 +1,6 @@
 # GUI 技术方案选型（Phase 3 迭代 1）
 
-日期：2026-12-17（修订：同日补入 **iced**）  
+日期：2026-12-17（修订：同日补入 **iced**；同日补 **观感 / 主题取向**）  
 范围：仅选型与最小 spike；**不**接 Apple 登录 / 门户 / 签名。正式业务只进 `muxdrome-core` + **单一** GUI 壳。
 
 ## 结论（唯一推荐）
@@ -16,9 +16,22 @@
 
 否决 / 搁置理由摘要：
 
-- **不做 iced（现在）**：spike 已通过，技术上合格；相对 egui 多一层 Elm（`Message` / `update` → `Task`）仪式，对本阶段「登录 → 选包 → 签装」工具面板偏重。若 egui 交互态变难维护，优先改走 iced，**不必先上 Tauri**。
-- **不做 Tauri（现在）**：muxdrome 已是纯 Rust CLI；再引入 npm / HTML / WebView 双栈，对一人维护与「密码只走钥匙串」都是额外面。托盘 / 通知以后若真需要，再评估。
+- **不做 iced（现在）**：spike 已通过，技术上合格；相对 egui 多一层 Elm（`Message` / `update` → `Task`）仪式，对本阶段「登录 → 选包 → 签装」工具面板偏重。若 egui 交互态变难维护，或**观感被定为硬约束**且纯 Rust 仍优先，再改走 iced，**不必先上 Tauri**。
+- **不做 Tauri（现在）**：muxdrome 已是纯 Rust CLI；再引入 npm / HTML / WebView 双栈，对一人维护与「密码只走钥匙串」都是额外面。托盘 / 通知，或**要明显更像成品 App**时，再评估。
 - **不做 gpui（现在）**：本机 spike 在仅安装 Command Line Tools 时无法通过 `gpui_platform_apple` 的 Metal 着色器编译（见下方记录）；再叠加 pre-1.0 破坏性变更与更大依赖树，不适合作为第一版工具壳。
+
+### 观感与主题取向（已知取舍）
+
+egui 默认观感更偏 **系统工具 / 调试面板**，不是 macOS 原生控件，也不是产品级 Web UI。选型时已接受这一点：侧载工具「工具感」通常可接受；换主题色、间距、字体只能缓和，**改变不了栈的上限**。
+
+| 取向 | 更合适的栈 | 说明 |
+|------|------------|------|
+| 接受「系统工具」感，先把签装跑通 | **继续 egui** | 当前正式推荐；可在 `Visuals` / 字体上做轻量定制 |
+| 仍要纯 Rust，布局想更「应用一点」 | **iced** | 观感通常好一点，但也不等于系统原生 |
+| 要明显更像成品 App | **Tauri** | CSS 自由度最高；代价是双栈与密钥边界纪律 |
+| 要偏原生感 | **gpui** | 本阶段否决（Metal / Xcode）；以后若环境具备可再评 |
+
+若第一眼「像产品而不是调试器」变成硬约束，应**提前换壳**，不要拖到 Phase 3 末再推翻 egui 脚手架。换壳顺序仍是：iced → Tauri；不得迫使 core 为某一 UI 特化。
 
 ---
 
@@ -35,7 +48,7 @@
 | 5 | 系统能力（托盘 / 通知，本阶段可不做） | ⚠️ 需额外 crate（`tray-icon` / `notify-rust`） | ⚠️ 同样靠外部 crate / 社区；无 Tauri 插件级现成度 | ✅ 插件生态（tray、notification）现成 | ⚠️ Zed 有托盘能力，对外应用要自己摸平台层 |
 | 6 | 学习与维护成本（一人） | ✅ 即时模式心智简单；示例多；0.38 `App::ui` 迁移可跟 | ⚠️ Elm 架构清晰但仪式多；0.14 刚发、changelog 大，跟版要留心 | ⚠️ 需同时懂 Rust 命令与前端 | ❌ Entity / Context 陡；0.x 与 Zed 同步演进 |
 | 7 | 许可与依赖体积（量级） | ✅ MIT/Apache；lock ~424 pkg；debug ≈ 71 MB | ✅ MIT；lock ~384 pkg；debug ≈ 53 MB | ✅ MIT/Apache + 系统 WebView；lock ~378 pkg + npm CLI；debug ≈ 29 MB | ⚠️ Apache-2.0；lock ~581 pkg；本机未能链出二进制 |
-| 8 | 风险 | ⚠️ 观感偏「工具面板」；对侧载工具可接受 | ⚠️ 官方仍称 experimental；大版本 API 变动历史存在 | ⚠️ 引入前端栈；WebView 与密钥边界要纪律 | ❌ 构建强依赖完整 Xcode Metal；生态/文档仍偏年轻 |
+| 8 | 风险 | ⚠️ 观感偏「系统工具 / 工具面板」（见上节）；侧载场景默认可接受，主题定制有上限 | ⚠️ 官方仍称 experimental；大版本 API 变动历史存在；观感好于 egui 但仍非原生 | ⚠️ 引入前端栈；WebView 与密钥边界要纪律；观感上限最高 | ❌ 构建强依赖完整 Xcode Metal；生态/文档仍偏年轻 |
 
 ---
 
@@ -115,7 +128,7 @@ xcrun: error: unable to find utility "metal", not a developer tool or in PATH
 | Makefile | `make build-gui` → `cargo build -p muxdrome-gui`；`make run-gui` → `cargo run -p muxdrome-gui`（可加 `ARGS`） |
 | Spike | `spikes/gui-*` 仅作对照；正式功能不从 spike 拷业务代码 |
 | 业务边界 | Spike / 迭代 3 脚手架均 **不**接 Apple 登录；登录起自迭代 4，且只调 core |
-| 若换壳 | 优先评估 **iced**（同纯 Rust）；再才是 Tauri。换壳不得迫使 core 为某一 UI 特化 |
+| 若换壳 | 交互难维护或观感变硬约束时：优先 **iced**（同纯 Rust）；要成品 App 观感再 **Tauri**。换壳不得迫使 core 为某一 UI 特化 |
 
 目标形态（与 [08-phase3-plan.md](08-phase3-plan.md) 对齐）：
 
