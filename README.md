@@ -66,6 +66,7 @@ make run-cli ARGS="certs"
 make run-cli ARGS="sign ./app-unsigned.ipa"   # 产物：$MUXDROME_HOME/work/*.app 与 *-signed.ipa
 make run-cli ARGS="sign ./app-unsigned.ipa --name 'Demo' --bundle-id com.example.app"
 make run-cli ARGS="install ./app-unsigned.ipa"
+make run-cli ARGS="install ./app-unsigned.ipa --udid 00008120-00066CE114380032"
 
 # GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/10-gpui-build-env.md）
 make build-gui

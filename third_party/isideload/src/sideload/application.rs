@@ -90,8 +90,7 @@ impl Application {
                     let entries = isideload_vfs::fs::read_dir(&temp_path)
                         .context("Failed to read temporary directory for error reporting")?;
                     for entry in entries.flatten() {
-                        contents
-                            .push_str(&format!("{}\n", entry.file_name().to_string_lossy()));
+                        contents.push_str(&format!("{}\n", entry.file_name().to_string_lossy()));
                     }
                 }
                 bail!(SideloadError::InvalidBundle(format!(

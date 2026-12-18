@@ -26,7 +26,7 @@
 迭代拆分、每步验收清单和验收指南见 [11-phase2-plan.md](11-phase2-plan.md)。安装目标本阶段仍只认 USB；Wi‑Fi 安装留在 Phase 3。
 
 - [x] `--bundle-id` / `--name` 覆盖
-- [ ] `--udid` 指定设备
+- [x] `--udid` 指定设备
 - [ ] 安装进度输出
 - [ ] `muxdrome refresh <bundle-id>` 或按已装列表刷新
 - [ ] 脱敏 debug 日志

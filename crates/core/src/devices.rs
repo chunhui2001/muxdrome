@@ -10,7 +10,9 @@ pub const UNREACHABLE: &str =
     "usbmuxd is not reachable. Check the cable and that the iPhone trusts this computer.";
 pub const NO_USB: &str = "no USB device connected; connect exactly one iPhone or iPad over USB";
 pub const MANY_USB: &str =
-    "multiple USB devices connected; disconnect extras so exactly one remains";
+    "multiple USB devices connected; disconnect extras so exactly one remains, or pass --udid to choose one";
+pub const INVALID_UDID: &str =
+    "--udid is not a valid device UDID; use the value from muxdrome devices";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedDevice {
@@ -24,13 +26,13 @@ pub struct ListedDevice {
 
 #[derive(Debug)]
 pub struct DeviceError {
-    pub message: &'static str,
+    pub message: String,
     pub detail: String,
 }
 
 impl std::fmt::Display for DeviceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message)
+        f.write_str(&self.message)
     }
 }
 
@@ -87,55 +89,160 @@ pub async fn list() -> Result<Vec<ListedDevice>, DeviceError> {
     Ok(listed)
 }
 
+/// One usbmuxd row used by install target selection. Built from the live list
+/// or from unit-test fixtures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceLink {
+    pub udid: String,
+    pub usb: bool,
+    pub network: bool,
+}
+
+/// Reject obviously illegal `--udid` values before talking to usbmuxd or Apple.
+pub fn validate_udid(raw: &str) -> Result<String> {
+    let udid = raw.trim();
+    if udid.is_empty() {
+        bail!("--udid is empty; pass the UDID shown by muxdrome devices");
+    }
+    if udid.chars().any(char::is_whitespace) {
+        bail!("--udid must not contain spaces");
+    }
+    if is_legacy_udid(udid) || is_modern_udid(udid) {
+        return Ok(udid.to_string());
+    }
+    bail!("{INVALID_UDID}: {udid}");
+}
+
+pub fn network_only_udid_message(udid: &str) -> String {
+    format!(
+        "device {udid} is connected over network; this phase installs over USB only. Plug in the USB cable and try again"
+    )
+}
+
+pub fn missing_udid_message(udid: &str) -> String {
+    format!("device {udid} was not found; run muxdrome devices and check the UDID")
+}
+
+/// Choose the USB install target.
+///
+/// Without `requested`, exactly one USB device is required (Phase 1).
+/// With `requested`, that UDID must currently be USB; other USB / network
+/// devices may stay connected. Network-only or missing UDIDs are skip errors.
+pub fn select_usb_install_target(
+    links: &[DeviceLink],
+    requested: Option<&str>,
+) -> Result<usize, DeviceError> {
+    match requested {
+        None => select_exactly_one_usb(links),
+        Some(udid) => select_requested_usb(links, udid),
+    }
+}
+
+fn select_exactly_one_usb(links: &[DeviceLink]) -> Result<usize, DeviceError> {
+    let usb: Vec<usize> = links
+        .iter()
+        .enumerate()
+        .filter(|(_, link)| link.usb)
+        .map(|(index, _)| index)
+        .collect();
+    match usb.as_slice() {
+        [] => Err(skip_error(NO_USB, "usb_count=0")),
+        [index] => Ok(*index),
+        many => Err(skip_error(
+            MANY_USB,
+            format!(
+                "usb_count={} udids={}",
+                many.len(),
+                many.iter()
+                    .map(|index| links[*index].udid.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        )),
+    }
+}
+
+fn select_requested_usb(links: &[DeviceLink], requested: &str) -> Result<usize, DeviceError> {
+    let matches: Vec<usize> = links
+        .iter()
+        .enumerate()
+        .filter(|(_, link)| link.udid.eq_ignore_ascii_case(requested))
+        .map(|(index, _)| index)
+        .collect();
+    if let Some(index) = matches.iter().copied().find(|index| links[*index].usb) {
+        return Ok(index);
+    }
+    if matches.iter().any(|index| links[*index].network) {
+        return Err(skip_error(
+            network_only_udid_message(requested),
+            format!("udid={requested} connection=network"),
+        ));
+    }
+    Err(skip_error(
+        missing_udid_message(requested),
+        format!("udid={requested} visible=0"),
+    ))
+}
+
+fn is_legacy_udid(udid: &str) -> bool {
+    udid.len() == 40 && udid.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn is_modern_udid(udid: &str) -> bool {
+    let bytes = udid.as_bytes();
+    udid.len() == 25
+        && bytes[8] == b'-'
+        && udid[..8].chars().all(|ch| ch.is_ascii_hexdigit())
+        && udid[9..].chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn skip_error(message: impl Into<String>, detail: impl Into<String>) -> DeviceError {
+    DeviceError {
+        message: message.into(),
+        detail: detail.into(),
+    }
+}
+
 /// Exactly one USB-connected device → `UsbmuxdProvider`. Network-only devices do not count.
 ///
 /// Used at install time (after signing). Network-only links do not satisfy `install`.
 pub async fn exactly_one_usb_provider(
     label: impl Into<String>,
 ) -> Result<UsbmuxdProvider, DeviceError> {
+    usb_install_provider(label, None).await
+}
+
+/// USB provider for install. `udid` selects one currently USB device; `None`
+/// keeps the Phase 1 rule of exactly one USB device.
+pub async fn usb_install_provider(
+    label: impl Into<String>,
+    udid: Option<&str>,
+) -> Result<UsbmuxdProvider, DeviceError> {
     let addr = UsbmuxdAddr::from_env_var().map_err(unreachable_error)?;
     let devices = list_raw().await?;
-    let usb: Vec<UsbmuxdDevice> = devices
-        .into_iter()
-        .filter(|device| matches!(device.connection_type, Connection::Usb))
-        .collect();
-    match usb.as_slice() {
-        [] => Err(DeviceError {
-            message: NO_USB,
-            detail: "usb_count=0".to_string(),
-        }),
-        [device] => {
-            log::info!(
-                "USB device udid {} usbmuxd {}",
-                device.udid,
-                device.device_id
-            );
-            Ok(device.to_provider(addr, label))
-        }
-        many => Err(DeviceError {
-            message: MANY_USB,
-            detail: format!(
-                "usb_count={} udids={}",
-                many.len(),
-                many.iter()
-                    .map(|device| device.udid.as_str())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-        }),
+    let links: Vec<DeviceLink> = devices.iter().map(device_link).collect();
+    let index = select_usb_install_target(&links, udid)?;
+    let device = &devices[index];
+    log::info!(
+        "USB device udid {} usbmuxd {}",
+        device.udid,
+        device.device_id
+    );
+    Ok(device.to_provider(addr, label))
+}
+
+fn device_link(device: &UsbmuxdDevice) -> DeviceLink {
+    DeviceLink {
+        udid: device.udid.clone(),
+        usb: matches!(device.connection_type, Connection::Usb),
+        network: matches!(device.connection_type, Connection::Network(_)),
     }
 }
 
 async fn list_raw() -> Result<Vec<UsbmuxdDevice>, DeviceError> {
     let addr = UsbmuxdAddr::from_env_var().map_err(unreachable_error)?;
-    let mut connection = addr
-        .connect(0)
-        .await
-        .map_err(unreachable_error)?;
-    connection
-        .get_devices()
-        .await
-        .map_err(unreachable_error)
+    let mut connection = addr.connect(0).await.map_err(unreachable_error)?;
+    connection.get_devices().await.map_err(unreachable_error)
 }
 
 struct LockdownListing {
@@ -203,7 +310,7 @@ fn connection_name(connection: &Connection) -> &'static str {
 
 fn unreachable_error(err: impl std::fmt::Debug) -> DeviceError {
     DeviceError {
-        message: UNREACHABLE,
+        message: UNREACHABLE.to_string(),
         detail: format!("{err:?}"),
     }
 }
@@ -304,6 +411,85 @@ mod tests {
     use std::net::IpAddr;
 
     use super::*;
+
+    fn link(udid: &str, usb: bool, network: bool) -> DeviceLink {
+        DeviceLink {
+            udid: udid.to_string(),
+            usb,
+            network,
+        }
+    }
+
+    #[test]
+    fn udid_accepts_legacy_and_modern_forms() {
+        assert_eq!(
+            validate_udid(" 00008120-00066CE114380032 ").unwrap(),
+            "00008120-00066CE114380032"
+        );
+        assert_eq!(
+            validate_udid("aabbccddeeff00112233445566778899aabbccdd").unwrap(),
+            "aabbccddeeff00112233445566778899aabbccdd"
+        );
+        assert!(validate_udid("").is_err());
+        assert!(validate_udid("   ").is_err());
+        assert!(validate_udid("not-a-device").is_err());
+        assert!(validate_udid("00008120 00066CE114380032").is_err());
+        let err = validate_udid("not-a-device").unwrap_err().to_string();
+        assert!(err.contains("--udid"), "{err}");
+    }
+
+    #[test]
+    fn no_udid_requires_exactly_one_usb() {
+        let one = [link("USB-A", true, false), link("NET-B", false, true)];
+        assert_eq!(select_usb_install_target(&one, None).unwrap(), 0);
+
+        let none = [link("NET-B", false, true)];
+        let err = select_usb_install_target(&none, None).unwrap_err();
+        assert_eq!(err.message, NO_USB);
+
+        let two = [link("USB-A", true, false), link("USB-C", true, false)];
+        let err = select_usb_install_target(&two, None).unwrap_err();
+        assert_eq!(err.message, MANY_USB);
+        assert!(err.message.contains("exactly one"), "{}", err.message);
+    }
+
+    #[test]
+    fn requested_udid_picks_that_usb_among_others() {
+        let links = [
+            link("00008120-00066CE114380032", true, false),
+            link("00008150-000969E03C47401C", true, false),
+            link("00008120-00066CE114380032", false, true),
+        ];
+        assert_eq!(
+            select_usb_install_target(&links, Some("00008150-000969e03c47401c")).unwrap(),
+            1
+        );
+        assert_eq!(
+            select_usb_install_target(&links, Some("00008120-00066CE114380032")).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn requested_network_udid_does_not_look_like_no_usb() {
+        let links = [link("00008120-00066CE114380032", false, true)];
+        let err = select_usb_install_target(&links, Some("00008120-00066CE114380032")).unwrap_err();
+        assert!(err.message.contains("USB"), "{}", err.message);
+        assert!(err.message.contains("network"), "{}", err.message);
+        assert!(!err.message.contains("no USB"), "{}", err.message);
+    }
+
+    #[test]
+    fn requested_missing_udid_points_at_devices() {
+        let links = [link("00008120-00066CE114380032", true, false)];
+        let err = select_usb_install_target(&links, Some("00008150-000969E03C47401C")).unwrap_err();
+        assert!(err.message.contains("devices"), "{}", err.message);
+        assert!(
+            err.message.contains("00008150-000969E03C47401C"),
+            "{}",
+            err.message
+        );
+    }
 
     #[test]
     fn connection_names_match_the_two_reported_types() {

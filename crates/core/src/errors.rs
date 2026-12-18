@@ -63,8 +63,7 @@ pub const INSTALL_REJECTED: &str =
 check the app capabilities, not a generic install failure";
 
 /// Profile on the signed app does not list this device UDID.
-pub const PROFILE_MISSING_DEVICE: &str =
-    "provisioning profile does not include this device; \
+pub const PROFILE_MISSING_DEVICE: &str = "provisioning profile does not include this device; \
 register the iPhone with this Apple ID and run muxdrome install again";
 
 /// iOS 16+ Developer Mode is required to install development-signed apps.
@@ -333,7 +332,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(device_verify, PROFILE_MISSING_DEVICE);
-        assert!(!device_verify.contains("verification code"), "{device_verify}");
+        assert!(
+            !device_verify.contains("verification code"),
+            "{device_verify}"
+        );
         assert_eq!(
             classify_install_like("Developer mode is not enabled").as_deref(),
             Some(DEVELOPER_MODE_OFF)

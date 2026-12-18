@@ -85,7 +85,7 @@ muxdrome certs revoke <serial>          # 仅当迭代 6 判定需要独立命�
 
 ## 迭代 2 — `--udid` 指定 USB 设备
 
-状态：未开始。
+状态：已完成（2026-12-18，本机与真机核对）。`install --udid` 已接入。不传 `--udid` 且只插一台 USB 时安装成功；两台 USB 并存且不传 `--udid` 时仍跳过安装；两台设备同时可见时 `install --udid <其中一台 USB>` 只装到目标机。`--udid` 指向仅 `network` 的设备不安装并提示改插 USB；不存在的 UDID 提示核对 `devices`；非法 UDID 在请求设备之前失败。选设备失败时签名已完成，`work/` 保留已签名包。
 
 Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代允许用 `--udid` 点名一台 **USB** 设备。
 
@@ -103,20 +103,20 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ### 验收清单
 
-- [ ] 不传 `--udid`、只插一台 USB：安装成功，与 Phase 1 相同。
-- [ ] 不传 `--udid`、两台 USB：仍跳过安装，文案仍要求只留一台（或提示改用 `--udid`，但不得偷偷装其中一台）。
-- [ ] 两台设备同时可见时，`install --udid <其中一台 USB>` 只装到该机；另一台主屏无新图标。
-- [ ] `--udid` 指向仅 `network` 的设备：不安装，文案提到 USB，不出现「no USB」这种让人以为完全没设备的歧义（可同时说明当前是 network）。
-- [ ] `--udid` 不存在：不安装，提示核对 `devices`。
-- [ ] 签名仍先于选设备；选设备失败时 `work/` 保留已签名包。
+- [x] 不传 `--udid`、只插一台 USB：安装成功，与 Phase 1 相同。
+- [x] 不传 `--udid`、两台 USB：仍跳过安装，文案仍要求只留一台（或提示改用 `--udid`，但不得偷偷装其中一台）。
+- [x] 两台设备同时可见时，`install --udid <其中一台 USB>` 只装到该机；另一台主屏无新图标。
+- [x] `--udid` 指向仅 `network` 的设备：不安装，文案提到 USB，不出现「no USB」这种让人以为完全没设备的歧义（可同时说明当前是 network）。
+- [x] `--udid` 不存在：不安装，提示核对 `devices`。
+- [x] 签名仍先于选设备；选设备失败时 `work/` 保留已签名包。
 
 ### 验收指南
 
-1. 只留一台 USB，不传 `--udid` 跑 `install`，确认主屏有图标、冷启动进启动页。
-2. 同时连接两台 USB，不传 `--udid` 再跑：签名完成、安装跳过、两台都没有因这次命令新装上。
-3. 保持两台都连着，对其中一台执行 `install --udid <UDID>`（UDID 以 `devices` 为准）：只有目标机出现 / 更新图标。
-4. 拔掉目标机 USB、保留其无线显示（`devices` 为 `network`），再 `install --udid <同一 UDID>`：不得装上，日志说明需要 USB。
-5. `install --udid not-a-device`：失败或跳过（按上表），日志不含底层堆栈作为主消息。
+1. 通过。只留一台 USB，不传 `--udid` 跑 `install`，安装成功，与 Phase 1 相同。
+2. 通过。两台 USB 并存，不传 `--udid` 跑 `install`，跳过安装并提示只留一台或改用 `--udid`，未偷偷装其中一台。
+3. 通过。两台设备同时可见时，`install --udid <其中一台 USB>` 只装到目标机，另一台主屏无新图标。
+4. 通过。`install --udid 00008120-00066CE114380032` 与 `install --udid 00008150-000969E03C47401C` 均签名后跳过；文案为 `connected over network; this phase installs over USB only`，未出现 `no USB`。
+5. 通过。`install --udid not-a-device` 退出码 1，主消息点名 `--udid`；`install --udid 00000000-0000000000000000` 签名后跳过，提示 `run muxdrome devices`。
 
 ---
 

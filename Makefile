@@ -79,6 +79,7 @@ help: ## 显示快捷指令
 	@echo "  RUST_LOG=debug make run-cli ARGS='sign ./app-unsigned.ipa'"
 	@echo "  RUST_LOG=debug make run-cli ARGS='sign ./app-unsigned.ipa --name Demo --bundle-id com.example.app'"
 	@echo "  RUST_LOG=debug make run-cli ARGS='install ./app-unsigned.ipa'"
+	@echo "  RUST_LOG=debug make run-cli ARGS='install ./app-unsigned.ipa --udid 00008120-00066CE114380032'"
 	@echo '  RUST_LOG=debug make run-release-cli ARGS=certs'
 	@echo '  make run-gui'
 	@echo '  make run-gui GUI_PROVIDER=iced'

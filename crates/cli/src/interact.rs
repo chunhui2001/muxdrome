@@ -55,7 +55,7 @@ impl Interact for Terminal {
         eprintln!("{YELLOW}{BOLD}⚠ {reason}{RESET}");
         eprintln!("{YELLOW}⚠ signed app kept at {}{RESET}", kept.display());
         eprintln!(
-            "{YELLOW}⚠ connect exactly one USB device and run install again, or use the signed app{RESET}"
+            "{YELLOW}⚠ fix the USB install target and run install again, or use the signed app{RESET}"
         );
     }
 }

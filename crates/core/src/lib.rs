@@ -26,8 +26,8 @@ pub use config::{
 };
 pub use credentials::{cert_key, delete_password, load_password, password_key, save_password};
 pub use devices::{
-    exactly_one_usb_provider, list as list_devices, report as devices, DeviceError, ListedDevice,
-    MANY_USB, NO_USB, UNREACHABLE,
+    exactly_one_usb_provider, list as list_devices, report as devices, usb_install_provider,
+    validate_udid, DeviceError, DeviceLink, ListedDevice, MANY_USB, NO_USB, UNREACHABLE,
 };
 pub use doctor::{run as doctor, snapshot as doctor_snapshot, DoctorSnapshot, KeychainSession};
 pub use errors::{
@@ -37,9 +37,7 @@ pub use errors::{
     NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, PROFILE_MISSING_DEVICE, USBMUXD_UNREACHABLE,
 };
 pub use install::{run as install, InstallOutcome};
-pub use interact::{
-    normalize_anisette_url, parse_existing_account_choice, Interact, LogoutChoice,
-};
+pub use interact::{normalize_anisette_url, parse_existing_account_choice, Interact, LogoutChoice};
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;
 pub use login::{

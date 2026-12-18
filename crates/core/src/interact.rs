@@ -48,11 +48,7 @@ pub trait Interact: Send + Sync {
     fn report_error(&self, _message: &str) {}
 
     /// Pick or type an Apple ID for `connect`. New emails are allowed.
-    fn choose_connect_account(
-        &self,
-        current: Option<&str>,
-        accounts: &[String],
-    ) -> Result<String> {
+    fn choose_connect_account(&self, current: Option<&str>, accounts: &[String]) -> Result<String> {
         if accounts.is_empty() && current.is_none() {
             let entered = self.ask("Apple ID email: ")?;
             if entered.is_empty() {

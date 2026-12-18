@@ -3,9 +3,10 @@
 //! Optional `--bundle-id` / `--name` are applied before signing, including when
 //! install is skipped because no USB device is selected.
 //!
-//! Signing runs first (same portal path as `sign`). Exactly one USB device is
-//! required only when installing. If the USB check fails after a successful
-//! sign, the signed `.app` is kept under `$MUXDROME_HOME/work/` like `sign`.
+//! Signing runs first (same portal path as `sign`). Without `--udid`, exactly
+//! one USB device is required. With `--udid`, that device must currently be
+//! USB. If the USB check fails after a successful sign, the signed `.app` is
+//! kept under `$MUXDROME_HOME/work/` like `sign`.
 //! When a USB device is present, its UDID is registered on the developer team
 //! and the IPA is signed again so the provisioning profile includes that device.
 //! After a successful install the temporary signed bundle is deleted.
@@ -44,12 +45,13 @@ const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device M
 #[derive(Debug)]
 pub enum InstallOutcome {
     Installed,
-    Skipped { reason: &'static str, kept: PathBuf },
+    Skipped { reason: String, kept: PathBuf },
 }
 
 pub async fn run(
     ipa: PathBuf,
     mut overrides: AppOverrides,
+    udid: Option<String>,
     io: Arc<dyn Interact>,
 ) -> Result<InstallOutcome> {
     if !ipa.exists() {
@@ -59,6 +61,10 @@ pub async fn run(
         bail!("IPA path is not a file: {}", ipa.display());
     }
     overrides.validate()?;
+    let udid = match udid.as_deref() {
+        Some(value) => Some(devices::validate_udid(value)?),
+        None => None,
+    };
 
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
@@ -138,14 +144,17 @@ pub async fn run(
     log::info!("signing {}", ipa.display());
     let (signed_temp, _special) = sign_ipa(&mut sideloader, ipa_path.clone(), team.clone()).await?;
 
-    log::info!("looking for exactly one USB device to install");
-    let provider = match devices::exactly_one_usb_provider("muxdrome").await {
+    match udid.as_deref() {
+        Some(id) => log::info!("looking for USB device {id} to install"),
+        None => log::info!("looking for exactly one USB device to install"),
+    }
+    let provider = match devices::usb_install_provider("muxdrome", udid.as_deref()).await {
         Ok(provider) => provider,
         Err(err) => {
             // Sign succeeded; missing/ambiguous USB is a soft skip (exit 0), not a hard failure.
             let kept = keep_signed_in_work(&signed_temp)?;
             log::debug!("usb device select: {}", err.detail);
-            io.warn_install_skipped(err.message, &kept);
+            io.warn_install_skipped(&err.message, &kept);
             return Ok(InstallOutcome::Skipped {
                 reason: err.message,
                 kept,

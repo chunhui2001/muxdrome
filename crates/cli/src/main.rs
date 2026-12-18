@@ -43,7 +43,7 @@ enum Commands {
     },
     /// List development certificates for the connected Apple ID account (no device)
     Certs,
-    /// Sign an IPA, then install over USB (exactly one USB device at install time)
+    /// Sign an IPA, then install over USB (exactly one USB device, or `--udid`)
     Install {
         /// Path to .ipa
         ipa: PathBuf,
@@ -53,6 +53,9 @@ enum Commands {
         /// Override the home-screen display name
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
+        /// Install to this USB device when several are visible
+        #[arg(long, value_name = "UDID")]
+        udid: Option<String>,
     },
     /// Report init status, library versions, and local config
     Doctor,
@@ -92,8 +95,14 @@ async fn run() -> Result<()> {
             ipa,
             bundle_id,
             name,
-        } => muxdrome_core::install(ipa, muxdrome_core::AppOverrides { bundle_id, name }, io)
-            .await
-            .map(|_| ()),
+            udid,
+        } => muxdrome_core::install(
+            ipa,
+            muxdrome_core::AppOverrides { bundle_id, name },
+            udid,
+            io,
+        )
+        .await
+        .map(|_| ()),
     }
 }

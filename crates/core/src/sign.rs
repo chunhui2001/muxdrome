@@ -144,13 +144,39 @@ fn log_codesign_summary(apple_id: &str, app: &Path, ipa: &Path) {
             CodesignSummary::default()
         }
     };
+    let (bundle_id, name) = read_app_identity(app);
     summary.apple_id = Some(apple_id.to_string());
+    summary.bundle_id = bundle_id;
+    summary.name = name;
     summary.app_path = Some(app.display().to_string());
     summary.ipa_path = Some(ipa.display().to_string());
     if summary.codesign_empty() {
         log::warn!("codesign returned no summary fields for {}", app.display());
     }
     summary.log_info();
+}
+
+/// Read signed `CFBundleIdentifier` and display name from `<app>/Info.plist`.
+fn read_app_identity(app: &Path) -> (Option<String>, Option<String>) {
+    let plist_path = app.join("Info.plist");
+    let dict = match plist::Value::from_file(&plist_path) {
+        Ok(plist::Value::Dictionary(dict)) => dict,
+        Ok(_) => return (None, None),
+        Err(err) => {
+            log::debug!("failed to read {}: {err}", plist_path.display());
+            return (None, None);
+        }
+    };
+    let get = |key: &str| {
+        dict.get(key)
+            .and_then(plist::Value::as_string)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+    };
+    let bundle_id = get("CFBundleIdentifier");
+    let name = get("CFBundleDisplayName").or_else(|| get("CFBundleName"));
+    (bundle_id, name)
 }
 
 fn codesign_display(app: &Path) -> Result<String> {
@@ -177,6 +203,8 @@ fn codesign_display(app: &Path) -> Result<String> {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CodesignSummary {
     apple_id: Option<String>,
+    bundle_id: Option<String>,
+    name: Option<String>,
     identifier: Option<String>,
     team: Option<String>,
     authority: Option<String>,
@@ -227,6 +255,12 @@ impl CodesignSummary {
         let mut rows = Vec::new();
         if let Some(value) = &self.apple_id {
             rows.push(("apple_id", value.as_str()));
+        }
+        if let Some(value) = &self.bundle_id {
+            rows.push(("bundle_id", value.as_str()));
+        }
+        if let Some(value) = &self.name {
+            rows.push(("name", value.as_str()));
         }
         if let Some(value) = &self.identifier {
             rows.push(("identifier", value.as_str()));
@@ -708,6 +742,8 @@ TeamIdentifier=Y2N8B86PXV
     fn codesign_summary_renders_ansi_table() {
         let summary = CodesignSummary {
             apple_id: Some("dev@example.com".into()),
+            bundle_id: Some("com.example.app.TEAM".into()),
+            name: Some("Muxdrome Test".into()),
             identifier: Some("com.example.app.TEAM".into()),
             team: Some("Y2N8B86PXV".into()),
             authority: Some("iPhone Developer: dev@example.com (ABCD)".into()),
@@ -720,6 +756,10 @@ TeamIdentifier=Y2N8B86PXV
         let table = render_ansi_table(&[("field", "value")], &summary.rows());
         assert!(table.contains("apple_id"), "{table}");
         assert!(table.contains("dev@example.com"), "{table}");
+        assert!(table.contains("bundle_id"), "{table}");
+        assert!(table.contains("com.example.app.TEAM"), "{table}");
+        assert!(table.contains("name"), "{table}");
+        assert!(table.contains("Muxdrome Test"), "{table}");
         assert!(table.contains("authority"), "{table}");
         assert!(
             table.contains("iPhone Developer: dev@example.com (ABCD)"),
@@ -735,6 +775,30 @@ TeamIdentifier=Y2N8B86PXV
         );
         assert!(table.contains('┌'), "{table}");
         assert!(table.contains('\x1b'), "{table}");
+    }
+
+    #[test]
+    fn read_app_identity_reads_bundle_id_and_display_name() {
+        let dir = std::env::temp_dir().join(format!("muxdrome-sign-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "CFBundleIdentifier".into(),
+            plist::Value::String("com.example.app.TEAM".into()),
+        );
+        dict.insert(
+            "CFBundleDisplayName".into(),
+            plist::Value::String("Muxdrome Test".into()),
+        );
+        plist::Value::Dictionary(dict)
+            .to_file_binary(dir.join("Info.plist"))
+            .unwrap();
+
+        let (bundle_id, name) = read_app_identity(&dir);
+        assert_eq!(bundle_id.as_deref(), Some("com.example.app.TEAM"));
+        assert_eq!(name.as_deref(), Some("Muxdrome Test"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
