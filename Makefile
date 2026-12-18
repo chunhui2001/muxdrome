@@ -73,7 +73,6 @@ help: ## 显示快捷指令
 	@echo '  RUST_LOG=debug make run-cli ARGS=doctor'
 	@echo '  RUST_LOG=debug make run-cli ARGS=devices'
 	@echo '  RUST_LOG=debug make run-cli ARGS=connect'
-	@echo '  MUXDROME_CURL_LOG=1 DEBUG_SENSITIVE=1 make run-cli ARGS="connect"'
 	@echo '  RUST_LOG=debug make run-cli ARGS=quit'
 	@echo '  RUST_LOG=debug make run-cli ARGS=certs'
 	@echo "  RUST_LOG=debug make run-cli ARGS='sign ./app-unsigned.ipa'"

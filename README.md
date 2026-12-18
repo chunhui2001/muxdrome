@@ -85,6 +85,12 @@ make package-gui GUI_PROVIDER=iced
 
 版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。
 
+## 日志与排障
+
+- 默认日志级别为 `info`，不输出密码、Apple 会话 token、cookie、Anisette 机器材料或 p12 私钥。
+- 排障时可用 `RUST_LOG=debug` 查看更多阶段与底层错误分类；默认仍对敏感请求头、GrandSlam 请求体和敏感 plist 做 `<redacted>` 脱敏。
+- `DEBUG_SENSITIVE` 仅用于本机短时排障，开启后允许底层库输出未脱敏的请求正文与敏感字段。**不要默认打开**，也不要写入脚本、CI 或分享到公开日志中。
+
 ## 相关上游
 
 - [isideload](https://github.com/nab138/isideload) — Apple ID 侧载库  

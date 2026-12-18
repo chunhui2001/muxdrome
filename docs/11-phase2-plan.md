@@ -151,7 +151,7 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ## 迭代 4 — 脱敏 debug 日志
 
-状态：未开始。
+状态：已完成（2026-12-19，本机核对）。`third_party/isideload/src/auth/grandslam.rs` 的 `format_as_curl` 在未显式开启 `DEBUG_SENSITIVE=1` 时同时对敏感 HTTP header（`authorization`、`cookie`、`x-apple-i-md*`、`*token*` 等）和请求体做 `<redacted>` 脱敏，并补充单元测试；移除 `Makefile` `help` 中的 `DEBUG_SENSITIVE=1` 示例；在 `README.md` 补充日志级别与 `DEBUG_SENSITIVE`「不要默认打开」说明。
 
 默认 `info` 已要求不打密钥。本迭代收口 `RUST_LOG=debug`：排障时可以多看阶段和底层分类，但默认仍脱敏。
 
@@ -162,17 +162,17 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ### 验收清单
 
-- [ ] 默认 `info`：`connect` / `sign` / `install` 日志无密码、token、cookie、p12 正文。
-- [ ] `RUST_LOG=debug` 且不设 `DEBUG_SENSITIVE`：能看到比 `info` 更多的阶段或底层分类，但仍无上述秘密；GrandSlam 体保持 redacted。
-- [ ] 文档写明 `DEBUG_SENSITIVE` 的用途与「不要默认打开」。
-- [ ] 仓库、示例配置、Makefile 默认目标都不设置 `DEBUG_SENSITIVE`。
+- [x] 默认 `info`：`connect` / `sign` / `install` 日志无密码、token、cookie、p12 正文。
+- [x] `RUST_LOG=debug` 且不设 `DEBUG_SENSITIVE`：能看到比 `info` 更多的阶段或底层分类，但仍无上述秘密；GrandSlam 体保持 redacted。
+- [x] 文档写明 `DEBUG_SENSITIVE` 的用途与「不要默认打开」。
+- [x] 仓库、示例配置、Makefile 默认目标都不设置 `DEBUG_SENSITIVE`。
 
 ### 验收指南
 
-1. 默认级别跑一遍 `connect`（或复用钥匙串后 `sign`）和一次失败路径（例如坏 IPA），在完整输出里搜索密码、`password=`、`<xml` 请求体、PEM 头。
-2. `RUST_LOG=debug make run-cli ARGS="sign <ipa>"`，确认有 debug 行，且 GrandSlam / 登录体仍是 redacted 提示。
-3. 确认 `make help` / README 示例没有 `DEBUG_SENSITIVE=1`。
-4. 在仓库内搜索把 password / token 打进 `log::debug!` 的新增代码；测试夹具里的假值要能和真实秘密区分。
+1. 通过。默认 `info` 级别跑坏 IPA `sign`（复用钥匙串会话）：`AppleAccount::login` 中 `password=<redacted>`，无密码、`<xml` 请求体或 PEM 头。
+2. 通过。`RUST_LOG=debug` 且不设 `DEBUG_SENSITIVE` 跑坏 IPA `sign`：出现 `DEBUG` 阶段日志，GrandSlam 请求体为 `<redacted; set DEBUG_SENSITIVE=1 to include body>`，无敏感正文；`cargo test -p isideload grandslam::tests` 覆盖敏感 header 与请求体脱敏。
+3. 通过。`make help` 与 `README.md` 示例均不含 `DEBUG_SENSITIVE=1`；`README.md` 已说明用途与「不要默认打开」。
+4. 通过。全仓检索 `crates/` 下所有 `log::` 调用，无将 password / token / cookie / p12 打进日志的代码。
 
 ---
 

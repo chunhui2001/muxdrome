@@ -290,16 +290,57 @@ fn log_curl(method: &str, url: &str, headers: &HeaderMap, body: Option<&str>) {
     }
 }
 
+fn debug_sensitive_enabled() -> bool {
+    matches!(
+        std::env::var("DEBUG_SENSITIVE").ok().as_deref(),
+        Some("1" | "true" | "TRUE")
+    )
+}
+
+fn is_sensitive_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-apple-i-md"
+            | "x-apple-i-md-m"
+            | "x-apple-i-md-lu"
+            | "x-apple-i-md-rinfo"
+            | "x-mme-device-id"
+    ) || lower.contains("token")
+        || lower.contains("cookie")
+        || lower.contains("auth")
+        || lower.contains("secret")
+        || lower.contains("password")
+}
+
 fn format_as_curl(method: &str, url: &str, headers: &HeaderMap, body: Option<&str>) -> String {
+    format_as_curl_with_sensitive(method, url, headers, body, debug_sensitive_enabled())
+}
+
+fn format_as_curl_with_sensitive(
+    method: &str,
+    url: &str,
+    headers: &HeaderMap,
+    body: Option<&str>,
+    include_sensitive: bool,
+) -> String {
     let mut out = format!("curl -X {method} {}", shell_single_quote(url));
     for (name, value) in headers.iter() {
-        let value = value.to_str().unwrap_or("<non-utf8>");
+        let name_str = name.as_str();
+        let display_value = if !include_sensitive && is_sensitive_header(name_str) {
+            "<redacted>"
+        } else {
+            value.to_str().unwrap_or("<non-utf8>")
+        };
         out.push_str(" \\\n  -H ");
-        out.push_str(&shell_single_quote(&format!("{name}: {value}")));
+        out.push_str(&shell_single_quote(&format!("{name_str}: {display_value}")));
     }
     if let Some(body) = body {
         out.push_str(" \\\n  --data-binary ");
-        if std::env::var_os("DEBUG_SENSITIVE").is_some() {
+        if include_sensitive {
             out.push_str(&shell_single_quote(body));
         } else {
             out.push_str(&shell_single_quote(
@@ -335,3 +376,53 @@ impl GrandSlamErrorChecker for Dictionary {
         Ok(self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curl_redacts_sensitive_headers_and_body_by_default() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", HeaderValue::from_static("text/x-xml-plist"));
+        headers.insert("x-apple-i-md", HeaderValue::from_static("fake-md-material"));
+        headers.insert("x-apple-gs-token", HeaderValue::from_static("fake-gs-token"));
+        headers.insert("cookie", HeaderValue::from_static("fake-cookie-val"));
+
+        let out = format_as_curl_with_sensitive(
+            "POST",
+            "https://gsa.apple.com/grandslam/GsService2",
+            &headers,
+            Some("<plist><dict><key>fake</key><string>secret-body</string></dict></plist>"),
+            false,
+        );
+
+        assert!(out.contains("content-type: text/x-xml-plist"));
+        assert!(out.contains("x-apple-i-md: <redacted>"));
+        assert!(out.contains("x-apple-gs-token: <redacted>"));
+        assert!(out.contains("cookie: <redacted>"));
+        assert!(out.contains("<redacted; set DEBUG_SENSITIVE=1 to include body>"));
+        assert!(!out.contains("fake-md-material"));
+        assert!(!out.contains("fake-gs-token"));
+        assert!(!out.contains("fake-cookie-val"));
+        assert!(!out.contains("secret-body"));
+    }
+
+    #[test]
+    fn curl_includes_sensitive_values_when_explicitly_enabled() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-apple-i-md", HeaderValue::from_static("fake-md-material"));
+
+        let out = format_as_curl_with_sensitive(
+            "POST",
+            "https://gsa.apple.com/grandslam/GsService2",
+            &headers,
+            Some("<plist>fake-body</plist>"),
+            true,
+        );
+
+        assert!(out.contains("x-apple-i-md: fake-md-material"));
+        assert!(out.contains("<plist>fake-body</plist>"));
+    }
+}
+
