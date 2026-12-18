@@ -32,7 +32,7 @@ impl Interact for Terminal {
         let password = rpassword::prompt_password("Apple ID password: ")
             .map_err(|err| anyhow!("failed to read password: {err}"))?;
         if password.is_empty() {
-            bail!("login cancelled: empty password");
+            bail!("Apple ID account connect cancelled: empty password");
         }
         Ok(password)
     }

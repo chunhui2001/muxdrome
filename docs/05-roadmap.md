@@ -14,10 +14,10 @@
 
 - [x] 接入 `isideload::init` + minimal 示例等价流程
 - [x] `muxdrome devices` 列出已连接设备
-- [x] `muxdrome sign <ipa>`：已登录会话 → 门户 → 重签 → `$MUXDROME_HOME/work/`
+- [x] `muxdrome sign <ipa>`：已连接 Apple ID 账号 → 门户 → 重签 → `$MUXDROME_HOME/work/`（`.app` 与 `-signed.ipa`）
 - [x] `muxdrome certs`：列出当前账号开发证书（本机是否匹配）
-- [x] `muxdrome install <ipa>`：登录 → 门户 → 重签 →（恰好一台 USB）安装
-- [x] 2FA 交互输入（`login`；多账号 + `logout`）
+- [x] `muxdrome install <ipa>`：连接 Apple ID 账号 → 门户 → 重签 →（恰好一台 USB）安装
+- [x] 2FA 交互输入（`connect`；多账号 + `quit`）
 - [x] 可读错误（未配对、证书满、App ID 额度、安装拒绝、2FA/密码；`doctor` 摘要）
 - [x] 密钥不写进仓库；本地配置目录约定落地（`accounts` + 钥匙串按邮箱存密码）
 
@@ -35,7 +35,7 @@
 迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
 
 - [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [09-gui-tech-choice.md](09-gui-tech-choice.md)
-- [ ] 简单 GUI（gpui-kit），复用同一库
+- [ ] 简单 GUI（默认 gpui-kit，构建可选 iced），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
 
@@ -61,10 +61,10 @@
 | 2026-12-17 | Phase 1 迭代 1：钉住 isideload 0.6.4 与 idevice 0.1.68，启动时 init，doctor 打出版本 |
 | 2026-12-17 | Phase 1 迭代 2：本地配置目录 `$MUXDROME_HOME`，doctor 报告路径和邮箱 |
 | 2026-12-17 | Phase 1 迭代 3：`devices` 经 usbmuxd 列出 UDID、连接类型和设备号 |
-| 2026-12-17 | Phase 1 迭代 4：`login` 终端密码与 2FA；Anisette 进钥匙串 `muxdrome`；无 `anisette_url` 拒登 |
-| 2026-12-17 | 迭代 4 补丁：启动时安装 rustls ring；登录错误收成单行；负向 Anisette/账号路径本机核对 |
+| 2026-12-17 | Phase 1 迭代 4：`connect` 终端密码与 2FA；Anisette 进钥匙串 `muxdrome`；无 `anisette_url` 拒绝连接 Apple ID 账号 |
+| 2026-12-17 | 迭代 4 补丁：启动时安装 rustls ring；连接 Apple ID 账号的错误收成单行；负向 Anisette/账号路径本机核对 |
 | 2026-12-17 | 配置支持多账号：`accounts` 列表 + `apple_id` 当前项；旧单字段配置仍可读 |
-| 2026-12-17 | 迭代 4 完成：多账号 `login` 切换 / 写回配置；`logout` 按账号或全部清钥匙串；成功登录与钥匙串复用已核对 |
+| 2026-12-17 | 迭代 4 完成：多账号 `connect` 切换 / 写回配置；`quit` 按账号或全部清钥匙串；成功连接 Apple ID 账号与钥匙串复用已核对 |
 | 2026-12-17 | Phase 1 迭代 5：`sign` 调用 `sign_app`，产物进 `$MUXDROME_HOME/work/`；证书满默认拒绝撤销 |
 | 2026-12-17 | 迭代 5 完成：`sign`、codesign ANSI 摘要、满证询问/撤销、钥匙串 vault 本机核对通过 |
 | 2026-12-17 | Phase 1 迭代 6：`certs` 列出门户开发证书与本机匹配；多账号选择；ANSI 表格（含 team / 完整 serial） |
@@ -73,4 +73,6 @@
 | 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
 | 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |
 | 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `09-gui-tech-choice.md` |
-| 2026-12-18 | Phase 3 迭代 2：抽出 `muxdrome-core`；CLI 变薄，登录 / 签名仍只有一套实现 |
+| 2026-12-18 | Phase 3 迭代 2：抽出 `muxdrome-core`；CLI 变薄，连接 Apple ID 账号 / 签名仍只有一套实现 |
+| 2026-12-18 | Phase 3 迭代 3：`crates/gui` 脚手架与只读 doctor 状态页；默认 `GUI=gpui`（gpui-kit），可选 `GUI=iced`；`make build-gui` / `make run-gui` |
+| 2026-12-18 | `sign` 在 `$MUXDROME_HOME/work/` 同时写出已签名 `.app` 与 `-signed.ipa` |

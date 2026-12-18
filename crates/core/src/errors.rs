@@ -3,7 +3,45 @@
 //! `error` logs one line (cause + next step). Underlying library text goes to
 //! `debug` only (`RUST_LOG=debug`). Do not set `DEBUG_SENSITIVE` by default.
 
+use std::fmt;
+
 use crate::devices;
+
+/// Selected Apple ID has no keychain session; connect that account first.
+pub const NOT_LOGGED_IN: &str = "Apple ID account not connected; run muxdrome connect first";
+
+/// Error already printed as a WARN line; CLI should not add `Error:` and exits 0.
+#[derive(Debug)]
+pub struct Warned {
+    message: String,
+}
+
+impl Warned {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Warned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Warned {}
+
+/// Wrap a message that the caller already logged with `log::warn!`.
+pub fn warned(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(Warned::new(message))
+}
+
+/// True when the failure was already emitted as a warning log line.
+pub fn already_warned(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<Warned>().is_some())
+}
 
 /// Certificate limit reached and the user refused (or cancelled) revoke.
 pub const CERT_LIMIT_REFUSED: &str =
@@ -32,7 +70,7 @@ pub const ANISETTE_UNAVAILABLE: &str = "Anisette is unavailable; check anisette_
 
 /// Password / account rejected (no Apple detail).
 pub const PASSWORD_REJECTED: &str =
-    "Apple ID password or account rejected; run muxdrome login again";
+    "Apple ID password or account rejected; run muxdrome connect again";
 
 /// usbmuxd unreachable — same wording as `devices`.
 pub const USBMUXD_UNREACHABLE: &str = devices::UNREACHABLE;
@@ -117,7 +155,7 @@ pub fn classify_certs_like(text: &str) -> Option<String> {
     None
 }
 
-/// Shared with `login` so password / account rejection wording stays one place.
+/// Shared with `connect` so password / account rejection wording stays one place.
 pub fn looks_like_password_rejection(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("password") || lower.contains("account rejected")
@@ -276,5 +314,13 @@ mod tests {
         let message = classify_certs_like("anisette timeout while fetching").unwrap();
         assert_eq!(message, ANISETTE_UNAVAILABLE);
         assert!(!message.contains("timeout"), "{message}");
+    }
+
+    #[test]
+    fn warned_error_is_detected() {
+        let err = warned(NOT_LOGGED_IN);
+        assert!(already_warned(&err));
+        assert_eq!(err.to_string(), NOT_LOGGED_IN);
+        assert!(!already_warned(&anyhow::anyhow!("other")));
     }
 }

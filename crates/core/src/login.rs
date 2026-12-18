@@ -1,4 +1,4 @@
-//! Apple ID login with injectable 2FA. Does not sign or install.
+//! Apple ID connect with injectable 2FA. Does not sign or install.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,11 +14,11 @@ use crate::interact::Interact;
 use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 const MISSING_ANISETTE_URL: &str =
-    "anisette_url is not set in config.toml; login refused before contacting Apple";
+    "anisette_url is not set in config.toml; Apple ID account connect refused before contacting Apple";
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Suggested remote-v3 servers (same order as config.example.toml).
-/// Not used automatically; login always asks the user to keep, pick, or type.
+/// Not used automatically; connect always asks the user to keep, pick, or type.
 const SUGGESTED_ANISETTE_URLS: &[&str] = &[
     "https://mac-ani.jkcoxson.com",
     "https://ani.iloader.app",
@@ -32,36 +32,45 @@ pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
 
     let email = resolve_apple_id(&path, &config, io.as_ref())?;
     log::info!("using apple_id {email}");
+    connect_account(&path, &config, &email, io).await
+}
 
+/// Connect an already chosen Apple ID (password / Anisette / 2FA). Used by `connect` and `sign`.
+pub async fn connect_account(
+    path: &std::path::Path,
+    config: &config::Config,
+    email: &str,
+    io: Arc<dyn Interact>,
+) -> Result<()> {
     // isideload does not persist Apple sessions; reuse keychain password instead.
-    let mut used_keychain_password = crate::credentials::load_password(&email)?.is_some();
+    let mut used_keychain_password = crate::credentials::load_password(email)?.is_some();
     // Config key is still `anisette`; log the clearer name used in docs.
     let anisette_provider = config.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {anisette_provider}");
     let anisette_url = resolve_anisette_url_for_login(
-        &path,
-        config.anisette_url,
+        path,
+        config.anisette_url.clone(),
         used_keychain_password,
         io.as_ref(),
     )
     .await?;
     log::info!("using anisette_url {anisette_url}");
 
-    let mut password = crate::credentials::resolve_password(&email, io.as_ref())?;
+    let mut password = crate::credentials::resolve_password(email, io.as_ref())?;
 
     let mut account = loop {
-        match attempt_login(&email, &anisette_url, &password, io.clone()).await {
+        match attempt_login(email, &anisette_url, &password, io.clone()).await {
             Ok(account) => break account,
             Err(err) if looks_like_password_rejection(&err) => {
                 log::error!("{err}");
                 if used_keychain_password {
                     log::info!("keychain password rejected; clearing it and prompting again");
-                    let _ = crate::credentials::delete_password(&email)?;
+                    let _ = crate::credentials::delete_password(email)?;
                     used_keychain_password = false;
                 } else {
                     log::info!("password rejected; enter again (empty to cancel)");
                 }
-                password = io.prompt_password(&email)?;
+                password = io.prompt_password(email)?;
             }
             Err(err) => {
                 log::error!("{err}");
@@ -70,8 +79,8 @@ pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
         }
     };
 
-    if let Err(err) = crate::credentials::save_password(&email, &password) {
-        log::warn!("login ok but could not save password to keychain: {err}");
+    if let Err(err) = crate::credentials::save_password(email, &password) {
+        log::warn!("Apple ID account connect ok but could not save password to keychain: {err}");
     } else if !used_keychain_password {
         log::info!("saved password to keychain service {KEYCHAIN_SERVICE}");
     }
@@ -82,7 +91,7 @@ pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
         .map_err(map_login_error)?;
     let teams = session.list_teams().await.map_err(map_login_error)?;
     if teams.is_empty() {
-        bail!("login succeeded but no developer teams were returned");
+        bail!("Apple ID account connect succeeded but no developer teams were returned");
     }
     for team in &teams {
         log_team(team);
@@ -103,7 +112,7 @@ pub async fn attempt_login(
     )
     .map_err(|err| {
         let detail = err.to_string();
-        log::debug!("login provider detail: {detail}");
+        log::debug!("connect provider detail: {detail}");
         classify_login_error(&detail)
     })?;
 
@@ -116,7 +125,7 @@ pub async fn attempt_login(
         .await
         .map_err(|err| {
             let detail = err.to_string();
-            log::debug!("login detail: {detail}");
+            log::debug!("connect detail: {detail}");
             classify_login_error(&detail)
         })
 }
@@ -191,7 +200,7 @@ fn resolve_apple_id(
 /// Pick a configured account for `certs` / `sign`. Does not accept new emails.
 ///
 /// Multiple accounts → menu (Enter keeps current). One account → use it.
-/// Switching updates `apple_id` / `accounts` like `login`.
+/// Switching updates `apple_id` / `accounts` like `connect`.
 pub fn choose_existing_account(
     path: &std::path::Path,
     cfg: &config::Config,
@@ -202,7 +211,9 @@ pub fn choose_existing_account(
     log_account_list(current, &accounts);
 
     if accounts.is_empty() {
-        bail!("no accounts in config.toml; run muxdrome login first");
+        bail!(
+            "no accounts in config.toml; run muxdrome connect first to connect an Apple ID account"
+        );
     }
 
     let chosen = if accounts.len() == 1 {
@@ -225,7 +236,9 @@ pub fn choose_existing_account(
         match parse_existing_account_choice(&entered, current, &accounts) {
             Some(email) => email,
             None if entered.is_empty() => bail!("no current apple_id; pick a listed number"),
-            None => bail!("unknown account; pick a listed number (new emails need muxdrome login)"),
+            None => {
+                bail!("unknown account; pick a listed number (new emails need muxdrome connect)")
+            }
         }
     };
 
@@ -304,7 +317,7 @@ async fn resolve_anisette_url_for_login(
         if let Some(current) = configured.as_deref() {
             match probe_anisette_url(current).await {
                 Ok(()) => {
-                    log::info!("keeping anisette_url (keychain login present)");
+                    log::info!("keeping anisette_url (keychain password present)");
                     return Ok(current.to_string());
                 }
                 Err(err) => {
@@ -331,7 +344,7 @@ async fn resolve_anisette_url(
                     config::set_anisette_url(path, &chosen)?;
                     log::info!("updated anisette_url in {}", path.display());
                     log::info!(
-                        "switching anisette servers usually needs a fresh device identity; run muxdrome logout if login fails"
+                        "switching anisette servers usually needs a fresh device identity; run muxdrome quit if connect fails"
                     );
                 }
                 return Ok(chosen);
@@ -460,12 +473,12 @@ pub fn two_factor_prompt(
     let trimmed = match io.ask(two_factor_input_prompt(&params)) {
         Ok(value) => value,
         Err(_) => {
-            log::error!("failed to read 2FA input; run muxdrome login again");
+            log::error!("failed to read 2FA input; run muxdrome connect again");
             return Ok(TwoFactorCallbackResponse::Abort);
         }
     };
     if trimmed.is_empty() {
-        log::error!("no 2FA input entered; run muxdrome login again");
+        log::error!("no 2FA input entered; run muxdrome connect again");
         return Ok(TwoFactorCallbackResponse::Abort);
     }
     if trimmed.eq_ignore_ascii_case("d") {
@@ -547,7 +560,7 @@ fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
     let detail = err.to_string();
     let message = classify_login_error(&detail);
     log::error!("{message}");
-    log::debug!("login detail: {detail}");
+    log::debug!("connect detail: {detail}");
     anyhow!(message)
 }
 
@@ -560,11 +573,11 @@ fn classify_login_error(text: &str) -> String {
         return format!("Apple ID password or account rejected: {apple_message}");
     }
     if crate::errors::looks_like_verification(&lower) {
-        return crate::errors::verification_failed("login");
+        return crate::errors::verification_failed("connect");
     }
     // Transient Apple / Anisette / network failures often land here; account
     // switches share one ani_state and can flake once before succeeding.
-    "Apple ID login failed; retry, or run with RUST_LOG=debug for detail".to_string()
+    "Apple ID account connect failed; retry, or run with RUST_LOG=debug for detail".to_string()
 }
 
 fn auth_error_message(text: &str) -> Option<String> {

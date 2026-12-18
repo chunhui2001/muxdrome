@@ -33,7 +33,7 @@ IPA (unsigned / foreign-signed)
 
 | 模块 | 职责 | 建议依赖 |
 |------|------|----------|
-| `auth` | Apple ID 登录、会话、Anisette 数据源 | 参考 isideload |
+| `auth` | 连接 Apple ID 账号、会话、Anisette 数据源 | 参考 isideload |
 | `portal` | Developer Services：证书、App ID、profile、设备 UDID | 同 isideload |
 | `ipa` | 解压 / 改 Info.plist / 重打包 | zip、plist |
 | `resign` | 代码签名、entitlements | apple-codesign 系 |
@@ -41,7 +41,7 @@ IPA (unsigned / foreign-signed)
 | `refresh` | 到期前重签重装（守护进程或 cron） | 组合上述模块 |
 | `cli` | 用户入口 | clap |
 
-第一阶段代码曾全部放在 `crates/cli`。Phase 3 迭代 2 起，可复用逻辑在 `crates/core`（`muxdrome-core`）；`cli` 只保留参数解析、终端 I/O 和日志初始化。
+第一阶段代码曾全部放在 `crates/cli`。Phase 3 迭代 2 起，可复用逻辑在 `crates/core`（`muxdrome-core`）；`cli` 只保留参数解析、终端 I/O 和日志初始化。迭代 3 起正式 GUI 在 `crates/gui`，只调用 core，不另写连接 Apple ID 账号或签名。构建时用 `GUI=gpui`（默认，gpui-kit）或 `GUI=iced` 选壳。
 
 ## 关键数据流
 
@@ -61,7 +61,7 @@ install(ipa_path, apple_id):
 
 ## Anisette
 
-免费开发者登录通常需要 **Anisette**（类 Xcode 的设备证明数据）。常见做法：
+连接免费开发者 Apple ID 账号通常需要 **Anisette**（类 Xcode 的设备证明数据）。常见做法：
 
 - 本机提供（依赖本机 Apple 相关组件 / 服务）
 - 自建或第三方 Anisette 服务器（可控性与隐私需自行权衡）
@@ -73,8 +73,8 @@ install(ipa_path, apple_id):
 | 数据 | 建议位置 |
 |------|----------|
 | 当前 / 已知 Apple ID | `config.toml` 的 `apple_id` + `accounts`（可多账号；不含密码） |
-| Apple ID 密码 | macOS Keychain，服务 `muxdrome`，按邮箱 `password:<email>`；`logout` 可按账号清除 |
-| Anisette 状态 | 同上钥匙串账号 `ani_state`（多账号共用；`logout` 全部时清除） |
+| Apple ID 密码 | macOS Keychain，服务 `muxdrome`，按邮箱 `password:<email>`；`quit` 可按账号清除 |
+| Anisette 状态 | 同上钥匙串账号 `ani_state`（多账号共用；`quit` 全部时清除） |
 | 开发证书私钥 / p12 | 钥匙串 / 本机专用目录 + gitignore；可导出给 SideStore 类工具 |
 | 设备配对文件 | 系统已有配对；AltStore 风格配对文件按需生成 |
 | CLI 配置 | `$MUXDROME_HOME` 或 `~/.config/muxdrome/config.toml` |

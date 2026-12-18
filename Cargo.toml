@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/core",
     "crates/cli",
+    "crates/gui",
     "third_party/isideload",
 ]
 # Spikes are disposable prototypes (Phase 3 iter 1); keep them out of the workspace.
@@ -24,6 +25,9 @@ license = "MIT"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
+# Phase 3 GUI shells (see docs/09-gui-tech-choice.md). crates/gui selects one.
+gpui-kit = "=1.0.0"
+iced = { version = "0.14", features = ["tokio"] }
 # idevice breaks its API on every 0.1.x until 0.2. Keep this on the same
 # release isideload uses, with defaults off so its aws-lc backend stays off
 # (isideload selects ring). usbmuxd is the device transport for later steps.

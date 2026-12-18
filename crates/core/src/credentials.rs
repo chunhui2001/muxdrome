@@ -1,6 +1,6 @@
 //! Apple ID password in the keychain vault (never in config.toml).
 //!
-//! isideload does not persist Apple login sessions, so consecutive `login`
+//! isideload does not persist Apple login sessions, so consecutive `connect`
 //! runs reuse this stored password instead of prompting every time. The vault
 //! shares one keychain item with Anisette state and cert keys (see `vault`).
 
@@ -41,7 +41,7 @@ pub fn delete_password(email: &str) -> Result<bool> {
 }
 
 /// Prefer keychain password; only prompt when missing.
-/// `logout` clears the stored password so the next login asks again.
+/// `quit` clears the stored password so the next connect asks again.
 pub fn resolve_password(email: &str, io: &dyn Interact) -> Result<String> {
     if let Some(stored) = load_password(email)? {
         log::info!("using keychain password for {email}");

@@ -1,8 +1,14 @@
 //! Resign an IPA with the logged-in Apple ID. Does not talk to a device.
+//!
+//! Writes the signed `.app` and a matching `-signed.ipa` under `$MUXDROME_HOME/work/`.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
 
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
@@ -22,7 +28,6 @@ use crate::interact::Interact;
 use crate::login;
 use crate::vault::VaultStorage;
 
-pub(crate) const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
 pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
@@ -49,13 +54,14 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
         cert_key.as_str(),
     ])?;
 
-    let Some(password) = credentials::load_password(&email)? else {
-        bail!("{NOT_LOGGED_IN}");
+    let Some(password) = password_or_connect(&path, &email, io.clone()).await? else {
+        return Err(errors::warned(errors::NOT_LOGGED_IN));
     };
-    log::info!("using keychain password for {email}");
 
+    // Connect may have written anisette_url; reload before talking to Apple.
+    let (_, cfg) = config::load()?;
     let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome login first");
+        bail!("anisette_url is not set; run muxdrome connect first");
     };
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {anisette_provider}");
@@ -67,7 +73,7 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
         Err(err) if login::looks_like_password_rejection(&err) => {
             log::error!("{err}");
             let _ = credentials::delete_password(&email);
-            bail!("keychain password rejected; run muxdrome login again");
+            bail!("keychain password rejected; run muxdrome connect again");
         }
         Err(err) => {
             log::error!("{err}");
@@ -101,6 +107,7 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
             .build();
 
     log::info!("signing {}", ipa.display());
+    let input_ipa = ipa.clone();
     let (signed_temp, _special) = sideloader
         .sign_app(
             ipa,
@@ -116,25 +123,30 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
     let dest = place_signed_app(&signed_temp, &work)?;
     log::info!("signed app {}", dest.display());
     log::info!("verify with: codesign -dv {}", dest.display());
-    log_codesign_summary(&dest);
+
+    let ipa_dest = work.join(signed_ipa_file_name(&input_ipa)?);
+    pack_signed_ipa(&dest, &ipa_dest)?;
+    log::info!("signed ipa {}", ipa_dest.display());
+    log_codesign_summary(&email, &dest, &ipa_dest);
     Ok(())
 }
 
 /// Run `codesign -dvv` and log a short subset of fields (macOS).
-fn log_codesign_summary(app: &Path) {
-    match codesign_display(app) {
-        Ok(text) => {
-            let summary = CodesignSummary::parse(&text);
-            if summary.is_empty() {
-                log::warn!("codesign returned no summary fields for {}", app.display());
-                return;
-            }
-            summary.log_info();
-        }
+fn log_codesign_summary(apple_id: &str, app: &Path, ipa: &Path) {
+    let mut summary = match codesign_display(app) {
+        Ok(text) => CodesignSummary::parse(&text),
         Err(err) => {
             log::warn!("codesign verify failed for {}: {err}", app.display());
+            CodesignSummary::default()
         }
+    };
+    summary.apple_id = Some(apple_id.to_string());
+    summary.app_path = Some(app.display().to_string());
+    summary.ipa_path = Some(ipa.display().to_string());
+    if summary.codesign_empty() {
+        log::warn!("codesign returned no summary fields for {}", app.display());
     }
+    summary.log_info();
 }
 
 fn codesign_display(app: &Path) -> Result<String> {
@@ -160,12 +172,15 @@ fn codesign_display(app: &Path) -> Result<String> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CodesignSummary {
+    apple_id: Option<String>,
     identifier: Option<String>,
     team: Option<String>,
     authority: Option<String>,
     signed_time: Option<String>,
     format: Option<String>,
     signature_size: Option<String>,
+    app_path: Option<String>,
+    ipa_path: Option<String>,
 }
 
 impl CodesignSummary {
@@ -195,7 +210,7 @@ impl CodesignSummary {
         summary
     }
 
-    fn is_empty(&self) -> bool {
+    fn codesign_empty(&self) -> bool {
         self.identifier.is_none()
             && self.team.is_none()
             && self.authority.is_none()
@@ -206,6 +221,9 @@ impl CodesignSummary {
 
     fn rows(&self) -> Vec<(&'static str, &str)> {
         let mut rows = Vec::new();
+        if let Some(value) = &self.apple_id {
+            rows.push(("apple_id", value.as_str()));
+        }
         if let Some(value) = &self.identifier {
             rows.push(("identifier", value.as_str()));
         }
@@ -224,6 +242,12 @@ impl CodesignSummary {
         }
         if let Some(value) = &self.signature_size {
             rows.push(("signature_size", value.as_str()));
+        }
+        if let Some(value) = &self.app_path {
+            rows.push(("app", value.as_str()));
+        }
+        if let Some(value) = &self.ipa_path {
+            rows.push(("ipa", value.as_str()));
         }
         rows
     }
@@ -326,6 +350,44 @@ pub fn wants_revoke(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
+/// Empty / y / yes continues into connect; anything else skips.
+pub fn wants_connect_now(answer: &str) -> bool {
+    matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "" | "y" | "yes"
+    )
+}
+
+async fn password_or_connect(
+    path: &Path,
+    email: &str,
+    io: Arc<dyn Interact>,
+) -> Result<Option<String>> {
+    if let Some(password) = credentials::load_password(email)? {
+        log::info!("using keychain password for {email}");
+        return Ok(Some(password));
+    }
+
+    log::warn!("⚠ Apple ID account not connected: {email}");
+    io.say(&format!("{email} is not connected."));
+    io.say("Connect this Apple ID now to continue signing.");
+    let answer = io.ask("Connect now? [Y/n] ")?;
+    if !wants_connect_now(&answer) {
+        log::warn!("⚠ {}", errors::NOT_LOGGED_IN);
+        return Ok(None);
+    }
+
+    let (_, cfg) = config::load()?;
+    login::connect_account(path, &cfg, email, io).await?;
+    match credentials::load_password(email)? {
+        Some(password) => {
+            log::info!("using keychain password for {email}");
+            Ok(Some(password))
+        }
+        None => bail!("Apple ID account connect finished but keychain password is missing"),
+    }
+}
+
 /// Parse `1,3`-style indexes into certificate serial numbers. Empty / invalid → None.
 pub fn serials_for_selection(input: &str, certs: &[DevelopmentCertificate]) -> Option<Vec<String>> {
     let trimmed = input.trim();
@@ -372,6 +434,124 @@ pub fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBuf> {
     }
     copy_dir_recursive(signed_temp, &dest)?;
     Ok(dest)
+}
+
+/// `app-unsigned.ipa` → `app-signed.ipa`; otherwise append `-signed`.
+pub fn signed_ipa_file_name(input_ipa: &Path) -> Result<String> {
+    let stem = input_ipa
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("IPA path has no file stem: {}", input_ipa.display()))?;
+    let base = stem.strip_suffix("-unsigned").unwrap_or(stem);
+    if base.is_empty() {
+        bail!("IPA path has no file stem: {}", input_ipa.display());
+    }
+    Ok(format!("{base}-signed.ipa"))
+}
+
+/// Zip a signed `.app` as `Payload/<name>.app` into `dest_ipa`.
+pub fn pack_signed_ipa(app_bundle: &Path, dest_ipa: &Path) -> Result<()> {
+    if !app_bundle.is_dir() {
+        bail!("signed app is not a directory: {}", app_bundle.display());
+    }
+    let app_name = app_bundle
+        .file_name()
+        .ok_or_else(|| anyhow!("signed app path has no file name: {}", app_bundle.display()))?;
+    let app_name = app_name.to_string_lossy();
+    if !app_name.ends_with(".app") {
+        bail!("signed app is not a .app bundle: {}", app_bundle.display());
+    }
+
+    let tmp = dest_ipa.with_extension("ipa.part");
+    let pack_result = write_ipa_archive(app_bundle, &app_name, &tmp);
+    if let Err(err) = pack_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if dest_ipa.exists() {
+        std::fs::remove_file(dest_ipa)
+            .map_err(|err| anyhow!("failed to replace {}: {err}", dest_ipa.display()))?;
+    }
+    std::fs::rename(&tmp, dest_ipa).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow!(
+            "failed to move {} → {}: {err}",
+            tmp.display(),
+            dest_ipa.display()
+        )
+    })?;
+    Ok(())
+}
+
+fn write_ipa_archive(app_bundle: &Path, app_name: &str, dest: &Path) -> Result<()> {
+    let file =
+        File::create(dest).map_err(|err| anyhow!("failed to create {}: {err}", dest.display()))?;
+    let mut zip = ZipWriter::new(file);
+    let dir_opts = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .unix_permissions(0o755);
+    zip.add_directory("Payload", dir_opts)
+        .map_err(|err| anyhow!("failed to write IPA Payload: {err}"))?;
+    add_bundle_to_zip(&mut zip, app_bundle, &format!("Payload/{app_name}"))?;
+    zip.finish()
+        .map_err(|err| anyhow!("failed to finish IPA {}: {err}", dest.display()))?;
+    Ok(())
+}
+
+fn add_bundle_to_zip(zip: &mut ZipWriter<File>, src: &Path, zip_prefix: &str) -> Result<()> {
+    let dir_opts = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .unix_permissions(unix_mode(src, 0o755));
+    zip.add_directory(zip_prefix, dir_opts)
+        .map_err(|err| anyhow!("failed to write IPA directory {zip_prefix}: {err}"))?;
+
+    let mut entries: Vec<_> = std::fs::read_dir(src)
+        .map_err(|err| anyhow!("failed to read {}: {err}", src.display()))?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|err| anyhow!("failed to read {}: {err}", src.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let from = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let zip_name = format!("{zip_prefix}/{name}");
+        let file_type = entry
+            .file_type()
+            .map_err(|err| anyhow!("failed to stat {}: {err}", from.display()))?;
+        if file_type.is_dir() {
+            add_bundle_to_zip(zip, &from, &zip_name)?;
+        } else if file_type.is_symlink() {
+            log::warn!("skipping symlink {}", from.display());
+        } else {
+            let opts = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .unix_permissions(unix_mode(&from, 0o644));
+            zip.start_file(&zip_name, opts)
+                .map_err(|err| anyhow!("failed to write IPA entry {zip_name}: {err}"))?;
+            let mut input = File::open(&from)
+                .map_err(|err| anyhow!("failed to open {}: {err}", from.display()))?;
+            std::io::copy(&mut input, zip)
+                .map_err(|err| anyhow!("failed to copy {} into IPA: {err}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn unix_mode(path: &Path, fallback: u32) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o7777)
+            .unwrap_or(fallback)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        fallback
+    }
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
@@ -431,6 +611,15 @@ mod tests {
         assert!(wants_revoke("Y"));
         assert!(wants_revoke("yes"));
         assert!(wants_revoke("YES"));
+    }
+
+    #[test]
+    fn empty_or_yes_starts_connect() {
+        assert!(wants_connect_now(""));
+        assert!(wants_connect_now("y"));
+        assert!(wants_connect_now("YES"));
+        assert!(!wants_connect_now("n"));
+        assert!(!wants_connect_now("no"));
     }
 
     #[test]
@@ -514,21 +703,103 @@ TeamIdentifier=Y2N8B86PXV
     #[test]
     fn codesign_summary_renders_ansi_table() {
         let summary = CodesignSummary {
+            apple_id: Some("dev@example.com".into()),
             identifier: Some("com.example.app.TEAM".into()),
             team: Some("Y2N8B86PXV".into()),
             authority: Some("iPhone Developer: dev@example.com (ABCD)".into()),
             signed_time: Some("Dec 17, 2026 at 10:55:53".into()),
             format: Some("app bundle with Mach-O thin (arm64)".into()),
             signature_size: Some("4845".into()),
+            app_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile.app".into()),
+            ipa_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile-signed.ipa".into()),
         };
         let table = render_ansi_table(&[("field", "value")], &summary.rows());
+        assert!(table.contains("apple_id"), "{table}");
+        assert!(table.contains("dev@example.com"), "{table}");
         assert!(table.contains("authority"), "{table}");
         assert!(
             table.contains("iPhone Developer: dev@example.com (ABCD)"),
             "{table}"
         );
+        assert!(
+            table.contains("/Users/keesh/.config/muxdrome/work/arkomobile.app"),
+            "{table}"
+        );
+        assert!(
+            table.contains("/Users/keesh/.config/muxdrome/work/arkomobile-signed.ipa"),
+            "{table}"
+        );
         assert!(table.contains('┌'), "{table}");
         assert!(table.contains('\x1b'), "{table}");
+    }
+
+    #[test]
+    fn signed_ipa_name_replaces_unsigned_suffix() {
+        assert_eq!(
+            signed_ipa_file_name(Path::new("arkomobile-unsigned.ipa")).unwrap(),
+            "arkomobile-signed.ipa"
+        );
+        assert_eq!(
+            signed_ipa_file_name(Path::new("/tmp/app-unsigned.ipa")).unwrap(),
+            "app-signed.ipa"
+        );
+        assert_eq!(
+            signed_ipa_file_name(Path::new("Demo.ipa")).unwrap(),
+            "Demo-signed.ipa"
+        );
+    }
+
+    #[test]
+    fn pack_signed_ipa_writes_payload_bundle() {
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-pack-ipa-{}-{}", std::process::id(), "ok"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = root.join("Demo.app");
+        std::fs::create_dir_all(app.join("Frameworks")).unwrap();
+        std::fs::write(app.join("Info.plist"), b"plist").unwrap();
+        let binary = app.join("Demo");
+        std::fs::write(&binary, b"macho").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(app.join("Frameworks").join("Lib"), b"lib").unwrap();
+
+        let ipa = root.join("Demo-signed.ipa");
+        pack_signed_ipa(&app, &ipa).unwrap();
+
+        let file = File::open(&ipa).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let names: Vec<String> = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
+            .collect();
+        assert!(names.iter().any(|name| name == "Payload/"), "{names:?}");
+        assert!(
+            names.iter().any(|name| name == "Payload/Demo.app/"),
+            "{names:?}"
+        );
+        assert!(
+            names.iter().any(|name| name == "Payload/Demo.app/Demo"),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|name| name == "Payload/Demo.app/Frameworks/Lib"),
+            "{names:?}"
+        );
+        {
+            let mut packed = archive.by_name("Payload/Demo.app/Demo").unwrap();
+            let mut body = Vec::new();
+            std::io::Read::read_to_end(&mut packed, &mut body).unwrap();
+            assert_eq!(body, b"macho");
+            #[cfg(unix)]
+            assert_eq!(packed.unix_mode().map(|mode| mode & 0o777), Some(0o755));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn sample_certs() -> Vec<DevelopmentCertificate> {

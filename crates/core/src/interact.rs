@@ -1,4 +1,4 @@
-//! Injectable user interaction for login / sign / install.
+//! Injectable user interaction for connect / sign / install.
 //!
 //! CLI implements this with stdin, hidden password input, and stderr prompts.
 //! A later GUI implements the same trait with dialogs. Core never reads stdin.
@@ -19,7 +19,7 @@ pub trait Interact: Send + Sync {
     /// Write `prompt` then read one trimmed line.
     fn ask(&self, prompt: &str) -> Result<String>;
 
-    /// Hidden Apple ID password. Empty input cancels login.
+    /// Hidden Apple ID password. Empty input cancels connect.
     fn prompt_password(&self, email: &str) -> Result<String>;
 
     /// 2FA code or a resend / SMS / devices command.

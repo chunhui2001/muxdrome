@@ -1,6 +1,6 @@
-//! Shared muxdrome library: config, keychain, login, sign, install.
+//! Shared muxdrome library: config, keychain, connect, sign, install.
 //!
-//! CLI and (later) GUI call this crate. Terminal / dialog I/O is injected
+//! CLI and GUI call this crate. Terminal / dialog I/O is injected
 //! through [`Interact`]; this crate does not read stdin or print prompts.
 
 mod certs;
@@ -20,26 +20,27 @@ use anyhow::{anyhow, Result};
 
 pub use certs::run as certs;
 pub use config::{
-    config_path, config_root, doctor_report, load, set_anisette_url, set_current_account, work_dir,
-    Anisette, Config,
+    config_path, config_root, doctor_report, inspect as inspect_config, load, set_anisette_url,
+    set_current_account, work_dir, Anisette, Config, InspectedConfig,
 };
 pub use credentials::{cert_key, delete_password, load_password, password_key, save_password};
 pub use devices::{
     exactly_one_usb_provider, list as list_devices, report as devices, DeviceError, ListedDevice,
     MANY_USB, NO_USB, UNREACHABLE,
 };
-pub use doctor::run as doctor;
+pub use doctor::{run as doctor, snapshot as doctor_snapshot, DoctorSnapshot, KeychainSession};
 pub use errors::{
-    classify_certs_like, classify_install_like, classify_sign_like, looks_like_password_rejection,
-    verification_failed, ANISETTE_UNAVAILABLE, APP_ID_QUOTA, CERT_LIMIT_REFUSED, INSTALL_REJECTED,
-    INVALID_IPA, NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, USBMUXD_UNREACHABLE,
+    already_warned, classify_certs_like, classify_install_like, classify_sign_like,
+    looks_like_password_rejection, verification_failed, ANISETTE_UNAVAILABLE, APP_ID_QUOTA,
+    CERT_LIMIT_REFUSED, INSTALL_REJECTED, INVALID_IPA, NOT_LOGGED_IN, NOT_PAIRED_OR_TRUSTED,
+    PASSWORD_REJECTED, USBMUXD_UNREACHABLE,
 };
 pub use install::{run as install, InstallOutcome};
 pub use interact::Interact;
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;
-pub use login::{attempt_login, run as login, two_factor_prompt};
-pub use logout::{clear_account, logout_all, logout_one, run as logout, LogoutTarget};
+pub use login::{attempt_login, run as connect, two_factor_prompt};
+pub use logout::{clear_account, logout_all, logout_one, run as quit, LogoutTarget};
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};

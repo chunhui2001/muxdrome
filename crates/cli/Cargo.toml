@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 env_logger.workspace = true
+log.workspace = true
 muxdrome-core = { path = "../core" }
 rpassword.workspace = true
 tokio.workspace = true

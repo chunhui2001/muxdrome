@@ -6,7 +6,7 @@
 
 | 项目 | 语言 | 用途 | License（以仓库为准） |
 |------|------|------|------------------------|
-| [nab138/isideload](https://github.com/nab138/isideload) | Rust | Apple ID 登录、门户、签名、安装封装 | MIT |
+| [nab138/isideload](https://github.com/nab138/isideload) | Rust | 连接 Apple ID 账号、门户、签名、安装封装 | MIT |
 | [jkcoxson/idevice](https://github.com/jkcoxson/idevice) | Rust | usbmuxd / lockdown / AFC / installation_proxy 等 | MIT |
 | apple-codesign 系（含社区 fork / quick 变体） | Rust | IPA / bundle 代码签名 | 以具体 crate 为准 |
 
@@ -50,7 +50,7 @@
 
 ## GUI 壳（Phase 3）
 
-正式 GUI 选型见 [09-gui-tech-choice.md](09-gui-tech-choice.md)：**gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri；本阶段不用 egui）。业务仍只走共享 core，不在 UI 层复制门户 / 签名。构建环境见 [10-gpui-build-env.md](10-gpui-build-env.md)。
+正式 GUI 选型见 [09-gui-tech-choice.md](09-gui-tech-choice.md)：**默认 gpui-kit**（次选裸 gpui）。构建可用 `GUI=iced` 换 iced 壳；放弃原生感硬约束后再评估 Tauri；本阶段不用 egui。业务仍只走共享 core，不在 UI 层复制门户 / 签名。`GUI=gpui` 的构建环境见 [10-gpui-build-env.md](10-gpui-build-env.md)。
 
 ## 与本仓库的关系
 

@@ -26,7 +26,7 @@ use crate::devices;
 use crate::errors;
 use crate::interact::Interact;
 use crate::login;
-use crate::sign::{self, MACHINE_NAME, NOT_LOGGED_IN};
+use crate::sign::{self, MACHINE_NAME};
 use crate::vault::VaultStorage;
 
 const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device Management \
@@ -62,12 +62,13 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
     ])?;
 
     let Some(password) = credentials::load_password(&email)? else {
-        bail!("{NOT_LOGGED_IN}");
+        log::warn!("⚠ {}", errors::NOT_LOGGED_IN);
+        return Err(errors::warned(errors::NOT_LOGGED_IN));
     };
     log::info!("using keychain password for {email}");
 
     let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome login first");
+        bail!("anisette_url is not set; run muxdrome connect first");
     };
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {anisette_provider}");
@@ -79,7 +80,7 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
         Err(err) if login::looks_like_password_rejection(&err) => {
             log::error!("{err}");
             let _ = credentials::delete_password(&email);
-            bail!("keychain password rejected; run muxdrome login again");
+            bail!("keychain password rejected; run muxdrome connect again");
         }
         Err(err) => {
             log::error!("{err}");

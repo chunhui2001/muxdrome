@@ -4,11 +4,11 @@
 复评：2026-12-18（本机补齐 Xcode Metal Toolchain 与 rustc 1.100 后重跑 gpui spike）  
 补评：2026-12-18（加入 **gpui-kit** 对照；spike 见 `spikes/gui-gpui-kit`）  
 改选：2026-12-18（硬约束定为 **原生感 + 成品控件**；正式壳改为 **gpui-kit**）  
-范围：仅选型与最小 spike；**不**接 Apple 登录 / 门户 / 签名。正式业务只进 `muxdrome-core` + **单一** GUI 壳。
+范围：仅选型与最小 spike；**不**接连接 Apple ID 账号 / 门户 / 签名。正式业务只进 `muxdrome-core` + GUI 壳。默认壳 **gpui-kit**；构建可选 **iced**。一次构建只启用一套壳。
 
 ## 结论（唯一推荐）
 
-**推荐：gpui-kit**（gpui 之上的组件 / 应用框架；默认后端即官方 gpui 0.3）。
+**推荐：gpui-kit**（gpui 之上的组件 / 应用框架；默认后端即官方 gpui 0.3）。这是默认壳（`GUI=gpui`）。构建也可用 `GUI=iced` 换成 iced 壳。
 
 | 角色 | 方案 | 一句话 |
 |------|------|--------|
@@ -29,7 +29,7 @@
 
 ### 为何选 gpui-kit
 
-- **gpui-kit** 同时满足原生窗口壳与成品控件。本机 spike 已出窗（`SPIKE_OK gpui-kit`）。Kit 提供 `Button` / 主题 / `Input`（含掩码）/ `Dialog`，登录与满证询问可走现成控件。
+- **gpui-kit** 同时满足原生窗口壳与成品控件。本机 spike 已出窗（`SPIKE_OK gpui-kit`）。Kit 提供 `Button` / 主题 / `Input`（含掩码）/ `Dialog`，连接 Apple ID 账号与满证询问可走现成控件。
 - 默认后端是官方 **gpui 0.3.0**，再叠 `gpui-base` / `gpui-component`。正式壳直接用 Kit，不从裸 gpui 自绘按钮起步。
 - 密码仍只在 Rust 输入控件里，不经过 WebView。
 
@@ -176,15 +176,15 @@ SPIKE_OK gpui-kit async_done_ms=1140
 
 | 约束 | 说明 |
 |------|------|
-| 实现栈 | **gpui-kit**（版本随 crates.io 锁定；迭代 3 起钉在 `crates/gui`）。默认组件层 + assets；底层 gpui 0.3 |
-| 构建环境 | 完整 Xcode + Metal Toolchain；rustc **1.100+**。见 [10-gpui-build-env.md](10-gpui-build-env.md) |
+| 实现栈 | 默认 **gpui-kit**（版本随 crates.io 锁定；迭代 3 起钉在 `crates/gui`）。默认组件层 + assets；底层 gpui 0.3。构建可选 **iced 0.14** |
+| 构建环境 | `GUI=gpui`：完整 Xcode + Metal Toolchain；rustc **1.100+**。见 [10-gpui-build-env.md](10-gpui-build-env.md)。`GUI=iced`：本机 Command Line Tools 即可 |
 | 工具链 | 迭代 3 起根目录 `rust-toolchain.toml` 与文档最低版本钉 **1.100.1**，CLI 与 GUI 共用 |
-| Crate 布局 | 新增 `crates/gui`（包名建议 `muxdrome-gui`）；**只**依赖已抽出的 `muxdrome-core` + UI；禁止第二套登录/签名 |
+| Crate 布局 | 新增 `crates/gui`（包名建议 `muxdrome-gui`）；**只**依赖已抽出的 `muxdrome-core` + UI；禁止第二套连接 Apple ID 账号/签名 |
 | Workspace | `Cargo.toml` members 增加 `crates/gui`；**不**把 `spikes/*` 收进 workspace |
-| Makefile | `make build-gui` → `cargo build -p muxdrome-gui`；`make run-gui` → `cargo run -p muxdrome-gui`（可加 `ARGS`） |
+| Makefile | `make build-gui` → `cargo build -p muxdrome-gui --no-default-features --features $(GUI)`；`make run-gui` 同理。`make run-release-gui` 先 `cargo build --release` 再运行 `target/release/muxdrome-gui`。`make package-gui` 把 release 二进制打成 `dist/muxdrome-gui-$(GUI)-$(VERSION)-$(HOST).tar.gz`。`GUI=gpui`（默认，gpui-kit）或 `GUI=iced` |
 | Spike | `spikes/gui-*` 仅作对照；正式功能不从 spike 拷业务代码 |
-| 业务边界 | Spike / 迭代 3 脚手架均 **不**接 Apple 登录；登录起自迭代 4，且只调 core |
-| 若换壳 | Kit 层翻车而 GPUI 仍可用时，退回 **裸 gpui**。若放弃原生感硬约束，再评估 **iced**，然后 **Tauri**。换壳不得迫使 core 为某一 UI 特化 |
+| 业务边界 | Spike / 迭代 3 脚手架均 **不**接连接 Apple ID 账号；连接 Apple ID 账号起自迭代 4，且只调 core |
+| 若换壳 | 构建时 `GUI=gpui`（默认）或 `GUI=iced`。Kit 层翻车而 GPUI 仍可用时，退回 **裸 gpui**。若放弃原生感硬约束，用已落地的 **iced** 壳，再评估 **Tauri**。换壳不得迫使 core 为某一 UI 特化 |
 
 目标形态（与 [08-phase3-plan.md](08-phase3-plan.md) 对齐）：
 
@@ -192,15 +192,15 @@ SPIKE_OK gpui-kit async_done_ms=1140
 crates/
   core/    # 迭代 2
   cli/     # 薄封装
-  gui/     # gpui-kit → core（迭代 3+）
+  gui/     # 默认 gpui-kit，构建可选 iced → core（迭代 3+）
 ```
 
 ---
 
 ## 明确边界（验收用）
 
-- 正式业务只进 **core + 单一 GUI 壳（gpui-kit）**。
-- Spike **不**承接 Apple 登录、钥匙串写入、真机安装。
+- 正式业务只进 **core + GUI 壳**。默认壳是 **gpui-kit**（`GUI=gpui`）；构建可选 **iced**（`GUI=iced`）。一次构建只启用一套壳。
+- Spike **不**承接连接 Apple ID 账号、钥匙串写入、真机安装。
 - 换壳（若将来改走裸 gpui / iced / Tauri）不得迫使 core 为某一 UI 框架特化；交互用可注入 trait（CLI stdin / GUI 对话框）。
 
 ---

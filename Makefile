@@ -1,35 +1,53 @@
 # muxdrome 快捷指令
 #
 #   make update               更新依赖（刷新 Cargo.lock）
-#   make build                调试构建
-#   make package              发布构建，并把二进制打成 dist/ 归档
-#   make run ARGS=…           调试构建并运行（ARGS 原样传给 muxdrome）
-#   make run-release ARGS=…   运行 release 可执行文件
-#   make release              推送当前分支、打 tag、创建 GitHub Release
+#   make build-cli            调试构建 CLI
+#   make package-cli          发布构建，并把 CLI 二进制打成 dist/ 归档
+#   make run-cli ARGS=…       调试构建并运行（ARGS 原样传给 muxdrome）
+#   make run-release-cli ARGS=…   运行 CLI 的 release 可执行文件
+#   make build-gui            调试构建 GUI（默认 GUI=gpui；可选 GUI=iced）
+#   make run-gui              调试构建并启动 GUI 窗口
+#   make run-release-gui      发布构建并启动 GUI 窗口
+#   make package-gui          发布构建，并把 GUI 二进制打成 dist/ 归档
+#   make release-tag          推送当前分支、打 tag、创建 GitHub Release
 #
 # ARGS 示范：
-#   make run ARGS=--help
-#   make run ARGS=doctor
-#   make run ARGS=devices
-#   make run ARGS=login
-#   make run ARGS=logout
-#   make run ARGS=certs
-#   make run ARGS='sign ./app-unsigned.ipa'
-#   make run ARGS='install ./app-unsigned.ipa'
-#   make run-release ARGS=certs
+#   make run-cli ARGS=--help
+#   make run-cli ARGS=doctor
+#   make run-cli ARGS=devices
+#   make run-cli ARGS=connect
+#   make run-cli ARGS=quit
+#   make run-cli ARGS=certs
+#   make run-cli ARGS='sign ./app-unsigned.ipa'
+#   make run-cli ARGS='install ./app-unsigned.ipa'
+#   make run-release-cli ARGS=certs
 
-CARGO   ?= cargo
-PACKAGE ?= muxdrome-cli
-BIN     ?= muxdrome
+CARGO       ?= cargo
+CLI_PACKAGE ?= muxdrome-cli
+GUI_PACKAGE ?= muxdrome-gui
+# gpui = gpui-kit shell (default). iced = iced shell.
+# GUI         ?= gpui
+GUI         ?= iced
+BIN         ?= muxdrome
+GUI_BIN     ?= muxdrome-gui
+LOG_TAG		?=info,iced_winit=off,iced_wgpu=off,iced_runtime=off,wgpu_core=off,wgpu_hal=off,naga=off
+
+ifeq ($(filter $(GUI),gpui iced),)
+$(error GUI must be gpui or iced)
+endif
+
+GUI_CARGO_FLAGS := --no-default-features --features $(GUI)
 
 # Strip surrounding quotes with tr octal \042 so this line has no raw " (keeps editor highlighting intact).
 VERSION := $(shell awk '/^version = / { print $$3; exit }' Cargo.toml | tr -d '\042')
 HOST    := $(shell rustc -vV | awk '/^host:/ { print $$2 }')
 DIST    := dist
 ARCHIVE := $(DIST)/$(BIN)-$(VERSION)-$(HOST).tar.gz
+GUI_ARCHIVE := $(DIST)/$(GUI_BIN)-$(GUI)-$(VERSION)-$(HOST).tar.gz
 RELEASE_BIN := target/release/$(BIN)
+RELEASE_GUI_BIN := target/release/$(GUI_BIN)
 
-.PHONY: help update build package run run-release release
+.PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui release-tag
 
 .DEFAULT_GOAL := help
 
@@ -37,34 +55,44 @@ help: ## 显示快捷指令
 	@echo muxdrome
 	@echo ''
 	@echo '  make update                         更新依赖（cargo update，写入 Cargo.lock）'
-	@echo '  make build                          调试构建'
-	@echo '  make package                        发布构建并打包到 $(ARCHIVE)'
-	@echo '  make run ARGS=…                     调试构建并运行，参数经 ARGS 传入'
-	@echo '  make run-release ARGS=…             构建并运行 $(RELEASE_BIN)'
-	@echo '  make release                        推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release'
+	@echo '  make build-cli                      调试构建 CLI'
+	@echo '  make package-cli                    发布构建并打包到 $(ARCHIVE)'
+	@echo '  make run-cli ARGS=…                 调试构建并运行，参数经 ARGS 传入'
+	@echo '  make run-release-cli ARGS=…         构建并运行 $(RELEASE_BIN)'
+	@echo '  make build-gui GUI=gpui|iced        调试构建 GUI（默认 $(GUI)）'
+	@echo '  make run-gui GUI=gpui|iced          调试构建并启动 GUI 窗口'
+	@echo '  make run-release-gui GUI=gpui|iced  发布构建并启动 GUI 窗口'
+	@echo '  make package-gui GUI=gpui|iced      发布构建并打包到 $(GUI_ARCHIVE)'
+	@echo '  make release-tag                    推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release'
 	@echo ''
-	@echo 'ARGS 示范（run / run-release 通用）：'
-	@echo '  RUST_LOG=debug make run ARGS=--help'
-	@echo '  RUST_LOG=debug make run ARGS=doctor'
-	@echo '  RUST_LOG=debug make run ARGS=devices'
-	@echo '  RUST_LOG=debug make run ARGS=login'
-	@echo '  MUXDROME_CURL_LOG=1 DEBUG_SENSITIVE=1 make run ARGS="login"'
-	@echo '  RUST_LOG=debug make run ARGS=logout'
-	@echo '  RUST_LOG=debug make run ARGS=certs'
-	@echo "  RUST_LOG=debug make run ARGS='sign ./app-unsigned.ipa'"
-	@echo "  RUST_LOG=debug make run ARGS='install ./app-unsigned.ipa'"
-	@echo '  RUST_LOG=debug make run-release ARGS=certs'
+	@echo 'ARGS 示范（run-cli / run-release-cli 通用）：'
+	@echo '  RUST_LOG=debug make run-cli ARGS=--help'
+	@echo '  RUST_LOG=debug make run-cli ARGS=doctor'
+	@echo '  RUST_LOG=debug make run-cli ARGS=devices'
+	@echo '  RUST_LOG=debug make run-cli ARGS=connect'
+	@echo '  MUXDROME_CURL_LOG=1 DEBUG_SENSITIVE=1 make run-cli ARGS="connect"'
+	@echo '  RUST_LOG=debug make run-cli ARGS=quit'
+	@echo '  RUST_LOG=debug make run-cli ARGS=certs'
+	@echo "  RUST_LOG=debug make run-cli ARGS='sign ./app-unsigned.ipa'"
+	@echo "  RUST_LOG=debug make run-cli ARGS='install ./app-unsigned.ipa'"
+	@echo '  RUST_LOG=debug make run-release-cli ARGS=certs'
+	@echo '  make run-gui'
+	@echo '  make run-gui GUI=iced'
+	@echo '  make run-release-gui'
+	@echo '  make run-release-gui GUI=iced'
+	@echo '  make package-gui'
+	@echo '  make package-gui GUI=gpui'
 	@echo ''
 	@echo '当前版本 $(VERSION)  目标 $(HOST)'
 
 update: ## 更新依赖
 	$(CARGO) update
 
-build: ## 调试构建
-	$(CARGO) build -p $(PACKAGE)
+build-cli: ## 调试构建 CLI
+	$(CARGO) build -p $(CLI_PACKAGE)
 
-package: ## 发布构建并打包二进制
-	$(CARGO) build --release -p $(PACKAGE)
+package-cli: ## 发布构建并打包 CLI 二进制
+	$(CARGO) build --release -p $(CLI_PACKAGE)
 	mkdir -p $(DIST)
 	rm -f $(ARCHIVE) $(ARCHIVE).sha256
 	tar -C target/release -czf $(ARCHIVE) $(BIN)
@@ -72,20 +100,54 @@ package: ## 发布构建并打包二进制
 	@echo "packed $(ARCHIVE)"
 	@cat $(ARCHIVE).sha256
 
-## 调试构建并运行
-# make run ARGS="doctor"
-run:
-	$(CARGO) run -p $(PACKAGE) -- $(ARGS)
+## 调试构建并运行 CLI
+# make run-cli ARGS="doctor"
+run-cli:
+	$(CARGO) run -p $(CLI_PACKAGE) -- $(ARGS)
 
-## 构建并运行 release 可执行文件
-# make run-release ARGS="doctor"
-run-release:
-	$(CARGO) build --release -p $(PACKAGE)
+## 构建并运行 CLI 的 release 可执行文件
+# make run-release-cli ARGS="doctor"
+run-release-cli:
+	$(CARGO) build --release -p $(CLI_PACKAGE)
 	./$(RELEASE_BIN) $(ARGS)
+
+## 调试构建 GUI
+# GUI=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/10-gpui-build-env.md
+# GUI=iced：本机 Command Line Tools 即可
+build-gui:
+	@# cargo build -p muxdrome-gui --no-default-features --features gpui
+	@# cargo build -p muxdrome-gui --no-default-features --features iced
+	$(CARGO) build -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
+
+## 调试构建并启动 GUI
+# make run-gui
+# make run-gui GUI=iced
+run-gui:
+	$(CARGO) run -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) -- $(ARGS)
+
+## 发布构建并启动 GUI
+# make run-release-gui
+# make run-release-gui GUI=iced
+run-release-gui:
+	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
+	RUST_LOG=$(LOG_TAG) ./$(RELEASE_GUI_BIN) $(ARGS)
+
+## 发布构建并打包 GUI
+# GUI=gpui 或 GUI=iced；归档名带上壳名，避免互相覆盖
+# make package-gui
+# make package-gui GUI=gpui
+package-gui:
+	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
+	mkdir -p $(DIST)
+	rm -f $(GUI_ARCHIVE) $(GUI_ARCHIVE).sha256
+	tar -C target/release -czf $(GUI_ARCHIVE) $(GUI_BIN)
+	shasum -a 256 $(GUI_ARCHIVE) > $(GUI_ARCHIVE).sha256
+	@echo "packed $(GUI_ARCHIVE)"
+	@cat $(GUI_ARCHIVE).sha256
 
 # 用 Cargo.toml 里的 version 打 release。改版本后再执行。
 # 先检查再打包，避免工作区不干净或 tag 已存在时白做一次发布构建。
-release: ## 推送、打 tag、创建 GitHub Release
+release-tag: ## 推送、打 tag、创建 GitHub Release
 	@if [ -n "$$(git status --porcelain --untracked-files=all)" ]; then \
 		echo "工作区有未提交改动，提交后再打 release"; \
 		git status --short; \
@@ -95,7 +157,7 @@ release: ## 推送、打 tag、创建 GitHub Release
 		echo "tag v$(VERSION) 已存在，先改 Cargo.toml 里的 version"; \
 		exit 1; \
 	fi
-	$(MAKE) package
+	$(MAKE) package-cli
 	git push origin HEAD
 	git tag -a "v$(VERSION)" -m "muxdrome $(VERSION)"
 	git push origin "refs/tags/v$(VERSION)"

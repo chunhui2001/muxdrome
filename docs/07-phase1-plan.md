@@ -2,7 +2,7 @@
 
 总验收（来自路线图）：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。
 
-路径沿用 [03-open-source.md](03-open-source.md) 的路径 A：`isideload` 负责登录、门户、重签和安装，`idevice` 负责列出 USB 设备。第一阶段代码留在 `crates/cli`，不新拆 crate。`idevice` 在 0.2 之前每次小版本都可能破接口，两个依赖都钉死具体版本。
+路径沿用 [03-open-source.md](03-open-source.md) 的路径 A：`isideload` 负责连接 Apple ID 账号、门户、重签和安装，`idevice` 负责列出 USB 设备。第一阶段代码留在 `crates/cli`，不新拆 crate。`idevice` 在 0.2 之前每次小版本都可能破接口，两个依赖都钉死具体版本。
 
 每完成一个迭代就停下来，按该迭代的验收清单和功能测试点在真机或本机上核对，再进入下一步。
 
@@ -19,7 +19,7 @@
 密钥约定：
 
 - Apple ID 邮箱可以进 `config.toml`（`apple_id` 当前项 + `accounts` 列表）。
-- 密码只从终端提示读入，成功后按邮箱进钥匙串；不进参数、配置、日志、仓库。`logout` 按账号清除。
+- 密码只从终端提示读入，成功后按邮箱进钥匙串；不进参数、配置、日志、仓库。`quit` 按账号清除。
 - Anisette 状态与开发证书私钥走钥匙串（`KeyringStorage`，服务名 `muxdrome`）；Anisette 多账号共用。
 - 证书数量到上限时询问；用户拒绝则失败退出。不自动撤销。
 - Anisette 使用 `remote-v3`，地址必须由配置显式给出，不内置公共服务器。
@@ -39,20 +39,20 @@
 
 状态：已完成（2026-12-17，本机核对）。
 
-把 `isideload` 0.6.4（打开 `install` feature）和 `idevice` 0.1.68（`usbmuxd`）钉进 workspace。进程启动后、解析子命令之前调用 `isideload::init()`。`doctor` 打出初始化成功和两个库的版本。此步不登录、不访问设备。
+把 `isideload` 0.6.4（打开 `install` feature）和 `idevice` 0.1.68（`usbmuxd`）钉进 workspace。进程启动后、解析子命令之前调用 `isideload::init()`。`doctor` 打出初始化成功和两个库的版本。此步不连接 Apple ID 账号、不访问设备。
 
 ### 验收清单
 
-- [x] `make build` 通过。
-- [x] `make run-release ARGS="doctor"` 退出码 0，日志里能看到 init 成功和库版本。
+- [x] `make build-cli` 通过。
+- [x] `make run-release-cli ARGS="doctor"` 退出码 0，日志里能看到 init 成功和库版本。
 - [x] 日志仍带时间、级别、`模块::文件:行号`。
 - [x] `Cargo.toml` / `Cargo.lock` 钉住 `isideload` 与 `idevice` 的具体版本。
-- [x] 仓库里没有真实登录材料和设备信任材料：Apple ID 邮箱、密码、会话；`.p12`；描述文件（`.mobileprovision`）；电脑与手机的配对记录。文档里写出「不要提交这些」可以留下。
+- [x] 仓库里没有真实连接 Apple ID 账号的材料和设备信任材料：Apple ID 邮箱、密码、会话；`.p12`；描述文件（`.mobileprovision`）；电脑与手机的配对记录。文档里写出「不要提交这些」可以留下。
 
 ### 功能测试点
 
-1. 通过。`make run-release ARGS="doctor"` 的新增日志来自 `muxdrome::crates/cli/src/main.rs`，不是库内部的裸 `println`。
-2. 通过。`make run ARGS="doctor"` 与 release 可执行文件输出同一组状态，级别都是 `info`：`isideload init ok`、`isideload version 0.6.4`、`idevice version 0.1.68`。
+1. 通过。`make run-release-cli ARGS="doctor"` 的新增日志来自 `muxdrome::crates/cli/src/main.rs`，不是库内部的裸 `println`。
+2. 通过。`make run-cli ARGS="doctor"` 与 release 可执行文件输出同一组状态，级别都是 `info`：`isideload init ok`、`isideload version 0.6.4`、`idevice version 0.1.68`。
 3. 通过。在本仓库内搜索 `.p12`、`.mobileprovision`、配对 plist，以及代码和配置里的邮箱、密码、会话，结果为空。`docs/` 里解释这条规则的句子不算失败。搜索范围不含家目录、钥匙串和 `target/`。
 
 ---
@@ -127,7 +127,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ### 功能测试点
 
-1. 通过。不插真机时 `make run-release ARGS="devices"` 退出码 0，日志为 `no devices connected`。当时 `devicectl` 里只有模拟器。
+1. 通过。不插真机时 `make run-release-cli ARGS="devices"` 退出码 0，日志为 `no devices connected`。当时 `devicectl` 里只有模拟器。
 2. 通过。USB 连接的 iPad，日志为 `udid … connection USB usbmuxd 1`，UDID 与 `devicectl` 一致。开发者模式是否关闭未单独复核。
 3. 通过。未打开无线显示时拔线回到无设备；打开无线后拔线为 `udid … connection network usbmuxd 2`，与 USB 时是同一台。
 4. 通过。锁屏和亮屏各列一次，看到的是同一台 USB 设备。
@@ -135,44 +135,44 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 ---
 
-## 迭代 4 — 登录与 2FA
+## 迭代 4 — 连接 Apple ID 账号与 2FA
 
-状态：已完成（2026-12-17，本机核对）。含多账号选择、`login` / `logout`、钥匙串按邮箱存密码、成功登录与团队日志；错误 2FA 提示与再输入已核对。启动时安装 rustls `ring` provider，否则 HTTPS 登录会 panic。
+状态：已完成（2026-12-17，本机核对）。含多账号选择、`connect` / `quit`、钥匙串按邮箱存密码、成功连接 Apple ID 账号与团队日志；错误 2FA 提示与再输入已核对。启动时安装 rustls `ring` provider，否则 HTTPS 连接 Apple ID 账号会 panic。
 
-新增 `muxdrome login`。此步不签名、不安装。
+新增 `muxdrome connect`，用来连接 Apple ID 账号。此步不签名、不安装。
 
 - 多账号：终端列出 `accounts`，可选当前账号、编号选已有账号，或输入新邮箱；新邮箱会写入 `accounts` 并设为当前 `apple_id`。
 - 密码用隐藏输入读取（`rpassword`），提示前打印当前 `Apple ID: <email>`，不进 CLI 参数。
-- 2FA 回调从终端读验证码。库在验证码错误时会再次调用回调（带 `last_error`）；本命令提示后允许再输入。若用户中止，日志说明重新执行 `login`。
-- Anisette：`anisette_provider` 记入日志（配置键仍是 `anisette`）。状态写入钥匙串服务 `muxdrome`（`KeyringStorage`，账号 `ani_state`，多账号共用）。首次或钥匙串无密码时可选 / 校验 `anisette_url`；已有该邮箱钥匙串密码时可跳过 Anisette 菜单。isideload 0.6.4 不持久化 Apple 登录会话（`spd`），因此每次 `login` 仍要走登录流程，并可能再要 2FA。
-- 成功登录后把密码存进钥匙串（`password:<email>`，按邮箱分开），不进 `config.toml` / 日志 / 进程参数。再次 `login` 同一邮箱时直接复用，不再提示输入。
-- 未配置 `anisette_url` 时拒绝登录，不会连接 Anisette 或 Apple。
+- 2FA 回调从终端读验证码。库在验证码错误时会再次调用回调（带 `last_error`）；本命令提示后允许再输入。若用户中止，日志说明重新执行 `connect`。
+- Anisette：`anisette_provider` 记入日志（配置键仍是 `anisette`）。状态写入钥匙串服务 `muxdrome`（`KeyringStorage`，账号 `ani_state`，多账号共用）。首次或钥匙串无密码时可选 / 校验 `anisette_url`；已有该邮箱钥匙串密码时可跳过 Anisette 菜单。isideload 0.6.4 不持久化 Apple 会话（`spd`），因此每次 `connect` 仍要走连接 Apple ID 账号的流程，并可能再要 2FA。
+- 成功连接 Apple ID 账号后把密码存进钥匙串（`password:<email>`，按邮箱分开），不进 `config.toml` / 日志 / 进程参数。再次 `connect` 同一邮箱时直接复用，不再提示输入。
+- 未配置 `anisette_url` 时拒绝连接 Apple ID 账号，不会去连 Anisette 或 Apple。
 - 把认证失败收成单行可读日志：密码/账号错误、验证码错误、Anisette 不可用。
 
 成功日志只含团队名称和 Team ID（`team <name> id <team_id>`）。
 
-另有 `muxdrome logout`：终端选择要退出的账号（Enter 当前、数字选账号、或 `a` 全部）。单账号只清该邮箱的钥匙串密码与证书私钥；选全部时再清共用 Anisette（`ani_state`）。不改 `config.toml` 里的 `apple_id` / `accounts`。可重复执行。
+另有 `muxdrome quit`：终端选择要退出的账号（Enter 当前、数字选账号、或 `a` 全部）。单账号只清该邮箱的钥匙串密码与证书私钥；选全部时再清共用 Anisette（`ani_state`）。不改 `config.toml` 里的 `apple_id` / `accounts`。可重复执行。
 
 ### 验收清单
 
 - [x] 进程参数、`config.toml`、`info` 日志里都没有密码。（命令不接受密码参数；配置解析拒绝 `password` 键；错密探测日志也不含输入）
 - [x] 需要 2FA 时命令停住等待验证码，而不是直接失败。
 - [x] 错误验证码有明确提示。
-- [x] 登录相关钥匙串条目会出现；配置目录里没有明文密码。（`ani_state`、`password:<email>`；成功登录后可见团队日志）
-- [x] 缺少 `anisette_url` 时不会发出登录请求。
-- [x] `login` 可在多个 `accounts` 间切换，新邮箱会写回配置。
-- [x] `logout` 可按账号或全部清理钥匙串，且不改配置里的邮箱列表。
+- [x] 连接 Apple ID 账号相关的钥匙串条目会出现；配置目录里没有明文密码。（`ani_state`、`password:<email>`；成功连接 Apple ID 账号后可见团队日志）
+- [x] 缺少 `anisette_url` 时不会发出连接 Apple ID 账号的请求。
+- [x] `connect` 可在多个 `accounts` 间切换，新邮箱会写回配置。
+- [x] `quit` 可按账号或全部清理钥匙串，且不改配置里的邮箱列表。
 
 ### 功能测试点
 
-1. 通过。不写 `anisette_url` 就 `login`，退出码非 0，日志为 `anisette_url is not set in config.toml; login refused before contacting Apple`。缺少整个配置文件时同样在发请求前失败。
+1. 通过。不写 `anisette_url` 就 `connect`，退出码非 0，日志为 `anisette_url is not set in config.toml; Apple ID account connect refused before contacting Apple`。缺少整个配置文件时同样在发请求前失败。
 2. 通过（负向）。不可达 `anisette_url` → `Anisette is unavailable; check anisette_url and try again`，退出码非 0，配置目录与日志都不含这次输入的密码。活着的 Anisette + 无效账号 → `Apple ID password or account rejected: …`，同样不含密码。真实账号故意输错密码仍建议再点一次确认文案。
 3. 通过。正确密码加正确 2FA，日志出现 `team <name> id <team_id>`，不出现 token。
 4. 通过。正确密码加错误 2FA，看到明确提示，并可再输入。
 5. 通过。密码只经隐藏提示读入，不进 clap 参数；探测过程日志与配置目录均无密码。提示前打印当前 Apple ID。
-6. 通过（钥匙串复用）。isideload 不复用 Apple 会话，但成功登录后密码进钥匙串；再次 `login` 同一邮箱不再提示密码。`logout` 后才会再要密码。密码仍不进配置目录。
-7. 通过。`login` 列出 `accounts`，可选已有或输入新邮箱并更新 `apple_id` / `accounts`。
-8. 通过。`logout` 列出账号；选单个只清该邮箱密码/证书；选 `a` 再清 `ani_state`；`config.toml` 邮箱不变。
+6. 通过（钥匙串复用）。isideload 不复用 Apple 会话，但成功连接 Apple ID 账号后密码进钥匙串；再次 `connect` 同一邮箱不再提示密码。`quit` 后才会再要密码。密码仍不进配置目录。
+7. 通过。`connect` 列出 `accounts`，可选已有或输入新邮箱并更新 `apple_id` / `accounts`。
+8. 通过。`quit` 列出账号；选单个只清该邮箱密码/证书；选 `a` 再清 `ani_state`；`config.toml` 邮箱不变。
 
 ---
 
@@ -180,24 +180,24 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 状态：已完成（2026-12-17，本机核对）。
 
-新增 `muxdrome sign <ipa>`，调用 `sign_app`，把签好的 `.app` 放在 `$MUXDROME_HOME/work/`，日志打出路径并紧接着提示 `verify with: codesign -dv <path>`，再自动跑 `codesign -dvv` 并以 ANSI 表格输出简化摘要（identifier / team / authority / signed / format；`authority` 为实际签名证书）。不连接设备。
+新增 `muxdrome sign <ipa>`，调用 `sign_app`，把签好的 `.app` 放在 `$MUXDROME_HOME/work/`，并同时打成 `-signed.ipa`（`*-unsigned.ipa` 会换成 `*-signed.ipa`）。日志打出 `.app` 路径并紧接着提示 `verify with: codesign -dv <path>`，再自动跑 `codesign -dvv` 并以 ANSI 表格输出简化摘要（apple_id / identifier / team / authority / signed / format / app / ipa；`apple_id` 为本次签名账号，`authority` 为实际签名证书，`app` / `ipa` 为本地已签名产物路径）。不连接设备。
 
-未登录：提示先执行 `login`。证书达到上限：先询问是否撤销；默认拒绝，拒绝后退出并说明证书仍在。不调用自动撤销。
+未连接 Apple ID 账号：警告该账号未连接，询问是否现在连接；同意则走与 `connect` 相同的密码 / Anisette / 2FA，成功后继续签名。拒绝连接则退出码 0。证书达到上限：先询问是否撤销；默认拒绝，拒绝后退出并说明证书仍在。不调用自动撤销。
 
 ### 验收清单
 
-- [x] 未登录时不会开始签名。
+- [x] 未连接 Apple ID 账号时不会直接开始签名；先引导连接，连接成功后再签。
 - [x] 一份真实 unsigned IPA 得到已签名产物，日志给出路径。
 - [x] 证书满时，拒绝撤销不会删掉已有开发证书。（单测覆盖「询问后拒绝 → 不返回序列号」；本机满证路径已核对：询问后可选撤销再签）
 - [x] 产物和私钥都不在 git 仓库内。（写到 `$MUXDROME_HOME/work/`，不在仓库）
 
 ### 功能测试点
 
-1. 通过。清掉钥匙串密码后执行 `sign`，提示 `not logged in; run muxdrome login first`。
+1. 通过。所选账号无钥匙串密码时，`sign` 警告未连接并询问 `Connect now? [Y/n]`；拒绝则退出码 0，同意则进入连接流程后再继续签名。
 2. 通过。路径不存在，沿用「IPA not found」，退出码非 0。
 3. 通过。把普通文本文件改名为 `.ipa`，得到「invalid IPA」类文案。
-4. 通过。对自有 unsigned IPA（`arkomobile-unsigned.ipa`）签名，产物为 `$MUXDROME_HOME/work/arkomobile.app`；日志有路径与 `verify with: codesign -dv …`，并以 ANSI 表格输出 `codesign` 摘要（`authority` 为实际签名证书）。Bundle ID 带 team 后缀。
-5. 通过。单测覆盖默认拒绝撤销；本机核对：`logout` 清私钥后旧 Apple 证仍占名额，再 `sign` 会提示满额；选 `y` 撤销 `muxdrome` 证后可完成签名。`logout` 不撤 Apple 侧证书为预期。
+4. 通过。对自有 unsigned IPA（`arkomobile-unsigned.ipa`）签名，产物为 `$MUXDROME_HOME/work/arkomobile.app` 与 `$MUXDROME_HOME/work/arkomobile-signed.ipa`；日志有路径与 `verify with: codesign -dv …`，并以 ANSI 表格输出 `codesign` 摘要（`authority` 为实际签名证书）。Bundle ID 带 team 后缀。
+5. 通过。单测覆盖默认拒绝撤销；本机核对：`quit` 清私钥后旧 Apple 证仍占名额，再 `sign` 会提示满额；选 `y` 撤销 `muxdrome` 证后可完成签名。`quit` 不撤 Apple 侧证书为预期。
 
 ### 重复签名与额度（依据 isideload）
 
@@ -211,11 +211,11 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 会重新耗证书名额的情况主要是：
 
-- 跑过 `logout`（清掉了私钥）后再签 → 可能再申请一张新证
+- 跑过 `quit`（清掉了私钥）后再签 → 可能再申请一张新证
 - 在开发者后台把这张证撤了
 - 换账号，或本机钥匙串里的钥丢了
 
-因此反复签同一份 unsigned IPA，主要是再走一遍登录 / 门户 / 重签；同一 App、同一账号、没 `logout`，通常不额外烧证书和 App ID。免费账号签名约 7 天过期，到期重签本来就是预期用法。更完整的账号限制见 [04-apple-limits.md](04-apple-limits.md)。
+因此反复签同一份 unsigned IPA，主要是再走一遍连接 Apple ID 账号 / 门户 / 重签；同一 App、同一账号、没 `quit`，通常不额外烧证书和 App ID。免费账号签名约 7 天过期，到期重签本来就是预期用法。更完整的账号限制见 [04-apple-limits.md](04-apple-limits.md)。
 
 钥匙串：密码 / Anisette / 证书私钥已合并为一条 vault（`muxdrome` / `secrets`），避免 `sign` 时三次授权弹窗；说明见 [04-apple-limits.md](04-apple-limits.md)「钥匙串读取」。
 
@@ -225,23 +225,23 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 状态：已完成（2026-12-17，本机核对）。
 
-新增 `muxdrome certs`：用已登录材料（钥匙串密码 + Anisette）登录门户，调用 isideload 的 `list_ios_certs`，列出该开发队下的开发证书。多账号时终端选择（与 `login` 相同：Enter 当前、数字选已有）；选中后写回 `apple_id`。
+新增 `muxdrome certs`：用已连接 Apple ID 账号的材料（钥匙串密码 + Anisette）访问门户，调用 isideload 的 `list_ios_certs`，列出该开发队下的开发证书。多账号时终端选择（与 `connect` 相同：Enter 当前、数字选已有）；选中后写回 `apple_id`。
 
 每条以 ANSI 表格打出：序号、`team` / `team_id`、叶子证书 CN 括号短 ID（`cn_id`，与 codesign Authority 一致）、证书名称、`machine_name`、完整序列号、是否与本机钥匙串私钥匹配（即 muxdrome 当前会复用的那张）。列宽按 East Asian Width 对齐中文。不连接设备。不提供撤销子命令（撤销仍只在 `sign` / `install` 证书满时询问）。
 
-未登录：提示先执行 `login`。默认日志不打印证书 DER / p12 / 私钥。
+未连接 Apple ID 账号：提示先连接 Apple ID 账号（`connect`）。默认日志不打印证书 DER / p12 / 私钥。
 
 ### 验收清单
 
-- [x] 未登录时不会请求门户。（空 `MUXDROME_HOME` / 无钥匙串密码时直接 `not logged in`）
-- [x] 已登录时能列出至少本机 `sign` 用过的那张证（`machine_name=muxdrome` 且 `local=yes`）。
+- [x] 未连接 Apple ID 账号时不会请求门户。（空 `MUXDROME_HOME` / 无钥匙串密码时直接 `Apple ID account not connected`）
+- [x] 已连接 Apple ID 账号时能列出至少本机 `sign` 用过的那张证（`machine_name=muxdrome` 且 `local=yes`）。
 - [x] 输出不含证书正文、私钥、密码、token。（表格只打 team / name / machine / 完整 serial / local）
 - [x] 多账号时可选择；选中后写回 `apple_id`。（与 `sign` 共用选择逻辑）
 
 ### 功能测试点
 
-1. 通过。空配置目录执行 `certs` → `not logged in; run muxdrome login first`，退出码非 0。
-2. 通过。已登录账号执行 `certs`，ANSI 表格含 `machine=muxdrome`、完整 `serial`、`local=yes`，以及 `team` / `team_id`。
+1. 通过。空配置目录执行 `certs` → WARN `⚠ Apple ID account not connected; run muxdrome connect first`，退出码 0。
+2. 通过。已连接 Apple ID 账号执行 `certs`，ANSI 表格含 `machine=muxdrome`、完整 `serial`、`local=yes`，以及 `team` / `team_id`。
 3. 通过。多账号菜单可选；无证账号显示 `no iOS development certificates for team …`；有证账号 `local=yes`。匹配逻辑单测覆盖「其它 machine → local=no」。
 4. 通过。默认 `info` 输出无 DER / hex 证书正文、无私钥与密码。
 
@@ -250,9 +250,9 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 普通个人 Apple ID 可签发免费开发证书，一般不必加入付费 Apple Developer Program。账号通常需要**曾接受过开发者相关协议**：
 
 - 常见途径：第一次用 Xcode 登录该 Apple ID，或打开 [developer.apple.com](https://developer.apple.com) 用该账号登录并点同意协议。
-- 有的账号从未碰过开发者功能，工具里直接 `login` 可能报错，这时才需要去官网或 Xcode 走一遍。
+- 有的账号从未碰过开发者功能，工具里直接 `connect` 可能报错，这时才需要去官网或 Xcode 走一遍。
 
-若 `login` 已能列出 team，说明协议与免费个人开发者队已就绪。
+若 `connect` 已能列出 team，说明协议与免费个人开发者队已就绪。
 
 ### Team ID 与叶子证书 CN 短 ID
 
@@ -286,7 +286,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 状态：已完成（2026-12-17）。无 USB 负向路径已本机核对；真机安装与冷启动待插线后复核。
 
-`muxdrome install <ipa>` 在已有登录态上**先签名、再安装**。
+`muxdrome install <ipa>` 在已连接 Apple ID 账号的状态下**先签名、再安装**。
 
 设备规则：签名不依赖设备。安装阶段要求恰好一台 USB 设备；0 台或多于 1 台时，在**安装前**跳过安装（签名已完成）：黄字 `⚠` 警告、退出码 0，已签名 `.app` 保留到 `$MUXDROME_HOME/work/`（与 `sign` 相同）。不实现 `--udid`。安装成功则删除临时已签名 bundle。
 
@@ -294,7 +294,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 ### 验收清单
 
-- [x] 一条 `install` 完成「使用已登录会话 → 重签 → USB 安装」。（代码路径就绪；真机插线后复核）
+- [x] 一条 `install` 完成「使用已连接的 Apple ID 账号 → 重签 → USB 安装」。（代码路径就绪；真机插线后复核）
 - [x] 0 台或多台 USB 设备时，签名仍可完成；安装跳过并黄字警告（退出码 0），已签名包进 `work/`。
 - [ ] 安装完成后，主屏出现该 App。（待真机）
 - [ ] 冷启动能进入启动页。业务登录失败可以接受，进程要能起来。（待真机）
@@ -334,7 +334,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 - [x] 上表每一行都有对应日志，且默认输出里没有 token、密码、cookie、p12。（`errors` 单测覆盖上表；`map_*` 只把底层报告打到 `debug`）
 - [x] `RUST_LOG=debug` 能看到底层报告；不加这个变量时看不到。（`errors::map_classified` / 各命令 `map_*_error`）
-- [x] `doctor` 在「已登录且已插设备」和「两者都没有」时都能用来判断卡在哪一步。（空 `MUXDROME_HOME`：session none + usb 0；本机已登录：session present；设备数与 `devices` 一致）
+- [x] `doctor` 在「已连接 Apple ID 账号且已插设备」和「两者都没有」时都能用来判断卡在哪一步。（空 `MUXDROME_HOME`：session none + usb 0；本机已连接 Apple ID 账号：session present；设备数与 `devices` 一致）
 
 ### 功能测试点
 
@@ -342,7 +342,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 2. 用损坏 IPA 安装，确认文案归到包无效，而不是设备错误。（分类器单测覆盖；待真机）
 3. 通过。证书上限单测确认文案包含「not revoked」与「invalidate」。
 4. 通过（机制）。`error` 为固定文案，`debug` 才有 `*_detail`；文案与 detail 都不含密码。
-5. 通过。空环境与已登录各跑一次 `doctor`：摘要含 config path、keychain session、usbmuxd、`devices total N usb M`；与 `devices` 数量一致。
+5. 通过。空环境与已连接 Apple ID 账号各跑一次 `doctor`：摘要含 config path、keychain session、usbmuxd、`devices total N usb M`；与 `devices` 数量一致。
 
 ---
 

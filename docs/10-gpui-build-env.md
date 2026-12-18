@@ -1,7 +1,7 @@
 # GPUI 构建环境依赖与安装
 
 日期：2026-12-18  
-范围：在 macOS 上构建本仓库的 GPUI 代码（当前为 [`spikes/gui-gpui`](../spikes/gui-gpui) 与 [`spikes/gui-gpui-kit`](../spikes/gui-gpui-kit)；迭代 3 起还有正式 `crates/gui`）。正式 GUI 按 [09-gui-tech-choice.md](09-gui-tech-choice.md) 使用 **gpui-kit**。纯 CLI 构建不依赖本文环境。
+范围：在 macOS 上构建本仓库的 GPUI 代码（当前为 [`spikes/gui-gpui`](../spikes/gui-gpui) 与 [`spikes/gui-gpui-kit`](../spikes/gui-gpui-kit)；正式 `crates/gui` 在 `GUI=gpui` 时）。`GUI=iced` 不依赖本文的 Metal Toolchain。纯 CLI 构建不依赖本文环境。
 
 GPUI 在 macOS 上用 Metal 画窗口。本仓库 spike 采用官方 crates.io 的 `gpui` / `gpui_platform` **0.3**，并且只开了 `font-kit`。这条默认路径会在 **`cargo build` 期间**调用 Xcode 的 `metal` 和 `metallib`，把 `shaders.metal` 编成 `shaders.metallib` 打进二进制。因此构建机需要完整 Xcode，以及（Xcode 26 起）单独安装的 Metal Toolchain。Command Line Tools 提供不了这两个编译工具。
 
@@ -11,7 +11,7 @@ GPUI 在 macOS 上用 Metal 画窗口。本仓库 spike 采用官方 crates.io �
 
 | 依赖 | 用途 | 说明 |
 |------|------|------|
-| Rust / Cargo | 编译 GPUI、spike 与日后的正式 GUI | `gpui 0.3.0` 使用了 `str::trim_prefix`，需要 **rustc 1.100+**。spike 目录内 `rust-toolchain.toml` 钉 `1.100.1`。2026-12-18 已在 1.100.1 上跑通 workspace 测试；迭代 3 起根目录工具链与 CLI / GUI 对齐 1.100.1 |
+| Rust / Cargo | 编译 GPUI、spike 与正式 GUI | `gpui 0.3.0` 使用了 `str::trim_prefix`，需要 **rustc 1.100+**。根目录与 spike 目录的 `rust-toolchain.toml` 钉 `1.100.1`。2026-12-18 已在 1.100.1 上跑通 workspace 测试与 `make build-gui` |
 | 完整 Xcode | 提供 macOS SDK、`xcrun`、后续 Metal 组件入口 | Command Line Tools 不够 |
 | `xcode-select` 指向 Xcode | 让 `xcrun metal` 找到 Xcode 而不是 `/Library/Developer/CommandLineTools` | 见下方切换命令 |
 | Xcode 许可 | 首次使用完整 Xcode 时需要接受 | `sudo xcodebuild -license accept` |
@@ -69,7 +69,7 @@ GPUI / gpui-kit（含 spike 与日后的正式 GUI）需要 rustc **1.100+**。�
 rustup toolchain install 1.100.1
 ```
 
-这两个目录都有 `rust-toolchain.toml`，进入后 `cargo` 会选用 1.100.1。
+仓库根目录与这两个 spike 目录都有 `rust-toolchain.toml`，`cargo` 会选用 1.100.1。正式 GUI 默认用 `make build-gui` / `make run-gui`（`GUI=gpui`）。release 窗口用 `make run-release-gui`。换 iced 壳用 `make run-gui GUI=iced` 或 `make run-release-gui GUI=iced`。
 
 ### 2. 安装完整 Xcode
 
@@ -196,8 +196,9 @@ gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 
 | 目标 | 要不要本文环境 |
 |------|----------------|
-| `make build` / `muxdrome` CLI | 不要 |
+| `make build-cli` / `muxdrome` CLI | 不要 |
 | egui / iced spike | 不要（本机 CLT 即可） |
 | Tauri spike | 按其自身 Node / WebView 要求 |
 | `spikes/gui-gpui` / `spikes/gui-gpui-kit` | **要**：完整 Xcode +（Xcode 26+）Metal Toolchain；rustc 1.100+ |
-| 正式 `crates/gui`（gpui-kit，迭代 3+） | **要**：同上 |
+| 正式 `crates/gui` 且 `GUI=gpui`（默认，gpui-kit） | **要**：同上。启动：`make run-gui` |
+| 正式 `crates/gui` 且 `GUI=iced` | 不要本文的 Metal Toolchain。启动：`make run-gui GUI=iced` |

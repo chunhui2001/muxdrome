@@ -1,7 +1,7 @@
-//! Clear local login material from the keychain for a chosen account.
+//! Clear local connect material from the keychain for a chosen account.
 //!
-//! Does not remove the email from `config.toml` `accounts`. Single-account
-//! logout clears that email's password and cert key. Logging out all accounts
+//! Does not remove the email from `config.toml` `accounts`. Quitting a single
+//! account clears that email's password and cert key. Quitting all accounts
 //! also clears the shared Anisette state (`ani_state`).
 
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub fn run(io: Arc<dyn Interact>) -> Result<()> {
 /// Clear one account's password and cert key. Config emails stay.
 pub fn logout_one(path: &std::path::Path, email: &str) -> Result<()> {
     let storage = VaultStorage::muxdrome();
-    log::info!("logging out {email}");
+    log::info!("quitting {email}");
     let removed = clear_account(&storage, email)?;
     log::info!("apple_id / accounts left unchanged in {}", path.display());
     report_removed(removed);
@@ -44,7 +44,7 @@ pub fn logout_one(path: &std::path::Path, email: &str) -> Result<()> {
 /// Clear every known account and the shared Anisette state.
 pub fn logout_all(path: &std::path::Path, cfg: &Config) -> Result<()> {
     let storage = VaultStorage::muxdrome();
-    log::info!("logging out all accounts");
+    log::info!("quitting all accounts");
     let mut removed = 0u32;
     for email in &cfg.accounts {
         removed += clear_account(&storage, email)?;
@@ -64,7 +64,7 @@ fn report_removed(removed: u32) {
     if removed == 0 {
         log::info!("nothing to clear in keychain service {KEYCHAIN_SERVICE}");
     } else {
-        log::info!("logout cleared {removed} keychain item(s) from service {KEYCHAIN_SERVICE}");
+        log::info!("quit cleared {removed} keychain item(s) from service {KEYCHAIN_SERVICE}");
     }
 }
 
@@ -83,10 +83,10 @@ fn choose_logout_account(cfg: &Config, io: &dyn Interact) -> Result<LogoutTarget
     }
 
     if accounts.is_empty() && current.is_none() {
-        bail!("no accounts in config.toml; nothing to log out");
+        bail!("no accounts in config.toml; nothing to quit");
     }
 
-    io.say("Choose account to log out:");
+    io.say("Choose account to quit:");
     if current.is_some() {
         io.say("  Enter  current account");
     }

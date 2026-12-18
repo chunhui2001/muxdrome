@@ -26,16 +26,16 @@ struct Cli {
 enum Commands {
     /// List devices connected through usbmuxd
     Devices,
-    /// Sign in with an Apple ID (2FA in the terminal; no sign or install)
-    Login,
-    /// Log out a chosen account (keychain password / cert; optional shared Anisette)
-    Logout,
-    /// Resign an IPA into $MUXDROME_HOME/work (no device)
+    /// Connect an Apple ID account (2FA in the terminal; no sign or install)
+    Connect,
+    /// Disconnect a chosen Apple ID account (keychain password / cert; optional shared Anisette)
+    Quit,
+    /// Resign an IPA into $MUXDROME_HOME/work as .app and -signed.ipa (no device)
     Sign {
         /// Path to .ipa
         ipa: PathBuf,
     },
-    /// List development certificates for the logged-in Apple ID (no device)
+    /// List development certificates for the connected Apple ID account (no device)
     Certs,
     /// Sign an IPA, then install over USB (exactly one USB device at install time)
     Install {
@@ -47,8 +47,19 @@ enum Commands {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
     logging::init();
+    if let Err(err) = run().await {
+        if muxdrome_core::already_warned(&err) {
+            // Known warning: already printed with file/line; make should not fail.
+            return;
+        }
+        eprintln!("Error: {err:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
     // Before clap, so a bad init fails every command the same way.
     muxdrome_core::init_runtime()?;
 
@@ -57,8 +68,8 @@ async fn main() -> Result<()> {
     match cli.command {
         Commands::Doctor => muxdrome_core::doctor().await,
         Commands::Devices => muxdrome_core::devices().await,
-        Commands::Login => muxdrome_core::login(io).await,
-        Commands::Logout => muxdrome_core::logout(io),
+        Commands::Connect => muxdrome_core::connect(io).await,
+        Commands::Quit => muxdrome_core::quit(io),
         Commands::Sign { ipa } => muxdrome_core::sign(ipa, io).await,
         Commands::Certs => muxdrome_core::certs(io).await,
         Commands::Install { ipa } => muxdrome_core::install(ipa, io).await.map(|_| ()),

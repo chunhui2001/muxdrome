@@ -2,7 +2,7 @@
 //!
 //! Root directory is `$MUXDROME_HOME`, or `~/.config/muxdrome/` when that
 //! variable is unset. Reads `config.toml`; a missing file is treated as empty
-//! so `login` can create it from prompts (`apple_id` / `accounts` /
+//! so `connect` can create it from prompts (`apple_id` / `accounts` /
 //! `anisette_url`).
 
 use std::ffi::OsStr;
@@ -101,9 +101,45 @@ pub fn doctor_report() -> Result<Config> {
     report_root(&config_root()?)
 }
 
+/// Path, presence, and parsed config without logging or writing.
+///
+/// GUI status uses this so the same file rules as `doctor` apply without a
+/// second loader. Missing file yields an empty config.
+pub fn inspect() -> Result<InspectedConfig> {
+    inspect_root(&config_root()?)
+}
+
+/// Result of [`inspect`]: where the config lives and what it contains.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectedConfig {
+    pub path: PathBuf,
+    pub present: bool,
+    pub config: Config,
+}
+
+fn inspect_root(root: &Path) -> Result<InspectedConfig> {
+    let path = config_path(root);
+    if !path.exists() {
+        return Ok(InspectedConfig {
+            path,
+            present: false,
+            config: empty_config(),
+        });
+    }
+    if !path.is_file() {
+        bail!("config file {}: expected a file", path.display());
+    }
+    let config = read_config_file(&path)?;
+    Ok(InspectedConfig {
+        path,
+        present: true,
+        config,
+    })
+}
+
 /// Load `config.toml` for commands that need settings.
 ///
-/// A missing file yields an empty config; `login` creates it when the user
+/// A missing file yields an empty config; `connect` creates it when the user
 /// answers prompts. A path that exists but is not a regular file is still an
 /// error.
 pub fn load() -> Result<(PathBuf, Config)> {
@@ -125,7 +161,7 @@ fn empty_config() -> Config {
 fn load_from(path: &Path) -> Result<Config> {
     if !path.exists() {
         log::info!(
-            "config file missing; run login to create {} (fields {FIELDS})",
+            "config file missing at {}; run muxdrome connect to connect an Apple ID account (fields {FIELDS})",
             path.display()
         );
         return Ok(empty_config());
@@ -426,7 +462,7 @@ fn report_root(root: &Path) -> Result<Config> {
     if !path.exists() {
         log::info!("config file missing");
         log::info!(
-            "👉 Run muxdrome login to create {} with fields {FIELDS} (see config.example.toml)",
+            "👉 Run muxdrome connect to connect an Apple ID account and write {} with fields {FIELDS} (see config.example.toml)",
             path.display()
         );
         return Ok(empty_config());
@@ -703,6 +739,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         report_root(&root).unwrap();
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+        let inspected = inspect_root(&root).unwrap();
+        assert!(!inspected.present);
+        assert_eq!(inspected.path, config_path(&root));
         assert!(std::fs::read_dir(&root).unwrap().next().is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
