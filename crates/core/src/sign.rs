@@ -15,6 +15,8 @@ use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::DeveloperSession;
+use isideload::dev::devices::DevicesApi;
+use isideload::dev::teams::TeamsApi;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
 };
@@ -24,6 +26,7 @@ use rootcause::prelude::*;
 
 use crate::config;
 use crate::credentials;
+use crate::devices;
 use crate::errors::{self, CERT_LIMIT_REFUSED};
 use crate::interact::Interact;
 use crate::login;
@@ -32,7 +35,12 @@ use crate::vault::VaultStorage;
 
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
-pub async fn run(ipa: PathBuf, mut overrides: AppOverrides, io: Arc<dyn Interact>) -> Result<()> {
+pub async fn run(
+    ipa: PathBuf,
+    mut overrides: AppOverrides,
+    udid: Option<String>,
+    io: Arc<dyn Interact>,
+) -> Result<()> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
@@ -40,6 +48,10 @@ pub async fn run(ipa: PathBuf, mut overrides: AppOverrides, io: Arc<dyn Interact
         bail!("IPA path is not a file: {}", ipa.display());
     }
     overrides.validate()?;
+    let udid = match udid.as_deref() {
+        Some(value) => Some(devices::validate_udid(value)?),
+        None => None,
+    };
 
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
@@ -85,9 +97,27 @@ pub async fn run(ipa: PathBuf, mut overrides: AppOverrides, io: Arc<dyn Interact
     };
     drop(password);
 
-    let session = DeveloperSession::from_account(&mut account)
+    let mut session = DeveloperSession::from_account(&mut account)
         .await
         .map_err(map_sign_error)?;
+
+    let team = if let Some(udid) = udid.as_deref() {
+        let teams = session.list_teams().await.map_err(map_sign_error)?;
+        let team = teams
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
+        let team_name = team.name.as_deref().unwrap_or("unnamed");
+        log::info!("team {team_name} id {}", team.team_id);
+        log::info!("registering device {udid} on the developer team");
+        session
+            .ensure_device_registered(&team, "muxdrome-device", udid, None)
+            .await
+            .map_err(map_sign_error)?;
+        Some(team)
+    } else {
+        None
+    };
 
     let work = config::work_dir()?;
     std::fs::create_dir_all(&work)
@@ -115,7 +145,7 @@ pub async fn run(ipa: PathBuf, mut overrides: AppOverrides, io: Arc<dyn Interact
     let (signed_temp, _special) = sideloader
         .sign_app(
             prepared.path.clone(),
-            None,
+            team,
             false,
             None::<fn(f32) -> std::future::Ready<()>>,
             None,

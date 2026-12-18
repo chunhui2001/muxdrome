@@ -42,13 +42,13 @@
 ## 建议命令形态（实现时可微调拼写，语义保持）
 
 ```text
-muxdrome sign    <ipa> [--bundle-id ID] [--name NAME]
-muxdrome install <ipa> [--bundle-id ID] [--name NAME] [--udid UDID]
+muxdrome sign    <ipa> [--bundle-id ID] [--name NAME] [--udid UDID]
+muxdrome install <signed.ipa|signed.app> [--udid UDID]
 muxdrome refresh [bundle-id] [--udid UDID]
 muxdrome certs revoke <serial>          # 仅当迭代 6 判定需要独立命令
 ```
 
-不传新参数时，行为必须与 Phase 1 一致。
+注：迭代 2 完成后已将签名与安装拆成独立两步——`sign` 负责连接 Apple ID、可选 `--udid` 登记设备并重签输出到 `work/`；`install` 纯本地校验已签名的 `.ipa`/`.app` 与 `ProvisionedDevices` 后经 USB 安装，未签名则提示先运行 `muxdrome sign`。
 
 ---
 

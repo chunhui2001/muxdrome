@@ -40,19 +40,16 @@ enum Commands {
         /// Override the home-screen display name
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
+        /// Register this device UDID on the developer team before signing
+        #[arg(long, value_name = "UDID")]
+        udid: Option<String>,
     },
     /// List development certificates for the connected Apple ID account (no device)
     Certs,
-    /// Sign an IPA, then install over USB (exactly one USB device, or `--udid`)
+    /// Install an already-signed .ipa or .app over USB (does not log in to Apple ID)
     Install {
-        /// Path to .ipa
-        ipa: PathBuf,
-        /// Override CFBundleIdentifier before the team suffix is appended
-        #[arg(long = "bundle-id", value_name = "ID")]
-        bundle_id: Option<String>,
-        /// Override the home-screen display name
-        #[arg(long, value_name = "NAME")]
-        name: Option<String>,
+        /// Path to a signed .ipa file or .app directory
+        package: PathBuf,
         /// Install to this USB device when several are visible
         #[arg(long, value_name = "UDID")]
         udid: Option<String>,
@@ -89,20 +86,17 @@ async fn run() -> Result<()> {
             ipa,
             bundle_id,
             name,
-        } => muxdrome_core::sign(ipa, muxdrome_core::AppOverrides { bundle_id, name }, io).await,
+            udid,
+        } => {
+            muxdrome_core::sign(
+                ipa,
+                muxdrome_core::AppOverrides { bundle_id, name },
+                udid,
+                io,
+            )
+            .await
+        }
         Commands::Certs => muxdrome_core::certs(io).await,
-        Commands::Install {
-            ipa,
-            bundle_id,
-            name,
-            udid,
-        } => muxdrome_core::install(
-            ipa,
-            muxdrome_core::AppOverrides { bundle_id, name },
-            udid,
-            io,
-        )
-        .await
-        .map(|_| ()),
+        Commands::Install { package, udid } => muxdrome_core::install(package, udid).await,
     }
 }

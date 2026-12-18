@@ -1,148 +1,56 @@
-//! Sign an IPA with the logged-in Apple ID, then install it over USB.
+//! Install an already-signed `.ipa` or `.app` over USB.
 //!
-//! Optional `--bundle-id` / `--name` are applied before signing, including when
-//! install is skipped because no USB device is selected.
-//!
-//! Signing runs first (same portal path as `sign`). Without `--udid`, exactly
-//! one USB device is required. With `--udid`, that device must currently be
-//! USB. If the USB check fails after a successful sign, the signed `.app` is
-//! kept under `$MUXDROME_HOME/work/` like `sign`.
-//! When a USB device is present, its UDID is registered on the developer team
-//! and the IPA is signed again so the provisioning profile includes that device.
-//! After a successful install the temporary signed bundle is deleted.
+//! This step does not log in to Apple ID or re-sign the package. If the target
+//! package is not signed (missing `_CodeSignature/CodeResources` or
+//! `embedded.mobileprovision`), `install` fails and prompts the user to run
+//! `muxdrome sign` first.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
-use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
-use isideload::dev::developer_session::DeveloperSession;
-use isideload::dev::devices::DevicesApi;
-use isideload::dev::teams::{DeveloperTeam, TeamsApi};
-use isideload::sideload::builder::{
-    ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
-};
 use isideload::sideload::install::install_app;
-use isideload::sideload::sideloader::Sideloader;
-use isideload::sideload::{SideloaderBuilder, TeamSelection};
-use isideload::util::callbacks::ExtensionsBehaviorCallbackBox;
 use isideload::util::device::IdeviceInfo;
+use zip::ZipArchive;
 
-use crate::config;
-use crate::credentials;
 use crate::devices;
 use crate::errors;
-use crate::interact::Interact;
-use crate::login;
-use crate::overrides::{self, AppOverrides};
-use crate::sign::{self, MACHINE_NAME};
-use crate::vault::VaultStorage;
 
 const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device Management \
 → trust the developer certificate, then open the app";
 
-/// Result of `install`. A USB skip after a successful sign is still success (CLI exit 0).
-#[derive(Debug)]
-pub enum InstallOutcome {
-    Installed,
-    Skipped { reason: String, kept: PathBuf },
+/// Returned when `install` is given an unsigned `.ipa` or `.app`.
+pub const NOT_SIGNED: &str =
+    "package is not signed; run muxdrome sign <ipa> first, then install the signed .ipa or .app";
+
+/// Prepared `.app` directory ready for `install_app`. Temp extracts are removed on drop.
+struct PreparedApp {
+    app_dir: PathBuf,
+    temp_root: Option<PathBuf>,
 }
 
-pub async fn run(
-    ipa: PathBuf,
-    mut overrides: AppOverrides,
-    udid: Option<String>,
-    io: Arc<dyn Interact>,
-) -> Result<InstallOutcome> {
-    if !ipa.exists() {
-        bail!("IPA not found: {}", ipa.display());
+impl Drop for PreparedApp {
+    fn drop(&mut self) {
+        if let Some(root) = self.temp_root.take() {
+            let _ = fs::remove_dir_all(root);
+        }
     }
-    if !ipa.is_file() {
-        bail!("IPA path is not a file: {}", ipa.display());
+}
+
+pub async fn run(package: PathBuf, udid: Option<String>) -> Result<()> {
+    if !package.exists() {
+        bail!("package not found: {}", package.display());
     }
-    overrides.validate()?;
     let udid = match udid.as_deref() {
         Some(value) => Some(devices::validate_udid(value)?),
         None => None,
     };
 
-    let (path, cfg) = config::load()?;
-    log::info!("config path {}", path.display());
-
-    let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
-    log::info!("using apple_id {email}");
-
-    let password_key = credentials::password_key(&email);
-    let cert_key = credentials::cert_key(&email);
-    VaultStorage::muxdrome().warmup(&[
-        password_key.as_str(),
-        ANISETTE_STATE_KEY,
-        cert_key.as_str(),
-    ])?;
-
-    let Some(password) = credentials::load_password(&email)? else {
-        log::warn!("⚠ {}", errors::NOT_LOGGED_IN);
-        return Err(errors::warned(errors::NOT_LOGGED_IN));
-    };
-    log::info!("using keychain password for {email}");
-
-    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome connect first");
-    };
-    let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
-    log::info!("anisette_provider {anisette_provider}");
-    log::info!("using anisette_url {anisette_url}");
-
-    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
-    {
-        Ok(account) => account,
-        Err(err) if login::looks_like_password_rejection(&err) => {
-            log::error!("{err}");
-            let _ = credentials::delete_password(&email);
-            bail!("keychain password rejected; run muxdrome connect again");
-        }
-        Err(err) => {
-            log::error!("{err}");
-            bail!("{err}");
-        }
-    };
-    drop(password);
-
-    let mut session = DeveloperSession::from_account(&mut account)
-        .await
-        .map_err(map_install_error)?;
-
-    let teams = session.list_teams().await.map_err(map_install_error)?;
-    let team = teams
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
-    let team_name = team.name.as_deref().unwrap_or("unnamed");
-    log::info!("team {team_name} id {}", team.team_id);
-
-    // Session is moved into the sideloader; keep a clone for device registration.
-    let mut register_session = session.clone();
-    let prepared = overrides::prepare_ipa(&ipa, &overrides)?;
-    let ipa_path = prepared.path.clone();
-
-    let io_certs = io.clone();
-    let mut sideloader =
-        SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(session, email.clone())
-            .team_selection(TeamSelection::First)
-            .max_certs_behavior(MaxCertsBehavior::Prompt(move |certs| {
-                let io_certs = io_certs.clone();
-                async move { io_certs.max_certs(certs) }
-            }))
-            .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
-                ExtensionsBehavior::RegisterAll,
-            ))
-            .storage(Box::new(VaultStorage::muxdrome()))
-            .machine_name(MACHINE_NAME.to_string())
-            .delete_app_after_install(false)
-            .build();
-
-    log::info!("signing {}", ipa.display());
-    let (signed_temp, _special) = sign_ipa(&mut sideloader, ipa_path.clone(), team.clone()).await?;
+    log::info!("checking signed package {}", package.display());
+    let prepared = prepare_signed_app(&package)?;
+    verify_app_signed(&prepared.app_dir)?;
 
     match udid.as_deref() {
         Some(id) => log::info!("looking for USB device {id} to install"),
@@ -151,110 +59,185 @@ pub async fn run(
     let provider = match devices::usb_install_provider("muxdrome", udid.as_deref()).await {
         Ok(provider) => provider,
         Err(err) => {
-            // Sign succeeded; missing/ambiguous USB is a soft skip (exit 0), not a hard failure.
-            let kept = keep_signed_in_work(&signed_temp)?;
             log::debug!("usb device select: {}", err.detail);
-            io.warn_install_skipped(&err.message, &kept);
-            return Ok(InstallOutcome::Skipped {
-                reason: err.message,
-                kept,
-            });
+            bail!("{}", err.message);
         }
     };
 
-    let device_info = match IdeviceInfo::from_device(&provider).await {
-        Ok(info) => info,
-        Err(err) => {
-            let kept = keep_signed_in_work(&signed_temp)?;
-            log::info!("signed app kept at {}", kept.display());
-            return Err(map_install_error(err));
-        }
-    };
+    let device_info = IdeviceInfo::from_device(&provider)
+        .await
+        .map_err(map_install_error)?;
     log::info!("device name {} udid {}", device_info.name, device_info.udid);
 
-    // Free-account team profiles only list UDIDs already registered on the team.
-    // Signing before the USB check leaves whichever devices were registered last
-    // time; install then fails with 0xe8008015 if this iPhone is missing.
-    log::info!(
-        "registering device {} on the developer team",
-        device_info.udid
-    );
-    if let Err(err) = register_session
-        .ensure_device_registered(&team, &device_info.name, &device_info.udid, None)
-        .await
-    {
-        let kept = keep_signed_in_work(&signed_temp)?;
-        log::info!("signed app kept at {}", kept.display());
-        return Err(map_install_error(err));
-    }
-
-    log::info!(
-        "re-signing so the provisioning profile includes {}",
-        device_info.udid
-    );
-    let (device_signed, _) = match sign_ipa(&mut sideloader, ipa_path, team).await {
-        Ok(signed) => signed,
-        Err(err) => {
-            let kept = keep_signed_in_work(&signed_temp)?;
-            log::info!("signed app kept at {}", kept.display());
-            return Err(err);
-        }
-    };
-    if signed_temp != device_signed {
-        let _ = std::fs::remove_dir_all(&signed_temp);
-    }
+    verify_profile_includes_device(&prepared.app_dir, &device_info.udid)?;
 
     log::info!("installing to USB device {}", device_info.udid);
-    if let Err(err) = install_app(&provider, &device_signed, |_| {}).await {
-        let kept = keep_signed_in_work(&device_signed)?;
-        log::info!("signed app kept at {}", kept.display());
-        return Err(map_install_error(err));
-    }
-    if let Err(err) = std::fs::remove_dir_all(&device_signed) {
-        log::warn!(
-            "failed to remove temporary signed app {}: {err}",
-            device_signed.display()
-        );
-    }
+    install_app(&provider, &prepared.app_dir, |_| {})
+        .await
+        .map_err(map_install_error)?;
 
     log::info!("install complete");
     log::info!("{TRUST_HINT}");
-    Ok(InstallOutcome::Installed)
+    Ok(())
 }
 
-async fn sign_ipa(
-    sideloader: &mut Sideloader<
-        impl isideload::util::callbacks::MaxCertsCallback,
-        ExtensionsBehaviorCallbackBox,
-    >,
-    ipa: PathBuf,
-    team: DeveloperTeam,
-) -> Result<(
-    PathBuf,
-    Option<isideload::sideload::application::SpecialApp>,
-)> {
-    sideloader
-        .sign_app(
-            ipa,
-            Some(team),
-            false,
-            None::<fn(f32) -> std::future::Ready<()>>,
-            None,
-            None,
-        )
-        .await
-        .map_err(map_install_error)
-}
-
-fn keep_signed_in_work(signed_temp: &std::path::Path) -> Result<PathBuf> {
-    let work = config::work_dir()?;
-    std::fs::create_dir_all(&work)
-        .map_err(|err| anyhow!("failed to create work directory {}: {err}", work.display()))?;
-    let dest = sign::place_signed_app(signed_temp, &work)?;
-    if signed_temp != dest {
-        let _ = std::fs::remove_dir_all(signed_temp);
+fn prepare_signed_app(package: &Path) -> Result<PreparedApp> {
+    if package.is_dir() {
+        let is_app = package
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+        if !is_app {
+            bail!(
+                "install expects a signed .ipa file or .app directory, got: {}",
+                package.display()
+            );
+        }
+        return Ok(PreparedApp {
+            app_dir: package.to_path_buf(),
+            temp_root: None,
+        });
     }
-    Ok(dest)
+    if !package.is_file() {
+        bail!(
+            "package is not a file or .app directory: {}",
+            package.display()
+        );
+    }
+    extract_ipa_to_temp(package)
+}
+
+fn extract_ipa_to_temp(ipa: &Path) -> Result<PreparedApp> {
+    let file =
+        File::open(ipa).map_err(|err| anyhow!("failed to open IPA {}: {err}", ipa.display()))?;
+    let mut archive = ZipArchive::new(file).map_err(|_| anyhow!("{}", errors::INVALID_IPA))?;
+
+    let temp_root = temp_extract_dir();
+    fs::create_dir_all(&temp_root).map_err(|err| {
+        anyhow!(
+            "failed to create temp directory {}: {err}",
+            temp_root.display()
+        )
+    })?;
+
+    let extract_result = (|| -> Result<PathBuf> {
+        for index in 0..archive.len() {
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|_| anyhow!("{}", errors::INVALID_IPA))?;
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
+            let out_path = temp_root.join(rel);
+            if entry.is_dir() {
+                fs::create_dir_all(&out_path)?;
+            } else {
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let mut out_file = File::create(&out_path)?;
+                io::copy(&mut entry, &mut out_file)?;
+                #[cfg(unix)]
+                if let Some(mode) = entry.unix_mode() {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
+                }
+            }
+        }
+        find_payload_app(&temp_root)
+    })();
+
+    match extract_result {
+        Ok(app_dir) => Ok(PreparedApp {
+            app_dir,
+            temp_root: Some(temp_root),
+        }),
+        Err(err) => {
+            let _ = fs::remove_dir_all(&temp_root);
+            Err(err)
+        }
+    }
+}
+
+fn find_payload_app(root: &Path) -> Result<PathBuf> {
+    let payload = root.join("Payload");
+    if !payload.is_dir() {
+        bail!("{}", errors::INVALID_IPA);
+    }
+    let mut apps = Vec::new();
+    for entry in fs::read_dir(&payload)? {
+        let path = entry?.path();
+        if path.is_dir()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        {
+            apps.push(path);
+        }
+    }
+    match apps.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => bail!("{}", errors::INVALID_IPA),
+    }
+}
+
+/// Reject unsigned bundles before touching USB.
+pub fn verify_app_signed(app_dir: &Path) -> Result<()> {
+    let code_resources = app_dir.join("_CodeSignature").join("CodeResources");
+    let profile = app_dir.join("embedded.mobileprovision");
+    if !code_resources.is_file() || !profile.is_file() {
+        bail!("{NOT_SIGNED}");
+    }
+    Ok(())
+}
+
+/// Check `ProvisionedDevices` in `embedded.mobileprovision` when present.
+pub fn verify_profile_includes_device(app_dir: &Path, udid: &str) -> Result<()> {
+    let profile_path = app_dir.join("embedded.mobileprovision");
+    let bytes = fs::read(&profile_path)
+        .map_err(|err| anyhow!("failed to read {}: {err}", profile_path.display()))?;
+    let Some(devices) = parse_provisioned_devices(&bytes) else {
+        // Enterprise / App Store / wildcard profiles without ProvisionedDevices.
+        return Ok(());
+    };
+    if devices.iter().any(|item| item.eq_ignore_ascii_case(udid)) {
+        return Ok(());
+    }
+    bail!(
+        "signed package provisioning profile does not include device {udid}; \
+run muxdrome sign <ipa> --udid {udid} first"
+    );
+}
+
+fn parse_provisioned_devices(profile_bytes: &[u8]) -> Option<Vec<String>> {
+    let start = find_subslice(profile_bytes, b"<?xml")?;
+    let end_tag = b"</plist>";
+    let end_rel = find_subslice(&profile_bytes[start..], end_tag)?;
+    let xml = &profile_bytes[start..start + end_rel + end_tag.len()];
+    let value = plist::from_bytes::<plist::Value>(xml).ok()?;
+    let dict = value.as_dictionary()?;
+    let list = dict.get("ProvisionedDevices")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(plist::Value::as_string)
+            .map(ToString::to_string)
+            .collect(),
+    )
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn temp_extract_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("muxdrome-install-{}-{nanos}", std::process::id()))
 }
 
 fn map_install_error(err: impl std::fmt::Display) -> anyhow::Error {
@@ -264,10 +247,6 @@ fn map_install_error(err: impl std::fmt::Display) -> anyhow::Error {
 fn classify_install_error(text: &str) -> String {
     if let Some(message) = errors::classify_install_like(text) {
         return message;
-    }
-    let sign_message = sign::classify_sign_error(text);
-    if sign_message != "signing failed" {
-        return sign_message;
     }
     "install failed".to_string()
 }
@@ -304,5 +283,55 @@ mod tests {
     fn no_usb_message_is_stable() {
         assert!(devices::NO_USB.contains("USB"));
         assert!(devices::MANY_USB.contains("multiple"));
+    }
+
+    #[test]
+    fn unsigned_app_is_rejected_with_sign_hint() {
+        let dir = temp_test_dir("unsigned");
+        let err = verify_app_signed(&dir).unwrap_err().to_string();
+        assert!(err.contains("muxdrome sign"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn signed_app_passes_local_check() {
+        let dir = temp_test_dir("signed");
+        fs::create_dir_all(dir.join("_CodeSignature")).unwrap();
+        fs::write(dir.join("_CodeSignature/CodeResources"), b"ok").unwrap();
+        fs::write(dir.join("embedded.mobileprovision"), b"ok").unwrap();
+        verify_app_signed(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profile_device_check_matches_or_prompts_resign_with_udid() {
+        let dir = temp_test_dir("profile");
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>ProvisionedDevices</key>
+<array><string>00008150-000969E03C47401C</string></array>
+</dict></plist>"#;
+        let mut cms = b"CMS-HEADER".to_vec();
+        cms.extend_from_slice(xml.as_bytes());
+        cms.extend_from_slice(b"CMS-TRAILER");
+        fs::write(dir.join("embedded.mobileprovision"), cms).unwrap();
+
+        verify_profile_includes_device(&dir, "00008150-000969e03c47401c").unwrap();
+        let err = verify_profile_includes_device(&dir, "00008120-00066CE114380032")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--udid 00008120-00066CE114380032"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_test_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "muxdrome-install-test-{}-{label}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 }

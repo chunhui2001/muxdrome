@@ -83,3 +83,5 @@
 | 2026-12-18 | Phase 1 迭代 7 真机完成：USB 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
 | 2026-12-18 | Phase 2 迭代计划落地：`docs/11-phase2-plan.md`（覆盖 / `--udid` / 进度 / refresh / 脱敏 debug / 撤销判定） |
 | 2026-12-18 | Phase 2 迭代 1：`sign` / `install` 支持 `--bundle-id` 与 `--name`；非法参数在连接 Apple ID 账号前失败 |
+| 2026-12-18 | Phase 2 迭代 2：`install --udid` 指定 USB 设备完成真机验收；`sign` 摘要新增 `bundle_id` / `name` |
+| 2026-12-18 | 拆成两步流程：`sign` 负责 Apple ID 登录、可选 `--udid` 登记设备与重签；`install` 纯本地校验已签名包与 `ProvisionedDevices` 后经 USB 安装（不再登录 Apple ID） |

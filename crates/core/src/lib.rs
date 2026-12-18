@@ -36,7 +36,7 @@ pub use errors::{
     CERT_LIMIT_REFUSED, DEVELOPER_MODE_OFF, INSTALL_REJECTED, INVALID_IPA, NOT_LOGGED_IN,
     NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, PROFILE_MISSING_DEVICE, USBMUXD_UNREACHABLE,
 };
-pub use install::{run as install, InstallOutcome};
+pub use install::{run as install, NOT_SIGNED};
 pub use interact::{normalize_anisette_url, parse_existing_account_choice, Interact, LogoutChoice};
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;

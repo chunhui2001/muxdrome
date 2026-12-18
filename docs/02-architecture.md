@@ -59,6 +59,45 @@ install(ipa_path, apple_id):
   device.install(signed)
 ```
 
+## `sign` 与 `install` 流程图
+
+下图区分了「第一步 `sign`（需要 Apple ID）」与「第二步 `install`（纯本地校验 + USB 传输）」的边界：
+
+![sign 与 install 流程图](assets/sign-install-flow.png)
+
+```mermaid
+flowchart TD
+    IPA["未签名 IPA<br/>可选 --bundle-id / --name / --udid"] --> AUTH
+
+    subgraph STEP1["第一步：muxdrome sign（需要 Apple ID）"]
+        AUTH["登录 Apple ID（钥匙串密码 / 2FA + Anisette）"]
+        TEAM["获取开发团队 + 证书（私钥存钥匙串）"]
+        REG["若传 --udid：在门户登记该设备 UDID"]
+        APPID["确保 App ID 与描述文件（profile）"]
+        RESIGN["本地重签（嵌入证书与 profile）"]
+        OUT["输出到 $MUXDROME_HOME/work/<br/>.app 与 -signed.ipa"]
+        AUTH --> TEAM --> REG --> APPID --> RESIGN --> OUT
+    end
+
+    OUT --> CHECK
+
+    subgraph STEP2["第二步：muxdrome install（不依赖 Apple ID）"]
+        CHECK{"本地校验签名<br/>_CodeSignature + embedded.mobileprovision"}
+        CHECK -- "未签名" --> ERR_SIGN["报错退出：<br/>提示先运行 muxdrome sign"]
+        CHECK -- "已签名" --> PICK{"选择 USB 设备<br/>（默认恰好 1 台，或 --udid）"}
+        PICK -- "无 USB / 多 USB / 仅 network / 找不到 UDID" --> ERR_DEV["报错退出：<br/>提示调整 USB 或核对 devices"]
+        PICK -- "命中 1 台 USB 设备" --> PROF{"校验 profile 的 ProvisionedDevices"}
+        PROF -- "不含该 UDID" --> ERR_PROF["报错退出：<br/>提示先用 sign --udid 重新签名"]
+        PROF -- "包含该 UDID" --> USB["通过 usbmuxd 传输并安装到设备"]
+        TRUST["设备端：开启开发者模式（iOS 16+）<br/>设置 → 通用 → VPN 与设备管理 → 信任证书"]
+        USB --> TRUST
+    end
+```
+
+- **第一步 `sign`**：负责连接 Apple ID、门户（含可选 `--udid` 登记新设备）、重签，输出已签名的 `.app` 和 `-signed.ipa` 到 `$MUXDROME_HOME/work/`。
+- **第二步 `install`**：纯本地操作，**不登录 Apple ID**。接收已签名的 `.ipa` 或 `.app`，先校验签名和设备 UDID，未签名则提示先运行 `muxdrome sign`，通过后直接经 `usbmuxd` 装到 USB 设备。
+- **7 天续签**：免费账号的 profile 约 7 天过期，过期后需重新签名安装（Phase 2 `refresh`）。
+
 ## Anisette
 
 连接免费开发者 Apple ID 账号通常需要 **Anisette**（类 Xcode 的设备证明数据）。常见做法：
