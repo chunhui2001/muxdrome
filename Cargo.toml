@@ -9,6 +9,7 @@ exclude = [
     "spikes/gui-egui",
     "spikes/gui-tauri/src-tauri",
     "spikes/gui-gpui",
+    "spikes/gui-gpui-kit",
     "spikes/gui-iced",
 ]
 default-members = ["crates/cli"]

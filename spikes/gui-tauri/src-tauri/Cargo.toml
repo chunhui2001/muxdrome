@@ -2,7 +2,6 @@
 name = "gui-tauri"
 version = "0.1.0"
 description = "Disposable Phase 3 spike: Tauri 2 + async command"
-authors = ["muxdrome"]
 edition = "2021"
 license = "MIT"
 publish = false

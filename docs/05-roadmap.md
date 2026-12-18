@@ -34,8 +34,8 @@
 
 迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
 
-- [x] GUI 技术方案选型 → **egui + eframe**（次选 iced；再次 Tauri 2；否决 gpui）见 [09-gui-tech-choice.md](09-gui-tech-choice.md)
-- [ ] 简单 GUI（egui + eframe），复用同一库
+- [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [09-gui-tech-choice.md](09-gui-tech-choice.md)
+- [ ] 简单 GUI（gpui-kit），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
 
@@ -72,3 +72,4 @@
 | 2026-12-17 | Phase 1 迭代 8：错误文案收口；`doctor` 摘要（会话 / usbmuxd / USB 数） |
 | 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
 | 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |
+| 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `09-gui-tech-choice.md` |

@@ -50,7 +50,7 @@
 
 ## GUI 壳（Phase 3）
 
-正式 GUI 选型见 [09-gui-tech-choice.md](09-gui-tech-choice.md)：**egui + eframe**（次选 iced；再次 Tauri 2；本阶段不用 gpui）。业务仍只走共享 core，不在 UI 层复制门户 / 签名。
+正式 GUI 选型见 [09-gui-tech-choice.md](09-gui-tech-choice.md)：**gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri；本阶段不用 egui）。业务仍只走共享 core，不在 UI 层复制门户 / 签名。构建环境见 [10-gpui-build-env.md](10-gpui-build-env.md)。
 
 ## 与本仓库的关系
 

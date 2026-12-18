@@ -5,6 +5,7 @@ edition = "2021"
 license = "MIT"
 publish = false
 description = "Disposable Phase 3 spike: gpui + async delayed task"
+rust-version = "1.100"
 
 [dependencies]
 gpui = "0.3"

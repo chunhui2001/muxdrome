@@ -5,14 +5,16 @@
 //! Exits 0 after the async task finishes (~1s).
 //!
 //! macOS note: gpui_platform_apple compiles Metal shaders at build time and
-//! needs full Xcode (`xcrun metal`), not just Command Line Tools.
+//! needs full Xcode plus the Metal Toolchain (`xcrun metal`), not just
+//! Command Line Tools. gpui 0.3.0 also needs rustc 1.100+.
+//! See docs/10-gpui-build-env.md.
 
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, QuitMode,
     Render, SharedString, StatefulInteractiveElement, Styled, TaskExt, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 
@@ -32,22 +34,22 @@ impl SpikeApp {
         cx.notify();
 
         let started = Instant::now();
-        cx.spawn(async move |this, mut cx| {
+        cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(1))
                 .await;
             let elapsed_ms = started.elapsed().as_millis();
-            this.update(&mut cx, |this, cx| {
+            this.update(cx, |this, cx| {
                 this.busy = false;
                 this.status = format!("done in {elapsed_ms} ms (gpui timer)").into();
                 eprintln!("SPIKE_OK gpui async_done_ms={elapsed_ms}");
                 cx.notify();
                 if this.auto_quit {
-                    cx.spawn(async move |_, mut cx| {
+                    cx.spawn(async move |_, cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(200))
                             .await;
-                        cx.update(|cx| cx.quit()).ok();
+                        cx.update(|cx| cx.quit());
                     })
                     .detach();
                 }

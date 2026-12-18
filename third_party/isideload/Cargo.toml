@@ -3,7 +3,6 @@
 name = "isideload"
 description = "Sideload iOS/iPadOS applications (vendored for muxdrome)"
 license = "MIT"
-authors = ["Nicholas Sharp <nab@nabdev.me>"]
 version = "0.6.4"
 edition = "2024"
 keywords = ["ios", "sideload"]

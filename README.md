@@ -18,11 +18,13 @@
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
 | [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
 | [docs/08-phase3-plan.md](docs/08-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
+| [docs/09-gui-tech-choice.md](docs/09-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
+| [docs/10-gpui-build-env.md](docs/10-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
 
 ## 快速原则
 
 1. **优先复用开源**：签名 / 门户 / 设备通信不要从零协议堆砌（见 `03-open-source.md`）。
-2. **先 CLI，后 GUI**：clap 打通「签 + 装」，再考虑 egui / Tauri。
+2. **先 CLI，后 GUI**：clap 打通「签 + 装」，正式壳为 gpui-kit（见 `09`）。
 3. **不逆向 Sideloadly**：闭源兼容性差时，对照 Impactor / isideload / sideport 修协议更稳。
 4. **密钥不进仓库**：Apple ID、p12、配对文件只放本机钥匙串或 gitignore 路径。
 
