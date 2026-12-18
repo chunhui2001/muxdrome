@@ -3,6 +3,8 @@
 //! Does not talk to a device. Does not revoke certificates (revocation stays
 //! behind the max-certs prompt in `sign` / `install`).
 
+use std::sync::Arc;
+
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::dev::certificates::{CertificatesApi, DevelopmentCertificate};
@@ -18,6 +20,7 @@ use x509_cert::Certificate;
 
 use crate::config;
 use crate::credentials;
+use crate::interact::Interact;
 use crate::login;
 use crate::vault::VaultStorage;
 
@@ -25,11 +28,11 @@ const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
 /// Same machine name `sign` uses when requesting / matching certificates.
 const MACHINE_NAME: &str = "muxdrome";
 
-pub async fn run() -> Result<()> {
+pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let email = login::choose_existing_account(&path, &cfg)?;
+    let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
     log::info!("using apple_id {email}");
 
     // One vault unlock for password, Anisette, and the development-cert key.
@@ -53,7 +56,8 @@ pub async fn run() -> Result<()> {
     log::info!("anisette_provider {anisette_provider}");
     log::info!("using anisette_url {anisette_url}");
 
-    let mut account = match login::attempt_login(&email, &anisette_url, &password).await {
+    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
+    {
         Ok(account) => account,
         Err(err) if login::looks_like_password_rejection(&err) => {
             log::error!("{err}");
@@ -326,8 +330,16 @@ mod tests {
             Some(b"other-key"),
             Some(local)
         ));
-        assert!(!is_reusable_local_cert(Some(MACHINE_NAME), Some(local), None));
-        assert!(!is_reusable_local_cert(Some(MACHINE_NAME), None, Some(local)));
+        assert!(!is_reusable_local_cert(
+            Some(MACHINE_NAME),
+            Some(local),
+            None
+        ));
+        assert!(!is_reusable_local_cert(
+            Some(MACHINE_NAME),
+            None,
+            Some(local)
+        ));
 
         // Without cert_content the parsed key is missing → not a match.
         let cert = sample_cert(MACHINE_NAME);
@@ -351,8 +363,7 @@ mod tests {
             Some("TJRPG4YGUV")
         );
         assert_eq!(
-            extract_cn_paren_id("iPhone Developer: chunhui2001@gmail.com (TJRPG4YGUV)")
-                .as_deref(),
+            extract_cn_paren_id("iPhone Developer: chunhui2001@gmail.com (TJRPG4YGUV)").as_deref(),
             Some("TJRPG4YGUV")
         );
         assert_eq!(extract_cn_paren_id("CN=no-parens-here,OU=TEAM"), None);
@@ -392,7 +403,10 @@ mod tests {
         assert_eq!(display_width("abc"), 3);
         assert_eq!(display_width("张"), 2);
         assert_eq!(display_width("张 春晖"), 2 + 1 + 2 + 2);
-        assert_eq!(display_width("iOS Development: 张 春晖"), "iOS Development: ".chars().count() + 7);
+        assert_eq!(
+            display_width("iOS Development: 张 春晖"),
+            "iOS Development: ".chars().count() + 7
+        );
     }
 
     #[test]
@@ -413,8 +427,16 @@ mod tests {
         let top = strip_ansi(lines[0]);
         let header = strip_ansi(lines[1]);
         let data = strip_ansi(lines[3]);
-        assert_eq!(display_width(&top), display_width(&header), "{top}\n{header}");
-        assert_eq!(display_width(&header), display_width(&data), "{header}\n{data}");
+        assert_eq!(
+            display_width(&top),
+            display_width(&header),
+            "{top}\n{header}"
+        );
+        assert_eq!(
+            display_width(&header),
+            display_width(&data),
+            "{header}\n{data}"
+        );
     }
 
     fn strip_ansi(text: &str) -> String {

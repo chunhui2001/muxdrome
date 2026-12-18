@@ -6,7 +6,8 @@
 use crate::devices;
 
 /// Certificate limit reached and the user refused (or cancelled) revoke.
-pub const CERT_LIMIT_REFUSED: &str = "certificate limit reached; existing certificates were not revoked \
+pub const CERT_LIMIT_REFUSED: &str =
+    "certificate limit reached; existing certificates were not revoked \
 (revoking would invalidate apps already signed with them)";
 
 /// Free Apple ID weekly App ID quota exhausted.
@@ -14,11 +15,13 @@ pub const APP_ID_QUOTA: &str = "Apple free-account App ID limit reached for this
 cannot create new App IDs until the weekly quota resets";
 
 /// Device pairing / trust missing.
-pub const NOT_PAIRED_OR_TRUSTED: &str = "device is not paired or not trusted; unlock the iPhone and tap Trust, \
+pub const NOT_PAIRED_OR_TRUSTED: &str =
+    "device is not paired or not trusted; unlock the iPhone and tap Trust, \
 or open Settings → General → VPN & Device Management";
 
 /// iOS rejected the install for entitlements / provisioning / signature scope.
-pub const INSTALL_REJECTED: &str = "install rejected by iOS (entitlements or provisioning out of free-signing scope); \
+pub const INSTALL_REJECTED: &str =
+    "install rejected by iOS (entitlements or provisioning out of free-signing scope); \
 check the app capabilities, not a generic install failure";
 
 /// IPA / zip / payload is unreadable.
@@ -195,7 +198,10 @@ mod tests {
     fn table_usbmuxd() {
         let message = classify_install_like("usbmuxd connection refused").unwrap();
         assert_eq!(message, USBMUXD_UNREACHABLE);
-        assert!(message.contains("cable") || message.contains("trust"), "{message}");
+        assert!(
+            message.contains("cable") || message.contains("trust"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -208,10 +214,9 @@ mod tests {
 
     #[test]
     fn table_cert_limit() {
-        let message = classify_sign_like(
-            "Developer error 7460: Maximum number of certificates reached",
-        )
-        .unwrap();
+        let message =
+            classify_sign_like("Developer error 7460: Maximum number of certificates reached")
+                .unwrap();
         assert_eq!(message, CERT_LIMIT_REFUSED);
         assert!(message.contains("not revoked"), "{message}");
         assert!(message.contains("invalidate"), "{message}");

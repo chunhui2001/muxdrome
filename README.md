@@ -34,14 +34,15 @@
 muxdrome/
 ├── Cargo.toml          # workspace
 ├── crates/
-│   └── cli/            # 命令行入口
+│   ├── core/           # 共享库：config / devices / login / sign / install / errors
+│   └── cli/            # 薄封装：clap → core；终端密码 / 2FA / 满证询问
 ├── third_party/
 │   └── isideload/      # vendored：登录 / 门户 / 重签 / 安装（可改源码）
 ├── docs/               # 背景与设计文档
 └── README.md
 ```
 
-后续可拆：`auth`、`portal`、`resign`、`device`、`refresh` 等 crate。
+后续可再拆 GUI 壳与可选 daemon；业务仍只进 `muxdrome-core`。
 
 ## 开发
 

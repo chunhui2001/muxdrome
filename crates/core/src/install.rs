@@ -6,6 +6,7 @@
 //! After a successful install the temporary signed bundle is deleted.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
@@ -23,6 +24,7 @@ use crate::config;
 use crate::credentials;
 use crate::devices;
 use crate::errors;
+use crate::interact::Interact;
 use crate::login;
 use crate::sign::{self, MACHINE_NAME, NOT_LOGGED_IN};
 use crate::vault::VaultStorage;
@@ -30,7 +32,14 @@ use crate::vault::VaultStorage;
 const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device Management \
 → trust the developer certificate, then open the app";
 
-pub async fn run(ipa: PathBuf) -> Result<()> {
+/// Result of `install`. A USB skip after a successful sign is still success (CLI exit 0).
+#[derive(Debug)]
+pub enum InstallOutcome {
+    Installed,
+    Skipped { reason: &'static str, kept: PathBuf },
+}
+
+pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
@@ -41,7 +50,7 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let email = login::choose_existing_account(&path, &cfg)?;
+    let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
     log::info!("using apple_id {email}");
 
     let password_key = credentials::password_key(&email);
@@ -64,7 +73,8 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     log::info!("anisette_provider {anisette_provider}");
     log::info!("using anisette_url {anisette_url}");
 
-    let mut account = match login::attempt_login(&email, &anisette_url, &password).await {
+    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
+    {
         Ok(account) => account,
         Err(err) if login::looks_like_password_rejection(&err) => {
             log::error!("{err}");
@@ -90,19 +100,21 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     let team_name = team.name.as_deref().unwrap_or("unnamed");
     log::info!("team {team_name} id {}", team.team_id);
 
-    let mut sideloader = SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(
-        session,
-        email.clone(),
-    )
-    .team_selection(TeamSelection::First)
-    .max_certs_behavior(MaxCertsBehavior::Prompt(sign::max_certs_prompt))
-    .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
-        ExtensionsBehavior::RegisterAll,
-    ))
-    .storage(Box::new(VaultStorage::muxdrome()))
-    .machine_name(MACHINE_NAME.to_string())
-    .delete_app_after_install(false)
-    .build();
+    let io_certs = io.clone();
+    let mut sideloader =
+        SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(session, email.clone())
+            .team_selection(TeamSelection::First)
+            .max_certs_behavior(MaxCertsBehavior::Prompt(move |certs| {
+                let io_certs = io_certs.clone();
+                async move { io_certs.max_certs(certs) }
+            }))
+            .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
+                ExtensionsBehavior::RegisterAll,
+            ))
+            .storage(Box::new(VaultStorage::muxdrome()))
+            .machine_name(MACHINE_NAME.to_string())
+            .delete_app_after_install(false)
+            .build();
 
     log::info!("signing {}", ipa.display());
     let (signed_temp, _special) = sideloader
@@ -124,8 +136,11 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
             // Sign succeeded; missing/ambiguous USB is a soft skip (exit 0), not a hard failure.
             let kept = keep_signed_in_work(&signed_temp)?;
             log::debug!("usb device select: {}", err.detail);
-            warn_install_skipped(err.message, &kept);
-            return Ok(());
+            io.warn_install_skipped(err.message, &kept);
+            return Ok(InstallOutcome::Skipped {
+                reason: err.message,
+                kept,
+            });
         }
     };
 
@@ -137,11 +152,7 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
             return Err(map_install_error(err));
         }
     };
-    log::info!(
-        "device name {} udid {}",
-        device_info.name,
-        device_info.udid
-    );
+    log::info!("device name {} udid {}", device_info.name, device_info.udid);
 
     log::info!("installing to USB device {}", device_info.udid);
     let install_result = install_app(&provider, &signed_temp, |_| {}).await;
@@ -155,31 +166,18 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
 
     log::info!("install complete");
     log::info!("{TRUST_HINT}");
-    Ok(())
+    Ok(InstallOutcome::Installed)
 }
 
 fn keep_signed_in_work(signed_temp: &std::path::Path) -> Result<PathBuf> {
     let work = config::work_dir()?;
-    std::fs::create_dir_all(&work).map_err(|err| {
-        anyhow!("failed to create work directory {}: {err}", work.display())
-    })?;
+    std::fs::create_dir_all(&work)
+        .map_err(|err| anyhow!("failed to create work directory {}: {err}", work.display()))?;
     let dest = sign::place_signed_app(signed_temp, &work)?;
     if signed_temp != dest {
         let _ = std::fs::remove_dir_all(signed_temp);
     }
     Ok(dest)
-}
-
-/// Soft-skip after a successful sign: yellow warning on stderr, process exit stays 0.
-fn warn_install_skipped(reason: &str, kept: &std::path::Path) {
-    const RESET: &str = "\x1b[0m";
-    const BOLD: &str = "\x1b[1m";
-    const YELLOW: &str = "\x1b[33m";
-    eprintln!("{YELLOW}{BOLD}⚠ {reason}{RESET}");
-    eprintln!("{YELLOW}⚠ signed app kept at {}{RESET}", kept.display());
-    eprintln!(
-        "{YELLOW}⚠ connect exactly one USB device and run install again, or use the signed app{RESET}"
-    );
 }
 
 fn map_install_error(err: impl std::fmt::Display) -> anyhow::Error {
@@ -204,7 +202,8 @@ mod tests {
 
     #[test]
     fn pairing_errors_point_to_trust() {
-        let message = classify_install_error("Failed to get device pairing file: UserDeniedPairing");
+        let message =
+            classify_install_error("Failed to get device pairing file: UserDeniedPairing");
         assert_eq!(message, NOT_PAIRED_OR_TRUSTED);
         assert!(!message.contains("UserDeniedPairing"), "{message}");
     }

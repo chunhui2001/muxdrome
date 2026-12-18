@@ -73,3 +73,4 @@
 | 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
 | 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |
 | 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `09-gui-tech-choice.md` |
+| 2026-12-18 | Phase 3 迭代 2：抽出 `muxdrome-core`；CLI 变薄，登录 / 签名仍只有一套实现 |

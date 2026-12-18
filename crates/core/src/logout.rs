@@ -4,7 +4,7 @@
 //! logout clears that email's password and cert key. Logging out all accounts
 //! also clears the shared Anisette state (`ani_state`).
 
-use std::io::{self, Write};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
@@ -12,52 +12,63 @@ use isideload::util::storage::SideloadingStorage;
 
 use crate::config::{self, Config};
 use crate::credentials;
-use crate::login::KEYCHAIN_SERVICE;
-use crate::vault::VaultStorage;
+use crate::interact::Interact;
+use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
-enum LogoutTarget {
+pub enum LogoutTarget {
     One(String),
     All,
 }
 
-pub fn run() -> Result<()> {
+pub fn run(io: Arc<dyn Interact>) -> Result<()> {
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let target = choose_logout_account(&cfg)?;
-    let storage = VaultStorage::muxdrome();
-    let mut removed = 0u32;
-
+    let target = choose_logout_account(&cfg, io.as_ref())?;
     match target {
-        LogoutTarget::One(email) => {
-            log::info!("logging out {email}");
-            removed += clear_account(&storage, &email)?;
-            log::info!("apple_id / accounts left unchanged in {}", path.display());
-        }
-        LogoutTarget::All => {
-            log::info!("logging out all accounts");
-            for email in &cfg.accounts {
-                removed += clear_account(&storage, email)?;
-            }
-            if let Some(current) = cfg.apple_id.as_deref() {
-                if !cfg.accounts.iter().any(|item| item == current) {
-                    removed += clear_account(&storage, current)?;
-                }
-            }
-            removed += delete_item(&storage, ANISETTE_STATE_KEY)?;
-            log::info!("apple_id / accounts left unchanged in {}", path.display());
+        LogoutTarget::One(email) => logout_one(&path, &email),
+        LogoutTarget::All => logout_all(&path, &cfg),
+    }
+}
+
+/// Clear one account's password and cert key. Config emails stay.
+pub fn logout_one(path: &std::path::Path, email: &str) -> Result<()> {
+    let storage = VaultStorage::muxdrome();
+    log::info!("logging out {email}");
+    let removed = clear_account(&storage, email)?;
+    log::info!("apple_id / accounts left unchanged in {}", path.display());
+    report_removed(removed);
+    Ok(())
+}
+
+/// Clear every known account and the shared Anisette state.
+pub fn logout_all(path: &std::path::Path, cfg: &Config) -> Result<()> {
+    let storage = VaultStorage::muxdrome();
+    log::info!("logging out all accounts");
+    let mut removed = 0u32;
+    for email in &cfg.accounts {
+        removed += clear_account(&storage, email)?;
+    }
+    if let Some(current) = cfg.apple_id.as_deref() {
+        if !cfg.accounts.iter().any(|item| item == current) {
+            removed += clear_account(&storage, current)?;
         }
     }
+    removed += delete_item(&storage, ANISETTE_STATE_KEY)?;
+    log::info!("apple_id / accounts left unchanged in {}", path.display());
+    report_removed(removed);
+    Ok(())
+}
 
+fn report_removed(removed: u32) {
     if removed == 0 {
         log::info!("nothing to clear in keychain service {KEYCHAIN_SERVICE}");
     } else {
         log::info!("logout cleared {removed} keychain item(s) from service {KEYCHAIN_SERVICE}");
     }
-    Ok(())
 }
 
-fn choose_logout_account(cfg: &Config) -> Result<LogoutTarget> {
+fn choose_logout_account(cfg: &Config, io: &dyn Interact) -> Result<LogoutTarget> {
     let current = cfg.apple_id.as_deref();
     let accounts = &cfg.accounts;
 
@@ -75,9 +86,9 @@ fn choose_logout_account(cfg: &Config) -> Result<LogoutTarget> {
         bail!("no accounts in config.toml; nothing to log out");
     }
 
-    eprintln!("Choose account to log out:");
+    io.say("Choose account to log out:");
     if current.is_some() {
-        eprintln!("  Enter  current account");
+        io.say("  Enter  current account");
     }
     for (index, email) in accounts.iter().enumerate() {
         let mark = if current == Some(email.as_str()) {
@@ -85,11 +96,11 @@ fn choose_logout_account(cfg: &Config) -> Result<LogoutTarget> {
         } else {
             ""
         };
-        eprintln!("  {}  {email}{mark}", index + 1);
+        io.say(&format!("  {}  {email}{mark}", index + 1));
     }
-    eprintln!("  a  all accounts (also clears shared Anisette state)");
+    io.say("  a  all accounts (also clears shared Anisette state)");
 
-    let entered = prompt_line("> ")?;
+    let entered = io.ask("> ")?;
     match entered.as_str() {
         "" => match current {
             Some(email) => Ok(LogoutTarget::One(email.to_string())),
@@ -114,7 +125,7 @@ fn choose_logout_account(cfg: &Config) -> Result<LogoutTarget> {
     }
 }
 
-fn clear_account(storage: &VaultStorage, email: &str) -> Result<u32> {
+pub fn clear_account(storage: &VaultStorage, email: &str) -> Result<u32> {
     let mut removed = 0u32;
     removed += delete_item(storage, &credentials::cert_key(email))?;
     if credentials::delete_password(email)? {
@@ -142,18 +153,10 @@ fn delete_item(storage: &VaultStorage, key: &str) -> Result<u32> {
             log::info!("no keychain item {KEYCHAIN_SERVICE}/{key}");
             Ok(0)
         }
-        Err(err) => Err(anyhow!("failed to delete keychain {KEYCHAIN_SERVICE}/{key}: {err}")),
+        Err(err) => Err(anyhow!(
+            "failed to delete keychain {KEYCHAIN_SERVICE}/{key}: {err}"
+        )),
     }
-}
-
-fn prompt_line(prompt: &str) -> Result<String> {
-    eprint!("{prompt}");
-    let _ = io::stderr().flush();
-    let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|err| anyhow!("failed to read input: {err}"))?;
-    Ok(line.trim().to_string())
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/core",
     "crates/cli",
     "third_party/isideload",
 ]
@@ -12,7 +13,7 @@ exclude = [
     "spikes/gui-gpui-kit",
     "spikes/gui-iced",
 ]
-default-members = ["crates/cli"]
+default-members = ["crates/cli", "crates/core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,7 +37,7 @@ rootcause = "0.13"
 rpassword = "7"
 # Match isideload: rustls-no-provider; process installs ring in main.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
-# isideload / reqwest use rustls-no-provider; install ring before any HTTPS.
+# isideload / reqwest use rustls-no-provider; install ring before any HTTPS (core::init_runtime).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

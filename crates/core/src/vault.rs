@@ -16,7 +16,8 @@ use isideload::util::storage::SideloadingStorage;
 use keyring::Entry;
 use rootcause::prelude::*;
 
-use crate::login::KEYCHAIN_SERVICE;
+/// Keychain service name shared by password, Anisette, and cert keys.
+pub const KEYCHAIN_SERVICE: &str = "muxdrome";
 
 /// Keychain account name for the consolidated JSON map.
 const VAULT_ACCOUNT: &str = "secrets";
@@ -199,7 +200,9 @@ impl VaultInner {
             Ok(()) => removed = true,
             Err(keyring::Error::NoEntry) => {}
             Err(err) => {
-                return Err(report!("failed to delete legacy keychain item {key}: {err}"));
+                return Err(report!(
+                    "failed to delete legacy keychain item {key}: {err}"
+                ));
             }
         }
         Ok(removed)
@@ -237,7 +240,10 @@ mod tests {
     #[test]
     fn parse_vault_json_reads_map() {
         let map = parse_vault_json(r#"{"password:a@b.c":"secret","ani_state":"abc"}"#);
-        assert_eq!(map.get("password:a@b.c").map(String::as_str), Some("secret"));
+        assert_eq!(
+            map.get("password:a@b.c").map(String::as_str),
+            Some("secret")
+        );
         assert_eq!(map.get("ani_state").map(String::as_str), Some("abc"));
     }
 

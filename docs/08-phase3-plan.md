@@ -113,12 +113,14 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 本迭代 **不改** 用户可见 CLI 行为，不新增正式 GUI。可与迭代 1 部分并行，但正式 `crates/gui` 须等迭代 1 结论 + 本迭代 core API 稳定后再开。
 
+状态：已完成（2026-12-18，本机核对）。
+
 ### 验收清单
 
-- [ ] `make build` / `cargo test -p muxdrome-cli`（及 core 单测）通过。
-- [ ] 现有 CLI 子命令（`doctor` / `devices` / `login` / `logout` / `certs` / `sign` / `install`）行为与迁库前一致（抽查：无 USB 时 `install` 仍签名后黄字跳过）。
-- [ ] GUI / 其它 crate 尚未出现第二套登录或签名实现。
-- [ ] 仓库仍无真实密钥材料。
+- [x] `make build` / `cargo test -p muxdrome-cli`（及 core 单测）通过。
+- [x] 现有 CLI 子命令（`doctor` / `devices` / `login` / `logout` / `certs` / `sign` / `install`）行为与迁库前一致（抽查：无 USB 时 `install` 仍签名后黄字跳过）。
+- [x] GUI / 其它 crate 尚未出现第二套登录或签名实现。
+- [x] 仓库仍无真实密钥材料。
 
 ### 验收指南
 

@@ -179,7 +179,7 @@ SPIKE_OK gpui-kit async_done_ms=1140
 | 实现栈 | **gpui-kit**（版本随 crates.io 锁定；迭代 3 起钉在 `crates/gui`）。默认组件层 + assets；底层 gpui 0.3 |
 | 构建环境 | 完整 Xcode + Metal Toolchain；rustc **1.100+**。见 [10-gpui-build-env.md](10-gpui-build-env.md) |
 | 工具链 | 迭代 3 起根目录 `rust-toolchain.toml` 与文档最低版本钉 **1.100.1**，CLI 与 GUI 共用 |
-| Crate 布局 | 新增 `crates/gui`（包名建议 `muxdrome-gui`）；**只**依赖即将抽出的 `muxdrome-core` + UI；禁止第二套登录/签名 |
+| Crate 布局 | 新增 `crates/gui`（包名建议 `muxdrome-gui`）；**只**依赖已抽出的 `muxdrome-core` + UI；禁止第二套登录/签名 |
 | Workspace | `Cargo.toml` members 增加 `crates/gui`；**不**把 `spikes/*` 收进 workspace |
 | Makefile | `make build-gui` → `cargo build -p muxdrome-gui`；`make run-gui` → `cargo run -p muxdrome-gui`（可加 `ARGS`） |
 | Spike | `spikes/gui-*` 仅作对照；正式功能不从 spike 拷业务代码 |

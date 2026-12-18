@@ -1,20 +1,15 @@
 //! CLI entry. See docs/07-phase1-plan.md.
 
-mod certs;
-mod config;
-mod credentials;
-mod devices;
-mod errors;
-mod install;
+mod interact;
 mod logging;
-mod login;
-mod logout;
-mod sign;
-mod vault;
 
-use anyhow::{anyhow, bail, Result};
-use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use interact::Terminal;
+use muxdrome_core::Interact;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -55,93 +50,17 @@ enum Commands {
 async fn main() -> Result<()> {
     logging::init();
     // Before clap, so a bad init fails every command the same way.
-    init_runtime()?;
+    muxdrome_core::init_runtime()?;
 
+    let io: Arc<dyn Interact> = Arc::new(Terminal);
     let cli = Cli::parse();
     match cli.command {
-        Commands::Doctor => doctor().await,
-        Commands::Devices => report_devices().await,
-        Commands::Login => login::run().await,
-        Commands::Logout => logout::run(),
-        Commands::Sign { ipa } => sign::run(ipa).await,
-        Commands::Certs => certs::run().await,
-        Commands::Install { ipa } => install::run(ipa).await,
-    }
-}
-
-fn init_runtime() -> Result<()> {
-    // reqwest is built with rustls-no-provider; HTTPS (login / Anisette) needs this first.
-    // Prefer ring to match isideload; aws-lc is intentionally not pulled in here.
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    provider
-        .install_default()
-        .map_err(|_| anyhow!("failed to install rustls crypto provider"))?;
-    isideload::init().map_err(|err| anyhow!("isideload init failed: {err}"))
-}
-
-/// Init + config + a short status block: usbmuxd, keychain session, USB count.
-async fn doctor() -> Result<()> {
-    log::info!("isideload init ok");
-    log::info!("isideload version {}", env!("MUXDROME_ISIDELOAD_VERSION"));
-    log::info!("idevice version {}", env!("MUXDROME_IDEVICE_VERSION"));
-    let cfg = config::doctor_report()?;
-    doctor_session_summary(&cfg);
-    doctor_device_summary().await;
-    Ok(())
-}
-
-fn doctor_session_summary(cfg: &config::Config) {
-    let Some(email) = cfg.apple_id.as_deref() else {
-        log::info!("keychain session none (no apple_id)");
-        return;
-    };
-    match credentials::load_password(email) {
-        Ok(Some(_)) => log::info!("keychain session present for {email}"),
-        Ok(None) => log::info!("keychain session missing for {email}"),
-        Err(err) => log::info!("keychain session unknown for {email}: {err}"),
-    }
-}
-
-async fn doctor_device_summary() {
-    match devices::list().await {
-        Ok(listed) => {
-            let usb = listed
-                .iter()
-                .filter(|device| device.connection == "USB")
-                .count();
-            log::info!("usbmuxd reachable");
-            log::info!("devices total {} usb {}", listed.len(), usb);
-        }
-        Err(err) => {
-            log::info!("usbmuxd unreachable");
-            log::info!("devices total 0 usb 0");
-            log::debug!("usbmuxd: {}", err.detail);
-        }
-    }
-}
-
-async fn report_devices() -> Result<()> {
-    match devices::list().await {
-        Ok(devices) if devices.is_empty() => {
-            log::info!("no devices connected");
-            Ok(())
-        }
-        Ok(devices) => {
-            for device in devices {
-                log::info!(
-                    "udid {} connection {} usbmuxd {}",
-                    device.udid,
-                    device.connection,
-                    device.device_id
-                );
-            }
-            Ok(())
-        }
-        Err(err) => {
-            log::error!("{}", err.message);
-            log::debug!("usbmuxd: {}", err.detail);
-            bail!("{}", err.message);
-        }
+        Commands::Doctor => muxdrome_core::doctor().await,
+        Commands::Devices => muxdrome_core::devices().await,
+        Commands::Login => muxdrome_core::login(io).await,
+        Commands::Logout => muxdrome_core::logout(io),
+        Commands::Sign { ipa } => muxdrome_core::sign(ipa, io).await,
+        Commands::Certs => muxdrome_core::certs(io).await,
+        Commands::Install { ipa } => muxdrome_core::install(ipa, io).await.map(|_| ()),
     }
 }

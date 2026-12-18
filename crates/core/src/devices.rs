@@ -1,12 +1,12 @@
 //! List devices visible to the local usbmuxd daemon.
 
+use anyhow::{bail, Result};
 use idevice::provider::UsbmuxdProvider;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 
 pub const UNREACHABLE: &str =
     "usbmuxd is not reachable. Check the cable and that the iPhone trusts this computer.";
-pub const NO_USB: &str =
-    "no USB device connected; connect exactly one iPhone or iPad over USB";
+pub const NO_USB: &str = "no USB device connected; connect exactly one iPhone or iPad over USB";
 pub const MANY_USB: &str =
     "multiple USB devices connected; disconnect extras so exactly one remains";
 
@@ -30,6 +30,32 @@ impl std::fmt::Display for DeviceError {
 }
 
 impl std::error::Error for DeviceError {}
+
+/// Print the same `devices` lines the CLI has always logged.
+pub async fn report() -> Result<()> {
+    match list().await {
+        Ok(devices) if devices.is_empty() => {
+            log::info!("no devices connected");
+            Ok(())
+        }
+        Ok(devices) => {
+            for device in devices {
+                log::info!(
+                    "udid {} connection {} usbmuxd {}",
+                    device.udid,
+                    device.connection,
+                    device.device_id
+                );
+            }
+            Ok(())
+        }
+        Err(err) => {
+            log::error!("{}", err.message);
+            log::debug!("usbmuxd: {}", err.detail);
+            bail!("{}", err.message);
+        }
+    }
+}
 
 pub async fn list() -> Result<Vec<ListedDevice>, DeviceError> {
     let devices = list_raw().await?;

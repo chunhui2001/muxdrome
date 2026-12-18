@@ -1,30 +1,31 @@
 //! Resign an IPA with the logged-in Apple ID. Does not talk to a device.
 
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
+use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
 };
 use isideload::sideload::{SideloaderBuilder, TeamSelection};
-use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::util::callbacks::ExtensionsBehaviorCallbackBox;
 use rootcause::prelude::*;
 
 use crate::config;
 use crate::credentials;
 use crate::errors::{self, CERT_LIMIT_REFUSED};
+use crate::interact::Interact;
 use crate::login;
 use crate::vault::VaultStorage;
 
 pub(crate) const NOT_LOGGED_IN: &str = "not logged in; run muxdrome login first";
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
-pub async fn run(ipa: PathBuf) -> Result<()> {
+pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
@@ -35,7 +36,7 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let email = login::choose_existing_account(&path, &cfg)?;
+    let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
     log::info!("using apple_id {email}");
 
     // One keychain vault read (plus one-time legacy migration) for password,
@@ -60,7 +61,8 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
     log::info!("anisette_provider {anisette_provider}");
     log::info!("using anisette_url {anisette_url}");
 
-    let mut account = match login::attempt_login(&email, &anisette_url, &password).await {
+    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
+    {
         Ok(account) => account,
         Err(err) if login::looks_like_password_rejection(&err) => {
             log::error!("{err}");
@@ -79,23 +81,24 @@ pub async fn run(ipa: PathBuf) -> Result<()> {
         .map_err(map_sign_error)?;
 
     let work = config::work_dir()?;
-    std::fs::create_dir_all(&work).map_err(|err| {
-        anyhow!("failed to create work directory {}: {err}", work.display())
-    })?;
+    std::fs::create_dir_all(&work)
+        .map_err(|err| anyhow!("failed to create work directory {}: {err}", work.display()))?;
     log::info!("work directory {}", work.display());
 
-    let mut sideloader = SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(
-        session,
-        email.clone(),
-    )
-    .team_selection(TeamSelection::First)
-    .max_certs_behavior(MaxCertsBehavior::Prompt(max_certs_prompt))
-    .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
-        ExtensionsBehavior::RegisterAll,
-    ))
-    .storage(Box::new(VaultStorage::muxdrome()))
-    .machine_name(MACHINE_NAME.to_string())
-    .build();
+    let io_certs = io.clone();
+    let mut sideloader =
+        SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(session, email.clone())
+            .team_selection(TeamSelection::First)
+            .max_certs_behavior(MaxCertsBehavior::Prompt(move |certs| {
+                let io_certs = io_certs.clone();
+                async move { io_certs.max_certs(certs) }
+            }))
+            .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
+                ExtensionsBehavior::RegisterAll,
+            ))
+            .storage(Box::new(VaultStorage::muxdrome()))
+            .machine_name(MACHINE_NAME.to_string())
+            .build();
 
     log::info!("signing {}", ipa.display());
     let (signed_temp, _special) = sideloader
@@ -283,7 +286,9 @@ fn display_width(text: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(text)
 }
 
-pub(crate) async fn max_certs_prompt(
+/// Terminal / GUI max-certs prompt body. Front-ends call this from [`Interact::max_certs`].
+pub fn max_certs_prompt(
+    io: &dyn Interact,
     certs: Vec<DevelopmentCertificate>,
 ) -> Result<Option<Vec<String>>, Report> {
     log::error!("development certificate limit reached");
@@ -294,17 +299,17 @@ pub(crate) async fn max_certs_prompt(
     }
     log::info!("revoking a certificate makes apps already signed with it stop working");
 
-    eprint!("Revoke a certificate? [y/N] ");
-    let _ = io::stderr().flush();
-    let answer = read_line()?;
+    let answer = io
+        .ask("Revoke a certificate? [y/N] ")
+        .map_err(|_| report!("failed to read input"))?;
     if !wants_revoke(&answer) {
         log::error!("{CERT_LIMIT_REFUSED}");
         return Ok(None);
     }
 
-    eprint!("Certificate numbers to revoke (comma-separated), or Enter to cancel: ");
-    let _ = io::stderr().flush();
-    let selection = read_line()?;
+    let selection = io
+        .ask("Certificate numbers to revoke (comma-separated), or Enter to cancel: ")
+        .map_err(|_| report!("failed to read input"))?;
     match serials_for_selection(&selection, &certs) {
         Some(serials) if !serials.is_empty() => {
             log::info!("revoking {} certificate(s)", serials.len());
@@ -317,18 +322,12 @@ pub(crate) async fn max_certs_prompt(
     }
 }
 
-fn wants_revoke(answer: &str) -> bool {
-    matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    )
+pub fn wants_revoke(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 /// Parse `1,3`-style indexes into certificate serial numbers. Empty / invalid → None.
-fn serials_for_selection(
-    input: &str,
-    certs: &[DevelopmentCertificate],
-) -> Option<Vec<String>> {
+pub fn serials_for_selection(input: &str, certs: &[DevelopmentCertificate]) -> Option<Vec<String>> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return None;
@@ -354,20 +353,21 @@ fn serials_for_selection(
     }
 }
 
-pub(crate) fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBuf> {
-    let name = signed_temp
-        .file_name()
-        .ok_or_else(|| anyhow!("signed app path has no file name: {}", signed_temp.display()))?;
+pub fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBuf> {
+    let name = signed_temp.file_name().ok_or_else(|| {
+        anyhow!(
+            "signed app path has no file name: {}",
+            signed_temp.display()
+        )
+    })?;
     let dest = work.join(name);
     if dest.exists() {
         if dest.is_dir() {
-            std::fs::remove_dir_all(&dest).map_err(|err| {
-                anyhow!("failed to replace {}: {err}", dest.display())
-            })?;
+            std::fs::remove_dir_all(&dest)
+                .map_err(|err| anyhow!("failed to replace {}: {err}", dest.display()))?;
         } else {
-            std::fs::remove_file(&dest).map_err(|err| {
-                anyhow!("failed to replace {}: {err}", dest.display())
-            })?;
+            std::fs::remove_file(&dest)
+                .map_err(|err| anyhow!("failed to replace {}: {err}", dest.display()))?;
         }
     }
     copy_dir_recursive(signed_temp, &dest)?;
@@ -377,8 +377,8 @@ pub(crate) fn place_signed_app(signed_temp: &Path, work: &Path) -> Result<PathBu
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)
         .map_err(|err| anyhow!("failed to create {}: {err}", dst.display()))?;
-    for entry in std::fs::read_dir(src)
-        .map_err(|err| anyhow!("failed to read {}: {err}", src.display()))?
+    for entry in
+        std::fs::read_dir(src).map_err(|err| anyhow!("failed to read {}: {err}", src.display()))?
     {
         let entry = entry.map_err(|err| anyhow!("failed to read {}: {err}", src.display()))?;
         let from = entry.path();
@@ -404,19 +404,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_line() -> Result<String, Report> {
-    let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|_| report!("failed to read input"))?;
-    Ok(line.trim().to_string())
-}
-
-pub(crate) fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
+pub fn map_sign_error(err: impl std::fmt::Display) -> anyhow::Error {
     errors::map_classified(err, classify_sign_error, "sign detail")
 }
 
-pub(crate) fn classify_sign_error(text: &str) -> String {
+pub fn classify_sign_error(text: &str) -> String {
     errors::classify_sign_like(text).unwrap_or_else(|| "signing failed".to_string())
 }
 
@@ -467,7 +459,8 @@ mod tests {
 
     #[test]
     fn cert_limit_message_mentions_invalidate() {
-        let message = classify_sign_error("Developer error 7460: Maximum number of certificates reached");
+        let message =
+            classify_sign_error("Developer error 7460: Maximum number of certificates reached");
         assert_eq!(message, CERT_LIMIT_REFUSED);
         assert!(message.contains("not revoked"), "{message}");
         assert!(message.contains("invalidate"), "{message}");
@@ -475,7 +468,8 @@ mod tests {
 
     #[test]
     fn invalid_archive_is_labeled() {
-        let message = classify_sign_error("Failed to open application archive: invalid Zip archive");
+        let message =
+            classify_sign_error("Failed to open application archive: invalid Zip archive");
         assert_eq!(message, errors::INVALID_IPA);
     }
 
@@ -500,10 +494,7 @@ Signed Time=Dec 17, 2026 at 10:55:53
 TeamIdentifier=Y2N8B86PXV
 ";
         let summary = CodesignSummary::parse(text);
-        assert_eq!(
-            summary.identifier.as_deref(),
-            Some("com.example.app.TEAM")
-        );
+        assert_eq!(summary.identifier.as_deref(), Some("com.example.app.TEAM"));
         assert_eq!(summary.team.as_deref(), Some("Y2N8B86PXV"));
         assert_eq!(
             summary.authority.as_deref(),
@@ -532,7 +523,10 @@ TeamIdentifier=Y2N8B86PXV
         };
         let table = render_ansi_table(&[("field", "value")], &summary.rows());
         assert!(table.contains("authority"), "{table}");
-        assert!(table.contains("iPhone Developer: dev@example.com (ABCD)"), "{table}");
+        assert!(
+            table.contains("iPhone Developer: dev@example.com (ABCD)"),
+            "{table}"
+        );
         assert!(table.contains('┌'), "{table}");
         assert!(table.contains('\x1b'), "{table}");
     }

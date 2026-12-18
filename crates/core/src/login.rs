@@ -1,21 +1,18 @@
-//! Apple ID login with terminal 2FA. Does not sign or install.
+//! Apple ID login with injectable 2FA. Does not sign or install.
 
-use std::io::{self, Write};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::RemoteV3AnisetteProvider;
-use isideload::auth::apple_account::{
-    AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
-};
+use isideload::auth::apple_account::AppleAccount;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::{DeveloperTeam, TeamsApi};
-use rootcause::Report;
 
 use crate::config;
-use crate::vault::VaultStorage;
+use crate::interact::Interact;
+use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
-pub const KEYCHAIN_SERVICE: &str = "muxdrome";
 const MISSING_ANISETTE_URL: &str =
     "anisette_url is not set in config.toml; login refused before contacting Apple";
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -29,11 +26,11 @@ const SUGGESTED_ANISETTE_URLS: &[&str] = &[
     "https://new.ani.sidestore.io",
 ];
 
-pub async fn run() -> Result<()> {
+pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
     let (path, config) = config::load()?;
     log::info!("config path {}", path.display());
 
-    let email = resolve_apple_id(&path, &config)?;
+    let email = resolve_apple_id(&path, &config, io.as_ref())?;
     log::info!("using apple_id {email}");
 
     // isideload does not persist Apple sessions; reuse keychain password instead.
@@ -41,14 +38,19 @@ pub async fn run() -> Result<()> {
     // Config key is still `anisette`; log the clearer name used in docs.
     let anisette_provider = config.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {anisette_provider}");
-    let anisette_url =
-        resolve_anisette_url_for_login(&path, config.anisette_url, used_keychain_password).await?;
+    let anisette_url = resolve_anisette_url_for_login(
+        &path,
+        config.anisette_url,
+        used_keychain_password,
+        io.as_ref(),
+    )
+    .await?;
     log::info!("using anisette_url {anisette_url}");
 
-    let mut password = crate::credentials::resolve_password(&email)?;
+    let mut password = crate::credentials::resolve_password(&email, io.as_ref())?;
 
     let mut account = loop {
-        match attempt_login(&email, &anisette_url, &password).await {
+        match attempt_login(&email, &anisette_url, &password, io.clone()).await {
             Ok(account) => break account,
             Err(err) if looks_like_password_rejection(&err) => {
                 log::error!("{err}");
@@ -59,7 +61,7 @@ pub async fn run() -> Result<()> {
                 } else {
                     log::info!("password rejected; enter again (empty to cancel)");
                 }
-                password = crate::credentials::prompt_password(&email)?;
+                password = io.prompt_password(&email)?;
             }
             Err(err) => {
                 log::error!("{err}");
@@ -88,10 +90,11 @@ pub async fn run() -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn attempt_login(
+pub async fn attempt_login(
     email: &str,
     anisette_url: &str,
     password: &str,
+    io: Arc<dyn Interact>,
 ) -> Result<AppleAccount, String> {
     let provider = RemoteV3AnisetteProvider::new(
         anisette_url,
@@ -106,7 +109,10 @@ pub(crate) async fn attempt_login(
 
     AppleAccount::builder(email)
         .anisette_provider(provider)
-        .login(password, two_factor_prompt)
+        .login(password, move |params| {
+            let io = io.clone();
+            async move { io.two_factor(params) }
+        })
         .await
         .map_err(|err| {
             let detail = err.to_string();
@@ -115,18 +121,22 @@ pub(crate) async fn attempt_login(
         })
 }
 
-pub(crate) fn looks_like_password_rejection(message: &str) -> bool {
+pub fn looks_like_password_rejection(message: &str) -> bool {
     crate::errors::looks_like_password_rejection(message)
 }
 
-fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<String> {
+fn resolve_apple_id(
+    path: &std::path::Path,
+    cfg: &config::Config,
+    io: &dyn Interact,
+) -> Result<String> {
     let current = cfg.apple_id.clone();
     let accounts = &cfg.accounts;
 
     log_account_list(current.as_deref(), accounts);
 
     if accounts.is_empty() && current.is_none() {
-        let entered = prompt_line("Apple ID email: ")?;
+        let entered = io.ask("Apple ID email: ")?;
         if entered.is_empty() {
             bail!("Apple ID email is empty");
         }
@@ -135,9 +145,9 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
         return Ok(entered);
     }
 
-    eprintln!("Choose Apple ID:");
+    io.say("Choose Apple ID:");
     if current.is_some() {
-        eprintln!("  Enter  keep current");
+        io.say("  Enter  keep current");
     }
     for (index, email) in accounts.iter().enumerate() {
         let mark = if current.as_deref() == Some(email.as_str()) {
@@ -145,11 +155,11 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
         } else {
             ""
         };
-        eprintln!("  {}  {email}{mark}", index + 1);
+        io.say(&format!("  {}  {email}{mark}", index + 1));
     }
-    eprintln!("  Or type a new email");
+    io.say("  Or type a new email");
 
-    let entered = prompt_line("> ")?;
+    let entered = io.ask("> ")?;
     let chosen = match entered.as_str() {
         "" => match current.as_deref() {
             Some(email) => email.to_string(),
@@ -171,9 +181,7 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
         bail!("Apple ID email is empty");
     }
 
-    if current.as_deref() != Some(chosen.as_str())
-        || !accounts.iter().any(|item| item == &chosen)
-    {
+    if current.as_deref() != Some(chosen.as_str()) || !accounts.iter().any(|item| item == &chosen) {
         config::set_current_account(path, &chosen)?;
         log::info!("updated accounts in {}", path.display());
     }
@@ -182,11 +190,12 @@ fn resolve_apple_id(path: &std::path::Path, cfg: &config::Config) -> Result<Stri
 
 /// Pick a configured account for `certs` / `sign`. Does not accept new emails.
 ///
-/// Multiple accounts → terminal menu (Enter keeps current). One account → use it.
+/// Multiple accounts → menu (Enter keeps current). One account → use it.
 /// Switching updates `apple_id` / `accounts` like `login`.
-pub(crate) fn choose_existing_account(
+pub fn choose_existing_account(
     path: &std::path::Path,
     cfg: &config::Config,
+    io: &dyn Interact,
 ) -> Result<String> {
     let current = cfg.apple_id.as_deref().filter(|value| !value.is_empty());
     let accounts = known_accounts(current, &cfg.accounts);
@@ -199,9 +208,9 @@ pub(crate) fn choose_existing_account(
     let chosen = if accounts.len() == 1 {
         accounts[0].clone()
     } else {
-        eprintln!("Choose Apple ID:");
+        io.say("Choose Apple ID:");
         if current.is_some() {
-            eprintln!("  Enter  keep current");
+            io.say("  Enter  keep current");
         }
         for (index, email) in accounts.iter().enumerate() {
             let mark = if current == Some(email.as_str()) {
@@ -209,10 +218,10 @@ pub(crate) fn choose_existing_account(
             } else {
                 ""
             };
-            eprintln!("  {}  {email}{mark}", index + 1);
+            io.say(&format!("  {}  {email}{mark}", index + 1));
         }
 
-        let entered = prompt_line("> ")?;
+        let entered = io.ask("> ")?;
         match parse_existing_account_choice(&entered, current, &accounts) {
             Some(email) => email,
             None if entered.is_empty() => bail!("no current apple_id; pick a listed number"),
@@ -282,6 +291,7 @@ async fn resolve_anisette_url_for_login(
     path: &std::path::Path,
     configured: Option<String>,
     skip_menu_if_configured: bool,
+    io: &dyn Interact,
 ) -> Result<String> {
     match configured.as_deref() {
         Some(current) => log::info!("anisette_url {current}"),
@@ -305,15 +315,16 @@ async fn resolve_anisette_url_for_login(
         }
     }
 
-    resolve_anisette_url(path, configured).await
+    resolve_anisette_url(path, configured, io).await
 }
 
 async fn resolve_anisette_url(
     path: &std::path::Path,
     configured: Option<String>,
+    io: &dyn Interact,
 ) -> Result<String> {
     loop {
-        let chosen = prompt_anisette_url_choice(configured.as_deref())?;
+        let chosen = prompt_anisette_url_choice(configured.as_deref(), io)?;
         match probe_anisette_url(&chosen).await {
             Ok(()) => {
                 if configured.as_deref() != Some(chosen.as_str()) {
@@ -327,16 +338,16 @@ async fn resolve_anisette_url(
             }
             Err(err) => {
                 log::error!("{err}");
-                eprintln!("Choose another anisette_url.");
+                io.say("Choose another anisette_url.");
             }
         }
     }
 }
 
-fn prompt_anisette_url_choice(configured: Option<&str>) -> Result<String> {
-    eprintln!("Choose anisette_url:");
+fn prompt_anisette_url_choice(configured: Option<&str>, io: &dyn Interact) -> Result<String> {
+    io.say("Choose anisette_url:");
     if configured.is_some() {
-        eprintln!("  Enter  keep current");
+        io.say("  Enter  keep current");
     }
     for (index, url) in SUGGESTED_ANISETTE_URLS.iter().enumerate() {
         let mark = if configured == Some(*url) {
@@ -344,11 +355,11 @@ fn prompt_anisette_url_choice(configured: Option<&str>) -> Result<String> {
         } else {
             ""
         };
-        eprintln!("  {}  {url}{mark}", index + 1);
+        io.say(&format!("  {}  {url}{mark}", index + 1));
     }
-    eprintln!("  Or type a full https:// URL");
+    io.say("  Or type a full https:// URL");
 
-    let entered = prompt_line("> ")?;
+    let entered = io.ask("> ")?;
     match entered.as_str() {
         "" => match configured {
             Some(current) => Ok(current.to_string()),
@@ -399,17 +410,20 @@ async fn probe_anisette_url(base: &str) -> Result<()> {
         .build()
         .map_err(|err| anyhow!("failed to build HTTP client: {err}"))?;
 
-    let response = client.get(&probe).send().await.map_err(|err| {
-        anyhow!("anisette_url is unreachable ({probe}): {err}")
-    })?;
+    let response = client
+        .get(&probe)
+        .send()
+        .await
+        .map_err(|err| anyhow!("anisette_url is unreachable ({probe}): {err}"))?;
     let status = response.status();
     if !status.is_success() {
         bail!("anisette_url returned HTTP {status} for {probe}");
     }
 
-    let body: serde_json::Value = response.json().await.map_err(|err| {
-        anyhow!("anisette_url did not return JSON from {probe}: {err}")
-    })?;
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|err| anyhow!("anisette_url did not return JSON from {probe}: {err}"))?;
     if body.get("client_info").and_then(|v| v.as_str()).is_none() {
         bail!("anisette_url JSON from {probe} is missing client_info");
     }
@@ -423,31 +437,33 @@ fn log_team(team: &DeveloperTeam) {
     log::info!("team {name} id {}", team.team_id);
 }
 
-async fn two_factor_prompt(
-    params: TwoFactorCallbackParams,
-) -> Result<TwoFactorCallbackResponse, Report> {
+/// Terminal / GUI 2FA prompt body. Front-ends call this from [`Interact::two_factor`].
+pub fn two_factor_prompt(
+    io: &dyn Interact,
+    params: isideload::auth::apple_account::TwoFactorCallbackParams,
+) -> Result<isideload::auth::apple_account::TwoFactorCallbackResponse, rootcause::Report> {
+    use isideload::auth::apple_account::TwoFactorCallbackResponse;
+
     if let Some(err) = params.last_error.as_deref() {
         log::error!("verification code incorrect");
         log::debug!("2FA rejection detail: {err}");
-        prompt_2fa_options(&params);
-        eprint!("{}", two_factor_input_prompt(&params));
+        prompt_2fa_options(io, &params);
+        // ask() both prints and reads; keep the same prompt strings as before.
     } else if params.unknown {
         log::error!("verification code incorrect; choose another 2FA method");
-        prompt_2fa_options(&params);
-        eprint!("{}", two_factor_input_prompt(&params));
+        prompt_2fa_options(io, &params);
     } else {
         log::info!("{}", two_factor_wait_message(&params));
-        prompt_2fa_options(&params);
-        eprint!("{}", two_factor_input_prompt(&params));
+        prompt_2fa_options(io, &params);
     }
-    let _ = io::stderr().flush();
 
-    let mut line = String::new();
-    if io::stdin().read_line(&mut line).is_err() {
-        log::error!("failed to read 2FA input; run muxdrome login again");
-        return Ok(TwoFactorCallbackResponse::Abort);
-    }
-    let trimmed = line.trim();
+    let trimmed = match io.ask(two_factor_input_prompt(&params)) {
+        Ok(value) => value,
+        Err(_) => {
+            log::error!("failed to read 2FA input; run muxdrome login again");
+            return Ok(TwoFactorCallbackResponse::Abort);
+        }
+    };
     if trimmed.is_empty() {
         log::error!("no 2FA input entered; run muxdrome login again");
         return Ok(TwoFactorCallbackResponse::Abort);
@@ -466,10 +482,12 @@ async fn two_factor_prompt(
             return Ok(TwoFactorCallbackResponse::SendSms(id));
         }
     }
-    Ok(TwoFactorCallbackResponse::SubmitCode(trimmed.to_string()))
+    Ok(TwoFactorCallbackResponse::SubmitCode(trimmed))
 }
 
-fn two_factor_wait_message(params: &TwoFactorCallbackParams) -> String {
+fn two_factor_wait_message(
+    params: &isideload::auth::apple_account::TwoFactorCallbackParams,
+) -> String {
     if params.sms {
         let number = params
             .selected_number_id
@@ -487,7 +505,9 @@ fn two_factor_wait_message(params: &TwoFactorCallbackParams) -> String {
     }
 }
 
-fn two_factor_input_prompt(params: &TwoFactorCallbackParams) -> &'static str {
+fn two_factor_input_prompt(
+    params: &isideload::auth::apple_account::TwoFactorCallbackParams,
+) -> &'static str {
     if params.unknown {
         "6-digit code, or command (d / pN): "
     } else if params.sms {
@@ -497,34 +517,30 @@ fn two_factor_input_prompt(params: &TwoFactorCallbackParams) -> &'static str {
     }
 }
 
-fn prompt_2fa_options(params: &TwoFactorCallbackParams) {
-    eprintln!("Commands (not the code itself):");
+fn prompt_2fa_options(
+    io: &dyn Interact,
+    params: &isideload::auth::apple_account::TwoFactorCallbackParams,
+) {
+    io.say("Commands (not the code itself):");
     if !params.numbers.is_empty() {
-        eprintln!("  pN  send SMS instead, e.g. p1 →");
+        io.say("  pN  send SMS instead, e.g. p1 →");
         for number in &params.numbers {
-            eprintln!("      p{} {}", number.id, number.number_with_dial_code);
+            io.say(&format!(
+                "      p{} {}",
+                number.id, number.number_with_dial_code
+            ));
         }
     }
     if params.sms || params.unknown {
-        eprintln!("  d   send to trusted Apple devices instead");
+        io.say("  d   send to trusted Apple devices instead");
     }
     if !params.unknown {
         if params.sms {
-            eprintln!("  r   resend the SMS to the same number");
+            io.say("  r   resend the SMS to the same number");
         } else {
-            eprintln!("  r   resend to trusted Apple devices");
+            io.say("  r   resend to trusted Apple devices");
         }
     }
-}
-
-fn prompt_line(prompt: &str) -> Result<String> {
-    eprint!("{prompt}");
-    let _ = io::stderr().flush();
-    let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|err| anyhow!("failed to read input: {err}"))?;
-    Ok(line.trim().to_string())
 }
 
 fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
@@ -640,9 +656,8 @@ mod tests {
 
     #[test]
     fn auth_errors_are_labeled_as_password_problems() {
-        let message = classify_login_error(
-            "Auth error -20101: Your Apple ID or password is incorrect",
-        );
+        let message =
+            classify_login_error("Auth error -20101: Your Apple ID or password is incorrect");
         assert!(message.contains("password"), "{message}");
         assert!(message.contains("incorrect"), "{message}");
         assert!(!message.contains("secret-value"), "{message}");
@@ -656,7 +671,10 @@ GrandSlam error during initial login request
  ● Auth error -1: Error while SRP initial authentication : Unexpected response from IDMS Server
 ";
         let message = classify_login_error(report);
-        assert!(message.starts_with("Apple ID password or account rejected:"), "{message}");
+        assert!(
+            message.starts_with("Apple ID password or account rejected:"),
+            "{message}"
+        );
         assert!(
             message.contains("Unexpected response from IDMS Server"),
             "{message}"
@@ -667,10 +685,7 @@ GrandSlam error during initial login request
 
     #[test]
     fn known_accounts_puts_current_first_without_dupes() {
-        let accounts = known_accounts(
-            Some("a@ex.com"),
-            &["b@ex.com".into(), "a@ex.com".into()],
-        );
+        let accounts = known_accounts(Some("a@ex.com"), &["b@ex.com".into(), "a@ex.com".into()]);
         assert_eq!(accounts, vec!["a@ex.com", "b@ex.com"]);
     }
 

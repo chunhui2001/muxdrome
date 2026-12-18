@@ -41,7 +41,7 @@ IPA (unsigned / foreign-signed)
 | `refresh` | 到期前重签重装（守护进程或 cron） | 组合上述模块 |
 | `cli` | 用户入口 | clap |
 
-第一阶段可全部放在 `crates/cli`，稳定后再拆。
+第一阶段代码曾全部放在 `crates/cli`。Phase 3 迭代 2 起，可复用逻辑在 `crates/core`（`muxdrome-core`）；`cli` 只保留参数解析、终端 I/O 和日志初始化。
 
 ## 关键数据流
 

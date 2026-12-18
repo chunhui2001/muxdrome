@@ -2067,13 +2067,22 @@ dependencies = [
  "anyhow",
  "clap",
  "env_logger",
+ "muxdrome-core",
+ "rpassword",
+ "tokio",
+]
+
+[[package]]
+name = "muxdrome-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "idevice",
  "isideload",
  "keyring",
  "log",
  "reqwest",
  "rootcause",
- "rpassword",
  "rsa",
  "rustls",
  "serde",

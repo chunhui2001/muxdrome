@@ -1,0 +1,24 @@
+[package]
+name = "muxdrome-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared library for Apple ID login, signing, and device install"
+
+[dependencies]
+anyhow.workspace = true
+idevice.workspace = true
+isideload.workspace = true
+keyring.workspace = true
+log.workspace = true
+rootcause.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+tokio.workspace = true
+unicode-width.workspace = true
+x509-cert.workspace = true

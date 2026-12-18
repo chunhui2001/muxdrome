@@ -44,9 +44,7 @@ fn assert_path_dep(manifest: &str, name: &str, expected_path: &str) {
         if rest.contains("path") && rest.contains(expected_path) {
             return;
         }
-        panic!(
-            "{name} must be a path dependency on {expected_path}, found: {line}"
-        );
+        panic!("{name} must be a path dependency on {expected_path}, found: {line}");
     }
     panic!("workspace Cargo.toml does not declare {name}");
 }
@@ -72,11 +70,13 @@ fn package_version(manifest: &PathBuf) -> String {
             .strip_prefix('=')
             .map(str::trim)
             .unwrap_or_else(|| {
-                panic!("version in {} must use version = \"...\"", manifest.display())
+                panic!(
+                    "version in {} must use version = \"...\"",
+                    manifest.display()
+                )
             });
-        let version = unquote(after_eq).unwrap_or_else(|| {
-            panic!("version in {} must be a quoted string", manifest.display())
-        });
+        let version = unquote(after_eq)
+            .unwrap_or_else(|| panic!("version in {} must be a quoted string", manifest.display()));
         if version.is_empty()
             || !version
                 .chars()

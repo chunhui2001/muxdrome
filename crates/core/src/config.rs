@@ -160,7 +160,10 @@ pub fn set_current_account(path: &Path, email: &str) -> Result<()> {
     if check.apple_id.as_deref() != Some(email.as_str())
         || !check.accounts.iter().any(|item| item == &email)
     {
-        let msg = format!("config file {}: failed to set current account", path.display());
+        let msg = format!(
+            "config file {}: failed to set current account",
+            path.display()
+        );
         log::error!("{msg}");
         bail!(msg);
     }
@@ -223,10 +226,7 @@ fn write_config_file(path: &Path, text: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|err| {
-                logged_error(format!(
-                    "config directory {}: {err}",
-                    parent.display()
-                ))
+                logged_error(format!("config directory {}: {err}", parent.display()))
             })?;
         }
     }
@@ -620,24 +620,22 @@ mod tests {
             config.apple_id.as_deref(),
             Some("only-apple-id@example.com")
         );
-        assert_eq!(config.accounts, vec!["only-apple-id@example.com".to_string()]);
+        assert_eq!(
+            config.accounts,
+            vec!["only-apple-id@example.com".to_string()]
+        );
         assert_eq!(config.anisette, None);
         assert_eq!(config.anisette_url, None);
     }
 
     #[test]
     fn accounts_list_sets_current_from_first_when_apple_id_missing() {
-        let config = parse_config_text(
-            "accounts = [\"one@example.com\", \"two@example.com\"]\n",
-        )
-        .unwrap();
+        let config =
+            parse_config_text("accounts = [\"one@example.com\", \"two@example.com\"]\n").unwrap();
         assert_eq!(config.apple_id.as_deref(), Some("one@example.com"));
         assert_eq!(
             config.accounts,
-            vec![
-                "one@example.com".to_string(),
-                "two@example.com".to_string()
-            ]
+            vec!["one@example.com".to_string(), "two@example.com".to_string()]
         );
     }
 
@@ -711,8 +709,10 @@ mod tests {
 
     #[test]
     fn load_from_missing_file_returns_empty() {
-        let root =
-            std::env::temp_dir().join(format!("muxdrome-config-load-missing-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-config-load-missing-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let path = config_path(&root);
@@ -724,10 +724,8 @@ mod tests {
 
     #[test]
     fn set_current_account_creates_missing_file_and_parent() {
-        let root = std::env::temp_dir().join(format!(
-            "muxdrome-config-create-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-config-create-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // Parent directory intentionally absent.
         let path = config_path(&root);
@@ -745,10 +743,8 @@ mod tests {
 
     #[test]
     fn set_anisette_url_creates_missing_file() {
-        let root = std::env::temp_dir().join(format!(
-            "muxdrome-config-create-ani-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-config-create-ani-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let path = config_path(&root);
         set_anisette_url(&path, "https://mac-ani.jkcoxson.com").unwrap();
@@ -784,10 +780,8 @@ mod tests {
 
     #[test]
     fn set_current_account_updates_accounts_list() {
-        let root = std::env::temp_dir().join(format!(
-            "muxdrome-config-accounts-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("muxdrome-config-accounts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let path = config_path(&root);
@@ -809,8 +803,7 @@ mod tests {
     #[test]
     fn replace_anisette_url_keeps_comments() {
         let text = include_str!("../../../config.example.toml");
-        let updated =
-            replace_or_insert_field(text, "anisette_url", "https://mac-ani.jkcoxson.com");
+        let updated = replace_or_insert_field(text, "anisette_url", "https://mac-ani.jkcoxson.com");
         assert!(updated.contains("anisette_url = \"https://mac-ani.jkcoxson.com\""));
         assert!(updated.contains("# 上面那台 Anisette v3 服务器的地址"));
         // Placeholder may remain in comments; the assignment must be updated.
