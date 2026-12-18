@@ -13,6 +13,7 @@ mod install;
 mod interact;
 mod login;
 mod logout;
+mod overrides;
 mod sign;
 mod vault;
 
@@ -46,6 +47,7 @@ pub use login::{
     two_factor_wait_message,
 };
 pub use logout::{clear_account, logout_all, logout_one, run as quit, LogoutTarget};
+pub use overrides::AppOverrides;
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};

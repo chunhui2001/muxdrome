@@ -1,4 +1,4 @@
-//! CLI entry. See docs/07-phase1-plan.md.
+//! CLI entry. See docs/07-phase1-plan.md and docs/11-phase2-plan.md.
 
 mod interact;
 mod logging;
@@ -34,6 +34,12 @@ enum Commands {
     Sign {
         /// Path to .ipa
         ipa: PathBuf,
+        /// Override CFBundleIdentifier before the team suffix is appended
+        #[arg(long = "bundle-id", value_name = "ID")]
+        bundle_id: Option<String>,
+        /// Override the home-screen display name
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
     },
     /// List development certificates for the connected Apple ID account (no device)
     Certs,
@@ -41,6 +47,12 @@ enum Commands {
     Install {
         /// Path to .ipa
         ipa: PathBuf,
+        /// Override CFBundleIdentifier before the team suffix is appended
+        #[arg(long = "bundle-id", value_name = "ID")]
+        bundle_id: Option<String>,
+        /// Override the home-screen display name
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
     },
     /// Report init status, library versions, and local config
     Doctor,
@@ -70,8 +82,18 @@ async fn run() -> Result<()> {
         Commands::Devices => muxdrome_core::devices().await,
         Commands::Connect => muxdrome_core::connect(io).await,
         Commands::Quit => muxdrome_core::quit(io),
-        Commands::Sign { ipa } => muxdrome_core::sign(ipa, io).await,
+        Commands::Sign {
+            ipa,
+            bundle_id,
+            name,
+        } => muxdrome_core::sign(ipa, muxdrome_core::AppOverrides { bundle_id, name }, io).await,
         Commands::Certs => muxdrome_core::certs(io).await,
-        Commands::Install { ipa } => muxdrome_core::install(ipa, io).await.map(|_| ()),
+        Commands::Install {
+            ipa,
+            bundle_id,
+            name,
+        } => muxdrome_core::install(ipa, muxdrome_core::AppOverrides { bundle_id, name }, io)
+            .await
+            .map(|_| ()),
     }
 }

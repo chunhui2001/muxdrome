@@ -1,6 +1,7 @@
 //! Resign an IPA with the logged-in Apple ID. Does not talk to a device.
 //!
 //! Writes the signed `.app` and a matching `-signed.ipa` under `$MUXDROME_HOME/work/`.
+//! Optional `--bundle-id` / `--name` rewrite a temp IPA copy before signing.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -26,17 +27,19 @@ use crate::credentials;
 use crate::errors::{self, CERT_LIMIT_REFUSED};
 use crate::interact::Interact;
 use crate::login;
+use crate::overrides::{self, AppOverrides};
 use crate::vault::VaultStorage;
 
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
-pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
+pub async fn run(ipa: PathBuf, mut overrides: AppOverrides, io: Arc<dyn Interact>) -> Result<()> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
     if !ipa.is_file() {
         bail!("IPA path is not a file: {}", ipa.display());
     }
+    overrides.validate()?;
 
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
@@ -108,9 +111,10 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<()> {
 
     log::info!("signing {}", ipa.display());
     let input_ipa = ipa.clone();
+    let prepared = overrides::prepare_ipa(&ipa, &overrides)?;
     let (signed_temp, _special) = sideloader
         .sign_app(
-            ipa,
+            prepared.path.clone(),
             None,
             false,
             None::<fn(f32) -> std::future::Ready<()>>,

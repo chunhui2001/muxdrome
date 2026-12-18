@@ -1,5 +1,8 @@
 //! Sign an IPA with the logged-in Apple ID, then install it over USB.
 //!
+//! Optional `--bundle-id` / `--name` are applied before signing, including when
+//! install is skipped because no USB device is selected.
+//!
 //! Signing runs first (same portal path as `sign`). Exactly one USB device is
 //! required only when installing. If the USB check fails after a successful
 //! sign, the signed `.app` is kept under `$MUXDROME_HOME/work/` like `sign`.
@@ -15,11 +18,11 @@ use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::devices::DevicesApi;
 use isideload::dev::teams::{DeveloperTeam, TeamsApi};
-use isideload::sideload::sideloader::Sideloader;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
 };
 use isideload::sideload::install::install_app;
+use isideload::sideload::sideloader::Sideloader;
 use isideload::sideload::{SideloaderBuilder, TeamSelection};
 use isideload::util::callbacks::ExtensionsBehaviorCallbackBox;
 use isideload::util::device::IdeviceInfo;
@@ -30,6 +33,7 @@ use crate::devices;
 use crate::errors;
 use crate::interact::Interact;
 use crate::login;
+use crate::overrides::{self, AppOverrides};
 use crate::sign::{self, MACHINE_NAME};
 use crate::vault::VaultStorage;
 
@@ -43,13 +47,18 @@ pub enum InstallOutcome {
     Skipped { reason: &'static str, kept: PathBuf },
 }
 
-pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> {
+pub async fn run(
+    ipa: PathBuf,
+    mut overrides: AppOverrides,
+    io: Arc<dyn Interact>,
+) -> Result<InstallOutcome> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
     if !ipa.is_file() {
         bail!("IPA path is not a file: {}", ipa.display());
     }
+    overrides.validate()?;
 
     let (path, cfg) = config::load()?;
     log::info!("config path {}", path.display());
@@ -107,7 +116,8 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
 
     // Session is moved into the sideloader; keep a clone for device registration.
     let mut register_session = session.clone();
-    let ipa_path = ipa.clone();
+    let prepared = overrides::prepare_ipa(&ipa, &overrides)?;
+    let ipa_path = prepared.path.clone();
 
     let io_certs = io.clone();
     let mut sideloader =
@@ -126,7 +136,7 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
             .build();
 
     log::info!("signing {}", ipa.display());
-    let (signed_temp, _special) = sign_ipa(&mut sideloader, ipa, team.clone()).await?;
+    let (signed_temp, _special) = sign_ipa(&mut sideloader, ipa_path.clone(), team.clone()).await?;
 
     log::info!("looking for exactly one USB device to install");
     let provider = match devices::exactly_one_usb_provider("muxdrome").await {
@@ -210,7 +220,10 @@ async fn sign_ipa(
     >,
     ipa: PathBuf,
     team: DeveloperTeam,
-) -> Result<(PathBuf, Option<isideload::sideload::application::SpecialApp>)> {
+) -> Result<(
+    PathBuf,
+    Option<isideload::sideload::application::SpecialApp>,
+)> {
     sideloader
         .sign_app(
             ipa,

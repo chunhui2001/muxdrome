@@ -22,5 +22,6 @@ toml.workspace = true
 tokio.workspace = true
 unicode-width.workspace = true
 x509-cert.workspace = true
+plist.workspace = true
 # Pack signed .app bundles into IPA archives (same line isideload uses).
 zip = { version = "9.9", default-features = false, features = ["deflate"] }

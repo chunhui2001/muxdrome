@@ -5845,6 +5845,7 @@ dependencies = [
  "isideload",
  "keyring",
  "log",
+ "plist",
  "reqwest 0.13.5",
  "rootcause",
  "rsa",

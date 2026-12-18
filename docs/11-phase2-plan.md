@@ -54,7 +54,7 @@ muxdrome certs revoke <serial>          # 仅当迭代 6 判定需要独立命�
 
 ## 迭代 1 — `--bundle-id` / `--name` 覆盖
 
-状态：未开始。
+状态：已完成（2026-12-18，本机核对）。`sign` / `install` 接受 `--bundle-id` 与 `--name`；覆盖写进临时 IPA 副本后再交给现有签名路径。不传参数时 identifier 仍为 `com.anonymous.arko-mobile.Y2N8B86PXV`。`--name 'Muxdrome Test'` 只改显示名；`--bundle-id com.example.muxdrome.phase2` 后 identifier 为 `com.example.muxdrome.phase2.Y2N8B86PXV`。非法参数在连接 Apple ID 账号之前失败。无 USB 的 `install --name` 跳过安装，`work/` 里 `.app` 显示名已是覆盖值。
 
 给 `sign` 和 `install` 增加可选覆盖。签名不依赖设备，本迭代可以在没有 USB 的情况下先做 `sign` 验收。
 
@@ -66,20 +66,20 @@ muxdrome certs revoke <serial>          # 仅当迭代 6 判定需要独立命�
 
 ### 验收清单
 
-- [ ] `sign --help` / `install --help` 能看到 `--bundle-id` 与 `--name`。
-- [ ] 不传新参数时，`sign` 产物的 Bundle ID / 显示名与 Phase 1 相同。
-- [ ] `sign --name` 后，`work/` 里 `.app` 的显示名与参数一致；Bundle ID 不变。
-- [ ] `sign --bundle-id` 后，`codesign -dv` 的 identifier 为 `{新ID}.{team_id}`（或与现有 team 后缀规则一致），且与未覆盖时的 identifier 不同。
-- [ ] 非法 `--bundle-id` / 空 `--name`：退出码非 0，日志指出是哪一项，不创建半成品覆盖包冒充成功。
-- [ ] 默认 `info` 日志与仓库仍无密码、token、p12。
+- [x] `sign --help` / `install --help` 能看到 `--bundle-id` 与 `--name`。
+- [x] 不传新参数时，`sign` 产物的 Bundle ID / 显示名与 Phase 1 相同。
+- [x] `sign --name` 后，`work/` 里 `.app` 的显示名与参数一致；Bundle ID 不变。
+- [x] `sign --bundle-id` 后，`codesign -dv` 的 identifier 为 `{新ID}.{team_id}`（或与现有 team 后缀规则一致），且与未覆盖时的 identifier 不同。
+- [x] 非法 `--bundle-id` / 空 `--name`：退出码非 0，日志指出是哪一项，不创建半成品覆盖包冒充成功。
+- [x] 默认 `info` 日志与仓库仍无密码、token、p12。
 
 ### 验收指南
 
-1. 对自有 unsigned IPA 先跑一次不带参数的 `sign`，记下 identifier 与显示名（`codesign -dv` / `defaults read` 或 `plutil -p …/Info.plist`）。
-2. 再跑 `sign --name 'Muxdrome Test'`，确认 `Info.plist` 显示名已改，identifier 与第 1 步相同。
-3. 跑 `sign --bundle-id com.example.muxdrome.phase2`，确认 identifier 已变且带 team 后缀；`certs` / 门户侧若出现新 App ID，属预期。免费号注意本周额度，优先用可丢弃的测试 ID。
-4. 故意传入 `not a bundle id` 和空 `--name`，确认失败文案可读。
-5. 不插 USB 执行 `install --name …`：签名完成、安装按 Phase 1 跳过，`work/` 包上的名字已是覆盖后的值。
+1. 通过。不带参数 `sign` 自有 `arkomobile-unsigned.ipa`：identifier `com.anonymous.arko-mobile.Y2N8B86PXV`，`CFBundleDisplayName` 为 `arko_mobile`。
+2. 通过。`sign --name 'Muxdrome Test'` 后 `CFBundleDisplayName` / `CFBundleName` 均为 `Muxdrome Test`，identifier 不变。日志有 `name override: arko_mobile → Muxdrome Test`。
+3. 通过。`sign --bundle-id com.example.muxdrome.phase2` 后 identifier 为 `com.example.muxdrome.phase2.Y2N8B86PXV`。日志有 `bundle_id override: com.anonymous.arko-mobile → com.example.muxdrome.phase2`。
+4. 通过。`--bundle-id 'not a bundle id'` 与空 / 空白 `--name` 退出码 1，文案分别点名 `--bundle-id` / `--name`；未再写 `work/`。
+5. 通过。当时仅有 network iPad、无 USB：`install --name 'Muxdrome Test'` 签名完成并黄字跳过安装；`work/arkomobile.app` 显示名为 `Muxdrome Test`。
 
 ---
 
