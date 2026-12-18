@@ -122,9 +122,9 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ## 迭代 3 — 安装进度输出
 
-状态：未开始。
+状态：已完成（2026-12-19，本机与真机核对）。core 新增 `progress` 模块：`ProgressCallback` 回调、`SignStage` / `InstallStage` 阶段和 `PercentThrottle`（单调不减、每涨约 10% 一行、只在 `install_app` 成功后补到 100%）。CLI 每个事件写一行 `info` 日志，GUI 后续可直接复用同一回调。`sign` 依次输出 `sign: connecting Apple ID account` → 可选 `registering device` → `development certificate ready` → `App IDs configured` → `provisioning profiles acquired` → `app bundle prepared` → `code signing` → `packing signed IPA` → `signed`。`install` 输出 `install: checking signed package` → `install: selecting USB device` → `install progress N% (uploading|installing)`（0–70 上传，70–100 安装）→ `install complete`。两步拆分后 `install` 不再签名，所以「无 USB 跳过」变成选设备失败退出 1，停在 `selecting USB device`，不打任何百分比；未签名包停在 `checking signed package`。
 
-`isideload` 的 `sign_app` / `install_app` 已有进度回调，当前 CLI 传入 `None` / 空闭包。本迭代把进度接到 core，再打到 CLI。
+`isideload` 的 `sign_app` / `install_app` 已有进度回调，迭代前 CLI 传入 `None` / 空闭包。本迭代把进度接到 core，再打到 CLI。
 
 - 签名阶段至少有阶段进度（开始、门户、codesign 一类可区分的节点即可；不必假装每个节点都有精确百分比）。
 - 安装阶段输出 0–100 的百分比。间隔要可读：例如每增加约 10% 或阶段变化才打一行，避免刷屏。
@@ -134,17 +134,17 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ### 验收清单
 
-- [ ] 成功 `install` 的默认 `info` 日志里能看到安装百分比，且最终有完成语义（`install complete` 或同等句子）。
-- [ ] 进度行不含 token、密码、cookie、p12。
-- [ ] 无 USB 跳过安装时，可以有签名阶段日志，但不得打出虚假的安装 100%。
-- [ ] 把 stdout/stderr 重定向到文件后，仍能看到阶段或百分比，命令不挂起。
-- [ ] `cargo test` 覆盖「百分比单调不减 / 完成时到 100」一类纯函数或回调记录（真机进度允许抖动，单测用假回调即可）。
+- [x] 成功 `install` 的默认 `info` 日志里能看到安装百分比，且最终有完成语义（`install complete` 或同等句子）。
+- [x] 进度行不含 token、密码、cookie、p12。
+- [x] 无 USB 跳过安装时，可以有签名阶段日志，但不得打出虚假的安装 100%。
+- [x] 把 stdout/stderr 重定向到文件后，仍能看到阶段或百分比，命令不挂起。
+- [x] `cargo test` 覆盖「百分比单调不减 / 完成时到 100」一类纯函数或回调记录（真机进度允许抖动，单测用假回调即可）。
 
 ### 验收指南
 
-1. 一台 USB + 自有 IPA 跑 `install`，观察从签名到安装的日志顺序：先签名，再选设备，再出现百分比，最后完成。
-2. 同一命令把输出存到临时文件，打开确认有进度行、无密钥字段。
-3. 拔掉 USB 再 `install`：有签名相关日志，跳过安装警告仍在，没有 `100%` 安装完成。
+1. 通过。两步流程下先 `sign` 输出签名阶段，再 `install --udid <USB iPhone>` 依次出现检查包、选设备、`0%`…`100%`，最后 `install complete`。
+2. 通过。`sign` / `install` 输出重定向到临时文件，进度行齐全，无 token、密码、cookie、p12；命令正常退出。
+3. 通过。目标设备仅 `network`（无 USB）时 `install` 停在 `selecting USB device` 并退出 1，没有任何安装百分比。
 4. 可选：安装中途拔线，确认失败文案仍是 Phase 1 分类，而不是卡在某个百分比不再退出。
 
 ---

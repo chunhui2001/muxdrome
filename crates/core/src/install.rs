@@ -8,6 +8,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
@@ -17,6 +18,10 @@ use zip::ZipArchive;
 
 use crate::devices;
 use crate::errors;
+use crate::progress::{InstallStage, PercentThrottle, Progress, ProgressCallback};
+
+/// Report install percentages in steps of at least this many points.
+const INSTALL_PERCENT_STEP: u8 = 10;
 
 const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device Management \
 → trust the developer certificate, then open the app";
@@ -39,7 +44,7 @@ impl Drop for PreparedApp {
     }
 }
 
-pub async fn run(package: PathBuf, udid: Option<String>) -> Result<()> {
+pub async fn run(package: PathBuf, udid: Option<String>, progress: ProgressCallback) -> Result<()> {
     if !package.exists() {
         bail!("package not found: {}", package.display());
     }
@@ -48,10 +53,12 @@ pub async fn run(package: PathBuf, udid: Option<String>) -> Result<()> {
         None => None,
     };
 
+    progress(&Progress::InstallStage(InstallStage::Checking));
     log::info!("checking signed package {}", package.display());
     let prepared = prepare_signed_app(&package)?;
     verify_app_signed(&prepared.app_dir)?;
 
+    progress(&Progress::InstallStage(InstallStage::SelectingDevice));
     match udid.as_deref() {
         Some(id) => log::info!("looking for USB device {id} to install"),
         None => log::info!("looking for exactly one USB device to install"),
@@ -72,9 +79,20 @@ pub async fn run(package: PathBuf, udid: Option<String>) -> Result<()> {
     verify_profile_includes_device(&prepared.app_dir, &device_info.udid)?;
 
     log::info!("installing to USB device {}", device_info.udid);
-    install_app(&provider, &prepared.app_dir, |_| {})
+    let throttle = Mutex::new(PercentThrottle::new(INSTALL_PERCENT_STEP));
+    let on_percent = |raw: u64| {
+        let next = throttle.lock().expect("install throttle").accept(raw);
+        if let Some(percent) = next {
+            progress(&Progress::InstallPercent(percent));
+        }
+    };
+    install_app(&provider, &prepared.app_dir, on_percent)
         .await
         .map_err(map_install_error)?;
+    let last = throttle.lock().expect("install throttle").finish();
+    if let Some(percent) = last {
+        progress(&Progress::InstallPercent(percent));
+    }
 
     log::info!("install complete");
     log::info!("{TRUST_HINT}");

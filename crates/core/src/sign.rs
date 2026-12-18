@@ -31,6 +31,7 @@ use crate::errors::{self, CERT_LIMIT_REFUSED};
 use crate::interact::Interact;
 use crate::login;
 use crate::overrides::{self, AppOverrides};
+use crate::progress::{ProgressCallback, SignStage, SignStages};
 use crate::vault::VaultStorage;
 
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
@@ -40,6 +41,7 @@ pub async fn run(
     mut overrides: AppOverrides,
     udid: Option<String>,
     io: Arc<dyn Interact>,
+    progress: ProgressCallback,
 ) -> Result<()> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
@@ -82,6 +84,8 @@ pub async fn run(
     log::info!("anisette_provider {anisette_provider}");
     log::info!("using anisette_url {anisette_url}");
 
+    let stages = Arc::new(SignStages::new(progress));
+    stages.report(SignStage::Connecting);
     let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
     {
         Ok(account) => account,
@@ -109,6 +113,7 @@ pub async fn run(
             .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
         let team_name = team.name.as_deref().unwrap_or("unnamed");
         log::info!("team {team_name} id {}", team.team_id);
+        stages.report(SignStage::RegisteringDevice);
         log::info!("registering device {udid} on the developer team");
         session
             .ensure_device_registered(&team, "muxdrome-device", udid, None)
@@ -142,12 +147,17 @@ pub async fn run(
     log::info!("signing {}", ipa.display());
     let input_ipa = ipa.clone();
     let prepared = overrides::prepare_ipa(&ipa, &overrides)?;
+    let sign_stages = stages.clone();
+    let on_sign_progress = move |value: f32| {
+        sign_stages.report(SignStage::from_isideload(value));
+        std::future::ready(())
+    };
     let (signed_temp, _special) = sideloader
         .sign_app(
             prepared.path.clone(),
             team,
             false,
-            None::<fn(f32) -> std::future::Ready<()>>,
+            Some(on_sign_progress),
             None,
             None,
         )
@@ -158,9 +168,11 @@ pub async fn run(
     log::info!("signed app {}", dest.display());
     log::info!("verify with: codesign -dv {}", dest.display());
 
+    stages.report(SignStage::Packaging);
     let ipa_dest = work.join(signed_ipa_file_name(&input_ipa)?);
     pack_signed_ipa(&dest, &ipa_dest)?;
     log::info!("signed ipa {}", ipa_dest.display());
+    stages.report(SignStage::Signed);
     log_codesign_summary(&email, &dest, &ipa_dest);
     Ok(())
 }

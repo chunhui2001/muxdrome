@@ -14,6 +14,7 @@ mod interact;
 mod login;
 mod logout;
 mod overrides;
+mod progress;
 mod sign;
 mod vault;
 
@@ -46,6 +47,9 @@ pub use login::{
 };
 pub use logout::{clear_account, logout_all, logout_one, run as quit, LogoutTarget};
 pub use overrides::AppOverrides;
+pub use progress::{
+    no_progress, InstallStage, PercentThrottle, Progress, ProgressCallback, SignStage,
+};
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};

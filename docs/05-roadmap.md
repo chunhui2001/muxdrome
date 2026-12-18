@@ -27,7 +27,7 @@
 
 - [x] `--bundle-id` / `--name` 覆盖
 - [x] `--udid` 指定设备
-- [ ] 安装进度输出
+- [x] 安装进度输出
 - [ ] `muxdrome refresh <bundle-id>` 或按已装列表刷新
 - [ ] 脱敏 debug 日志
 - [ ] 证书撤销命令（若需要；Phase 1 仅在签名满额时询问）
@@ -85,3 +85,4 @@
 | 2026-12-18 | Phase 2 迭代 1：`sign` / `install` 支持 `--bundle-id` 与 `--name`；非法参数在连接 Apple ID 账号前失败 |
 | 2026-12-18 | Phase 2 迭代 2：`install --udid` 指定 USB 设备完成真机验收；`sign` 摘要新增 `bundle_id` / `name` |
 | 2026-12-18 | 拆成两步流程：`sign` 负责 Apple ID 登录、可选 `--udid` 登记设备与重签；`install` 纯本地校验已签名包与 `ProvisionedDevices` 后经 USB 安装（不再登录 Apple ID） |
+| 2026-12-19 | Phase 2 迭代 3：core 进度回调；`sign` 输出阶段，`install` 输出节流百分比（只在成功后到 100%）并以 `install complete` 收尾；重定向到文件仍可见 |

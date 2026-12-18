@@ -93,10 +93,18 @@ async fn run() -> Result<()> {
                 muxdrome_core::AppOverrides { bundle_id, name },
                 udid,
                 io,
+                log_progress(),
             )
             .await
         }
         Commands::Certs => muxdrome_core::certs(io).await,
-        Commands::Install { package, udid } => muxdrome_core::install(package, udid).await,
+        Commands::Install { package, udid } => {
+            muxdrome_core::install(package, udid, log_progress()).await
+        }
     }
+}
+
+/// One `info` line per progress event; works the same when output is redirected.
+fn log_progress() -> muxdrome_core::ProgressCallback {
+    Arc::new(|event| log::info!("{event}"))
 }
