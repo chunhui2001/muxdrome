@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 迭代 1–8 已完成；**完成线未完成**（缺 USB 真机 + unsigned IPA；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/08-phase3-plan.md](docs/08-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
+> 状态：Phase 1 迭代 1–8 已完成；迭代 7 已在 USB 真机上核对签装与冷启动。**完成线未完成**（总场景待单独重跑；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/08-phase3-plan.md](docs/08-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
 
 ## 文档索引
 

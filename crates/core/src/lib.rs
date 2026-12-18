@@ -32,8 +32,8 @@ pub use doctor::{run as doctor, snapshot as doctor_snapshot, DoctorSnapshot, Key
 pub use errors::{
     already_warned, classify_certs_like, classify_install_like, classify_sign_like,
     looks_like_password_rejection, verification_failed, ANISETTE_UNAVAILABLE, APP_ID_QUOTA,
-    CERT_LIMIT_REFUSED, INSTALL_REJECTED, INVALID_IPA, NOT_LOGGED_IN, NOT_PAIRED_OR_TRUSTED,
-    PASSWORD_REJECTED, USBMUXD_UNREACHABLE,
+    CERT_LIMIT_REFUSED, DEVELOPER_MODE_OFF, INSTALL_REJECTED, INVALID_IPA, NOT_LOGGED_IN,
+    NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, PROFILE_MISSING_DEVICE, USBMUXD_UNREACHABLE,
 };
 pub use install::{run as install, InstallOutcome};
 pub use interact::{

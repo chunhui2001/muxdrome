@@ -62,6 +62,16 @@ pub const INSTALL_REJECTED: &str =
     "install rejected by iOS (entitlements or provisioning out of free-signing scope); \
 check the app capabilities, not a generic install failure";
 
+/// Profile on the signed app does not list this device UDID.
+pub const PROFILE_MISSING_DEVICE: &str =
+    "provisioning profile does not include this device; \
+register the iPhone with this Apple ID and run muxdrome install again";
+
+/// iOS 16+ Developer Mode is required to install development-signed apps.
+pub const DEVELOPER_MODE_OFF: &str =
+    "Developer Mode is off; on the iPhone open Settings → Privacy & Security → \
+Developer Mode, restart, confirm, then run muxdrome install again";
+
 /// IPA / zip / payload is unreadable.
 pub const INVALID_IPA: &str = "invalid IPA: package is not a readable iOS app archive";
 
@@ -125,14 +135,22 @@ pub fn classify_install_like(text: &str) -> Option<String> {
     if looks_like_anisette(&lower) {
         return Some(ANISETTE_UNAVAILABLE.to_string());
     }
-    if looks_like_verification(&lower) {
-        return Some(verification_failed("install"));
+    if looks_like_developer_mode(&lower) {
+        return Some(DEVELOPER_MODE_OFF.to_string());
     }
     if looks_like_pairing_or_trust(&lower) {
         return Some(NOT_PAIRED_OR_TRUSTED.to_string());
     }
+    // Device install errors such as "Application verification failed" contain
+    // "verification"; match those before the 2FA bucket.
+    if looks_like_profile_missing_device(&lower) {
+        return Some(PROFILE_MISSING_DEVICE.to_string());
+    }
     if looks_like_install_reject(&lower) {
         return Some(INSTALL_REJECTED.to_string());
+    }
+    if looks_like_verification(&lower) {
+        return Some(verification_failed("install"));
     }
     if looks_like_usbmuxd(&lower) {
         return Some(USBMUXD_UNREACHABLE.to_string());
@@ -193,10 +211,20 @@ pub fn looks_like_pairing_or_trust(lower: &str) -> bool {
         || lower.contains("dialog response pending")
 }
 
+pub fn looks_like_profile_missing_device(lower: &str) -> bool {
+    lower.contains("0xe8008015")
+        || lower.contains("valid provisioning profile for this executable was not found")
+}
+
+pub fn looks_like_developer_mode(lower: &str) -> bool {
+    lower.contains("developer mode")
+}
+
 pub fn looks_like_install_reject(lower: &str) -> bool {
     lower.contains("entitlement")
         || lower.contains("provision")
         || lower.contains("applicationverificationfailed")
+        || lower.contains("application verification failed")
         || lower.contains("invalid code signature")
         || lower.contains("mismatched application identifier")
         || (lower.contains("installation")
@@ -212,7 +240,9 @@ pub fn looks_like_anisette(lower: &str) -> bool {
 }
 
 pub fn looks_like_verification(lower: &str) -> bool {
-    lower.contains("2fa") || lower.contains("verification")
+    // Do not match a bare "verification": iOS install failures say
+    // "Application verification failed", which is a device/profile error.
+    lower.contains("2fa") || lower.contains("verification code")
 }
 
 /// Log the user line at `error` and the raw library text at `debug`.
@@ -295,6 +325,18 @@ mod tests {
         assert_eq!(
             classify_install_like("2FA verification failed"),
             Some(verification_failed("install"))
+        );
+        let device_verify = classify_install_like(
+            "Application verification failed: Failed to verify code signature of \
+/var/installd/Library/Caches/com.apple.mobile.installd.staging/temp.q8MfD7/extracted/arkomobile.app \
+: 0xe8008015 (A valid provisioning profile for this executable was not found.)",
+        )
+        .unwrap();
+        assert_eq!(device_verify, PROFILE_MISSING_DEVICE);
+        assert!(!device_verify.contains("verification code"), "{device_verify}");
+        assert_eq!(
+            classify_install_like("Developer mode is not enabled").as_deref(),
+            Some(DEVELOPER_MODE_OFF)
         );
         assert_eq!(
             classify_certs_like("verification code incorrect"),

@@ -3,6 +3,8 @@
 //! Signing runs first (same portal path as `sign`). Exactly one USB device is
 //! required only when installing. If the USB check fails after a successful
 //! sign, the signed `.app` is kept under `$MUXDROME_HOME/work/` like `sign`.
+//! When a USB device is present, its UDID is registered on the developer team
+//! and the IPA is signed again so the provisioning profile includes that device.
 //! After a successful install the temporary signed bundle is deleted.
 
 use std::path::PathBuf;
@@ -11,7 +13,9 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::dev::developer_session::DeveloperSession;
-use isideload::dev::teams::TeamsApi;
+use isideload::dev::devices::DevicesApi;
+use isideload::dev::teams::{DeveloperTeam, TeamsApi};
+use isideload::sideload::sideloader::Sideloader;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior,
 };
@@ -101,6 +105,10 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
     let team_name = team.name.as_deref().unwrap_or("unnamed");
     log::info!("team {team_name} id {}", team.team_id);
 
+    // Session is moved into the sideloader; keep a clone for device registration.
+    let mut register_session = session.clone();
+    let ipa_path = ipa.clone();
+
     let io_certs = io.clone();
     let mut sideloader =
         SideloaderBuilder::<_, ExtensionsBehaviorCallbackBox>::new(session, email.clone())
@@ -118,17 +126,7 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
             .build();
 
     log::info!("signing {}", ipa.display());
-    let (signed_temp, _special) = sideloader
-        .sign_app(
-            ipa,
-            Some(team),
-            false,
-            None::<fn(f32) -> std::future::Ready<()>>,
-            None,
-            None,
-        )
-        .await
-        .map_err(map_install_error)?;
+    let (signed_temp, _special) = sign_ipa(&mut sideloader, ipa, team.clone()).await?;
 
     log::info!("looking for exactly one USB device to install");
     let provider = match devices::exactly_one_usb_provider("muxdrome").await {
@@ -155,19 +153,75 @@ pub async fn run(ipa: PathBuf, io: Arc<dyn Interact>) -> Result<InstallOutcome> 
     };
     log::info!("device name {} udid {}", device_info.name, device_info.udid);
 
+    // Free-account team profiles only list UDIDs already registered on the team.
+    // Signing before the USB check leaves whichever devices were registered last
+    // time; install then fails with 0xe8008015 if this iPhone is missing.
+    log::info!(
+        "registering device {} on the developer team",
+        device_info.udid
+    );
+    if let Err(err) = register_session
+        .ensure_device_registered(&team, &device_info.name, &device_info.udid, None)
+        .await
+    {
+        let kept = keep_signed_in_work(&signed_temp)?;
+        log::info!("signed app kept at {}", kept.display());
+        return Err(map_install_error(err));
+    }
+
+    log::info!(
+        "re-signing so the provisioning profile includes {}",
+        device_info.udid
+    );
+    let (device_signed, _) = match sign_ipa(&mut sideloader, ipa_path, team).await {
+        Ok(signed) => signed,
+        Err(err) => {
+            let kept = keep_signed_in_work(&signed_temp)?;
+            log::info!("signed app kept at {}", kept.display());
+            return Err(err);
+        }
+    };
+    if signed_temp != device_signed {
+        let _ = std::fs::remove_dir_all(&signed_temp);
+    }
+
     log::info!("installing to USB device {}", device_info.udid);
-    let install_result = install_app(&provider, &signed_temp, |_| {}).await;
-    if let Err(err) = std::fs::remove_dir_all(&signed_temp) {
+    if let Err(err) = install_app(&provider, &device_signed, |_| {}).await {
+        let kept = keep_signed_in_work(&device_signed)?;
+        log::info!("signed app kept at {}", kept.display());
+        return Err(map_install_error(err));
+    }
+    if let Err(err) = std::fs::remove_dir_all(&device_signed) {
         log::warn!(
             "failed to remove temporary signed app {}: {err}",
-            signed_temp.display()
+            device_signed.display()
         );
     }
-    install_result.map_err(map_install_error)?;
 
     log::info!("install complete");
     log::info!("{TRUST_HINT}");
     Ok(InstallOutcome::Installed)
+}
+
+async fn sign_ipa(
+    sideloader: &mut Sideloader<
+        impl isideload::util::callbacks::MaxCertsCallback,
+        ExtensionsBehaviorCallbackBox,
+    >,
+    ipa: PathBuf,
+    team: DeveloperTeam,
+) -> Result<(PathBuf, Option<isideload::sideload::application::SpecialApp>)> {
+    sideloader
+        .sign_app(
+            ipa,
+            Some(team),
+            false,
+            None::<fn(f32) -> std::future::Ready<()>>,
+            None,
+            None,
+        )
+        .await
+        .map_err(map_install_error)
 }
 
 fn keep_signed_in_work(signed_temp: &std::path::Path) -> Result<PathBuf> {

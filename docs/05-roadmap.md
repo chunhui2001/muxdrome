@@ -78,3 +78,4 @@
 | 2026-12-18 | Phase 3 迭代 4：GUI 连接 / 退出 Apple ID 账号；core `Interact` 改为结构化回调（CLI stdin / GUI 面板） |
 | 2026-12-18 | GUI crate 拆成 `common/`（无 UI 依赖）与 `provider/gpui/` / `provider/iced/` 两套底层，便于后期换 UI |
 | 2026-12-18 | `sign` 在 `$MUXDROME_HOME/work/` 同时写出已签名 `.app` 与 `-signed.ipa` |
+| 2026-12-18 | Phase 1 迭代 7 真机完成：USB 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
