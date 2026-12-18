@@ -80,6 +80,8 @@ help: ## 显示快捷指令
 	@echo "  RUST_LOG=debug make run-cli ARGS='sign ./app-unsigned.ipa --name Demo --bundle-id com.example.app'"
 	@echo "  RUST_LOG=debug make run-cli ARGS='install ~/.config/muxdrome/work/app-signed.ipa'"
 	@echo "  RUST_LOG=debug make run-cli ARGS='install ~/.config/muxdrome/work/app-signed.ipa --udid 00008120-00066CE114380032'"
+	@echo "  RUST_LOG=debug make run-cli ARGS='refresh'"
+	@echo "  RUST_LOG=debug make run-cli ARGS='refresh com.example.app.TEAMID'"
 	@echo '  RUST_LOG=debug make run-release-cli ARGS=certs'
 	@echo '  make run-gui'
 	@echo '  make run-gui GUI_PROVIDER=iced'

@@ -38,11 +38,22 @@ pub(crate) const MACHINE_NAME: &str = "muxdrome";
 
 pub async fn run(
     ipa: PathBuf,
-    mut overrides: AppOverrides,
+    overrides: AppOverrides,
     udid: Option<String>,
     io: Arc<dyn Interact>,
     progress: ProgressCallback,
 ) -> Result<()> {
+    run_with_output(ipa, overrides, udid, io, progress).await?;
+    Ok(())
+}
+
+pub async fn run_with_output(
+    ipa: PathBuf,
+    mut overrides: AppOverrides,
+    udid: Option<String>,
+    io: Arc<dyn Interact>,
+    progress: ProgressCallback,
+) -> Result<PathBuf> {
     if !ipa.exists() {
         bail!("IPA not found: {}", ipa.display());
     }
@@ -174,7 +185,7 @@ pub async fn run(
     log::info!("signed ipa {}", ipa_dest.display());
     stages.report(SignStage::Signed);
     log_codesign_summary(&email, &dest, &ipa_dest);
-    Ok(())
+    Ok(ipa_dest)
 }
 
 /// Run `codesign -dvv` and log a short subset of fields (macOS).

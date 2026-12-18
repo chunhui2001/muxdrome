@@ -15,6 +15,7 @@ mod login;
 mod logout;
 mod overrides;
 mod progress;
+mod refresh;
 mod sign;
 mod vault;
 
@@ -50,6 +51,7 @@ pub use overrides::AppOverrides;
 pub use progress::{
     no_progress, InstallStage, PercentThrottle, Progress, ProgressCallback, SignStage,
 };
+pub use refresh::{list_apps as list_installed_apps, run as refresh, InstalledApp};
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};

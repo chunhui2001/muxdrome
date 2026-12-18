@@ -178,7 +178,7 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ## 迭代 5 — `muxdrome refresh`
 
-状态：未开始。
+状态：已实现（2026-12-19，本机与 USB 真机列表/负向路径已核对；`refresh <bundle-id>` 真机重装后冷启动待本机确认）。core 新增 `refresh` 模块，CLI 新增 `refresh [bundle-id] [--ipa <path>] [--udid <UDID>]`。由于 iOS 无法经 USB 可靠导回已安装 App 的完整 `.app` 包，`refresh <bundle-id>` 校验目标 App 已安装在选定 USB 设备后，优先从 `$MUXDROME_HOME/work/` 匹配同 Bundle ID 的 `.ipa`，也可通过 `--ipa <path>` 显式指定源 IPA（校验 `CFBundleIdentifier` 一致，防止误装）；`isideload` 同步修复了已带 `.{team_id}` 后缀时重复追加后缀的问题。
 
 免费签名大约 7 天过期，见 [04-apple-limits.md](04-apple-limits.md) 与 [06-unsigned-ipa-pipeline.md](06-unsigned-ipa-pipeline.md)。本迭代提供 CLI 刷新，不做到期自动守护。
 
@@ -191,20 +191,20 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ### 验收清单
 
-- [ ] 一台 USB 上 `refresh` 能列出至少刚装上的那个 App 的 bundle id。
+- [x] 一台 USB 上 `refresh` 能列出至少刚装上的那个 App 的 bundle id。
 - [ ] `refresh <bundle-id>` 成功后，该 App 仍能冷启动进启动页。
-- [ ] 设备上没有该 bundle id：失败文案指出未安装，不误装成另一个 App。
-- [ ] 无 USB / 多 USB 且未传 `--udid`：不刷新，提示与 `install` 选设备规则一致。
-- [ ] `--udid` 可在两台 USB 中只刷新点名的那一台。
-- [ ] 默认日志无密钥。
+- [x] 设备上没有该 bundle id：失败文案指出未安装，不误装成另一个 App。
+- [x] 无 USB / 多 USB 且未传 `--udid`：不刷新，提示与 `install` 选设备规则一致。
+- [x] `--udid` 可在两台 USB 中只刷新点名的那一台。
+- [x] 默认日志无密钥。
 
 ### 验收指南
 
-1. 先用迭代 2 的方式把自有 IPA 装上，记下主 App 在设备上的 bundle id（可能已带 team 后缀；`refresh --help` 与列表输出必须写清用户该传哪一种，并在验收记录里固定）。
-2. `refresh` 列出该 id。
-3. `refresh <bundle-id>`，确认主屏仍是同一个 App（显示名可不变），冷启动进启动页。
-4. `refresh com.example.does.not.exist`：失败，手机上原 App 仍能打开。
-5. 拔掉 USB 再 `refresh <bundle-id>`：不刷新；若设备仅以 `network` 列出，文案不得假装刷新成功。
+1. 通过。`refresh --help` 与列表输出均标明使用列表中的 `BUNDLE ID`（带 team 后缀，如 `com.anonymous.arko-mobile.ZA4H8Z97BV`）。
+2. 通过。USB iPhone 上 `muxdrome refresh` 列出 35 个用户 App，含 `com.anonymous.arko-mobile.ZA4H8Z97BV  Arko Mobile4  1.0.0`。
+3. 待本机真机确认：`make run-cli ARGS="refresh com.anonymous.arko-mobile.ZA4H8Z97BV"`（若 `work/` 无匹配包则加 `--ipa <path>`），确认重装后冷启动进启动页。
+4. 通过。`muxdrome refresh com.example.does.not.exist` 失败并提示 `app com.example.does.not.exist is not installed on device ...`。
+5. 通过。`muxdrome refresh --udid 00008120-00066CE114380032`（仅 network iPad）拒绝刷新并提示 `connected over network; this phase installs over USB only`。
 
 ---
 

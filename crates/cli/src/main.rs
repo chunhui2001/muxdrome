@@ -54,6 +54,17 @@ enum Commands {
         #[arg(long, value_name = "UDID")]
         udid: Option<String>,
     },
+    /// List user apps on a USB device, or re-sign and reinstall one by its BUNDLE ID
+    Refresh {
+        /// Installed app BUNDLE ID from `muxdrome refresh` (omit to list apps only)
+        bundle_id: Option<String>,
+        /// Source .ipa to re-sign (optional when a matching .ipa exists in $MUXDROME_HOME/work/)
+        #[arg(long, value_name = "PATH")]
+        ipa: Option<PathBuf>,
+        /// Target this USB device when several are visible
+        #[arg(long, value_name = "UDID")]
+        udid: Option<String>,
+    },
     /// Report init status, library versions, and local config
     Doctor,
 }
@@ -101,6 +112,11 @@ async fn run() -> Result<()> {
         Commands::Install { package, udid } => {
             muxdrome_core::install(package, udid, log_progress()).await
         }
+        Commands::Refresh {
+            bundle_id,
+            ipa,
+            udid,
+        } => muxdrome_core::refresh(bundle_id, ipa, udid, io, log_progress()).await,
     }
 }
 

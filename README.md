@@ -68,6 +68,8 @@ make run-cli ARGS="sign ./app-unsigned.ipa --udid 00008120-00066CE114380032"  # 
 make run-cli ARGS="sign ./app-unsigned.ipa --name 'Demo' --bundle-id com.example.app"
 make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa"
 make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa --udid 00008120-00066CE114380032"
+make run-cli ARGS="refresh"                                                    # 列出选定 USB 设备上的用户 App
+make run-cli ARGS="refresh com.example.app.TEAMID"                             # 重签并重装（优先复用 work/ 内匹配 IPA，也可用 --ipa 指定）
 
 # GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/10-gpui-build-env.md）
 make build-gui
