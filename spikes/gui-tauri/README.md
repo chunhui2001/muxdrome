@@ -1,6 +1,6 @@
 # gui-tauri spike
 
-不要在本目录直接 `cargo run`：Cargo 会冒泡到仓库根 workspace，跑出的是 **`muxdrome` CLI**（`target/debug/muxdrome`），不是本 spike。
+不要在本目录直接 `cargo run`：Cargo 会冒泡到仓库根 workspace，跑出的是 **`muxdrome-cli` CLI**（`target/debug/muxdrome-cli`），不是本 spike。
 
 推荐在 `spikes/` 用 Makefile：
 

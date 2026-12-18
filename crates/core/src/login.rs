@@ -13,8 +13,6 @@ use crate::config;
 use crate::interact::Interact;
 use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
-const MISSING_ANISETTE_URL: &str =
-    "anisette_url is not set in config.toml; Apple ID account connect refused before contacting Apple";
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Suggested remote-v3 servers (same order as config.example.toml).
@@ -25,6 +23,11 @@ const SUGGESTED_ANISETTE_URLS: &[&str] = &[
     "https://ani3.stikstore.app",
     "https://new.ani.sidestore.io",
 ];
+
+/// Suggested remote-v3 servers for CLI menus and GUI pickers.
+pub fn suggested_anisette_urls() -> &'static [&'static str] {
+    SUGGESTED_ANISETTE_URLS
+}
 
 pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
     let (path, config) = config::load()?;
@@ -63,6 +66,7 @@ pub async fn connect_account(
             Ok(account) => break account,
             Err(err) if looks_like_password_rejection(&err) => {
                 log::error!("{err}");
+                io.report_error(&err);
                 if used_keychain_password {
                     log::info!("keychain password rejected; clearing it and prompting again");
                     let _ = crate::credentials::delete_password(email)?;
@@ -144,48 +148,7 @@ fn resolve_apple_id(
 
     log_account_list(current.as_deref(), accounts);
 
-    if accounts.is_empty() && current.is_none() {
-        let entered = io.ask("Apple ID email: ")?;
-        if entered.is_empty() {
-            bail!("Apple ID email is empty");
-        }
-        config::set_current_account(path, &entered)?;
-        log::info!("updated accounts in {}", path.display());
-        return Ok(entered);
-    }
-
-    io.say("Choose Apple ID:");
-    if current.is_some() {
-        io.say("  Enter  keep current");
-    }
-    for (index, email) in accounts.iter().enumerate() {
-        let mark = if current.as_deref() == Some(email.as_str()) {
-            " (current)"
-        } else {
-            ""
-        };
-        io.say(&format!("  {}  {email}{mark}", index + 1));
-    }
-    io.say("  Or type a new email");
-
-    let entered = io.ask("> ")?;
-    let chosen = match entered.as_str() {
-        "" => match current.as_deref() {
-            Some(email) => email.to_string(),
-            None => bail!("Apple ID email is empty"),
-        },
-        other => {
-            if let Ok(index) = other.parse::<usize>() {
-                if (1..=accounts.len()).contains(&index) {
-                    accounts[index - 1].clone()
-                } else {
-                    other.trim().to_string()
-                }
-            } else {
-                other.trim().to_string()
-            }
-        }
-    };
+    let chosen = io.choose_connect_account(current.as_deref(), accounts)?;
     if chosen.is_empty() {
         bail!("Apple ID email is empty");
     }
@@ -219,27 +182,7 @@ pub fn choose_existing_account(
     let chosen = if accounts.len() == 1 {
         accounts[0].clone()
     } else {
-        io.say("Choose Apple ID:");
-        if current.is_some() {
-            io.say("  Enter  keep current");
-        }
-        for (index, email) in accounts.iter().enumerate() {
-            let mark = if current == Some(email.as_str()) {
-                " (current)"
-            } else {
-                ""
-            };
-            io.say(&format!("  {}  {email}{mark}", index + 1));
-        }
-
-        let entered = io.ask("> ")?;
-        match parse_existing_account_choice(&entered, current, &accounts) {
-            Some(email) => email,
-            None if entered.is_empty() => bail!("no current apple_id; pick a listed number"),
-            None => {
-                bail!("unknown account; pick a listed number (new emails need muxdrome connect)")
-            }
-        }
+        io.choose_existing_account(current, &accounts)?
     };
 
     if current != Some(chosen.as_str()) {
@@ -276,28 +219,6 @@ fn known_accounts(current: Option<&str>, accounts: &[String]) -> Vec<String> {
         }
     }
     out
-}
-
-/// Parse chooser input: empty → current; `1..n` → list entry; otherwise exact email match.
-fn parse_existing_account_choice(
-    input: &str,
-    current: Option<&str>,
-    accounts: &[String],
-) -> Option<String> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return current.map(str::to_string);
-    }
-    if let Ok(index) = trimmed.parse::<usize>() {
-        if (1..=accounts.len()).contains(&index) {
-            return Some(accounts[index - 1].clone());
-        }
-        return None;
-    }
-    if accounts.iter().any(|item| item == trimmed) || current == Some(trimmed) {
-        return Some(trimmed.to_string());
-    }
-    None
 }
 
 async fn resolve_anisette_url_for_login(
@@ -351,6 +272,7 @@ async fn resolve_anisette_url(
             }
             Err(err) => {
                 log::error!("{err}");
+                io.report_error(&err.to_string());
                 io.say("Choose another anisette_url.");
             }
         }
@@ -358,55 +280,7 @@ async fn resolve_anisette_url(
 }
 
 fn prompt_anisette_url_choice(configured: Option<&str>, io: &dyn Interact) -> Result<String> {
-    io.say("Choose anisette_url:");
-    if configured.is_some() {
-        io.say("  Enter  keep current");
-    }
-    for (index, url) in SUGGESTED_ANISETTE_URLS.iter().enumerate() {
-        let mark = if configured == Some(*url) {
-            " (current)"
-        } else {
-            ""
-        };
-        io.say(&format!("  {}  {url}{mark}", index + 1));
-    }
-    io.say("  Or type a full https:// URL");
-
-    let entered = io.ask("> ")?;
-    match entered.as_str() {
-        "" => match configured {
-            Some(current) => Ok(current.to_string()),
-            None => {
-                log::error!("{MISSING_ANISETTE_URL}");
-                bail!("{MISSING_ANISETTE_URL}");
-            }
-        },
-        other => {
-            if let Ok(index) = other.parse::<usize>() {
-                if (1..=SUGGESTED_ANISETTE_URLS.len()).contains(&index) {
-                    return Ok(SUGGESTED_ANISETTE_URLS[index - 1].to_string());
-                }
-            }
-            normalize_anisette_url(other)
-        }
-    }
-}
-
-fn normalize_anisette_url(raw: &str) -> Result<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        bail!("anisette_url is empty");
-    }
-    let url = if trimmed.contains("://") {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        bail!("anisette_url must be an http(s) URL");
-    }
-    // Strip a trailing slash so config stays stable across re-entry.
-    Ok(url.trim_end_matches('/').to_string())
+    io.choose_anisette_url(configured, SUGGESTED_ANISETTE_URLS)
 }
 
 fn anisette_client_info_url(base: &str) -> String {
@@ -498,7 +372,8 @@ pub fn two_factor_prompt(
     Ok(TwoFactorCallbackResponse::SubmitCode(trimmed))
 }
 
-fn two_factor_wait_message(
+/// User-facing wait line for a 2FA prompt. Front-ends reuse this copy.
+pub fn two_factor_wait_message(
     params: &isideload::auth::apple_account::TwoFactorCallbackParams,
 ) -> String {
     if params.sms {
@@ -617,6 +492,7 @@ fn looks_like_anisette(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interact::normalize_anisette_url;
 
     #[test]
     fn normalize_adds_https_and_strips_slash() {
@@ -700,30 +576,5 @@ GrandSlam error during initial login request
     fn known_accounts_puts_current_first_without_dupes() {
         let accounts = known_accounts(Some("a@ex.com"), &["b@ex.com".into(), "a@ex.com".into()]);
         assert_eq!(accounts, vec!["a@ex.com", "b@ex.com"]);
-    }
-
-    #[test]
-    fn existing_account_choice_parses_enter_index_and_email() {
-        let accounts = vec!["a@ex.com".into(), "b@ex.com".into()];
-        assert_eq!(
-            parse_existing_account_choice("", Some("a@ex.com"), &accounts).as_deref(),
-            Some("a@ex.com")
-        );
-        assert_eq!(
-            parse_existing_account_choice("2", Some("a@ex.com"), &accounts).as_deref(),
-            Some("b@ex.com")
-        );
-        assert_eq!(
-            parse_existing_account_choice("b@ex.com", Some("a@ex.com"), &accounts).as_deref(),
-            Some("b@ex.com")
-        );
-        assert_eq!(
-            parse_existing_account_choice("9", Some("a@ex.com"), &accounts),
-            None
-        );
-        assert_eq!(
-            parse_existing_account_choice("new@ex.com", Some("a@ex.com"), &accounts),
-            None
-        );
     }
 }

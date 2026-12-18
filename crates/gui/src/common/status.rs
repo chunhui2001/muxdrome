@@ -5,9 +5,33 @@
 
 use muxdrome_core::{DoctorSnapshot, KeychainSession};
 
+use super::copy;
+
 /// Load the same summary `muxdrome doctor` reports.
-pub async fn load_snapshot() -> anyhow::Result<DoctorSnapshot> {
+async fn load_snapshot() -> anyhow::Result<DoctorSnapshot> {
     muxdrome_core::doctor_snapshot().await
+}
+
+/// Load status on a worker thread so a shell executor is not tied to tokio.
+pub async fn snapshot_on_worker() -> Result<DoctorSnapshot, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("muxdrome-status".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime
+                    .block_on(load_snapshot())
+                    .map_err(|err| err.to_string()),
+                Err(err) => Err(format!("status runtime failed: {err}")),
+            };
+            let _ = tx.send(result);
+        })
+        .map_err(|err| format!("status worker failed: {err}"))?;
+    rx.await
+        .unwrap_or_else(|_| Err("status worker dropped".into()))
 }
 
 /// Log a non-secret status line after a successful refresh.
@@ -93,12 +117,24 @@ pub fn needs_login_banner(snapshot: &DoctorSnapshot) -> bool {
             ))
 }
 
-pub const PAGE_HINT: &str =
-    "Read-only status (same fields as muxdrome doctor). Use the CLI to connect an Apple ID account or sign.";
-pub const CONFIG_MISSING_HINT: &str =
-    "Run muxdrome connect in the terminal to connect an Apple ID account.";
-pub const NEED_LOGIN_HINT: &str =
-    "No keychain session for the current Apple ID account. Run muxdrome connect in the terminal to connect that Apple ID account.";
+/// Label / value rows shared by every shell.
+pub fn status_rows(snapshot: &DoctorSnapshot) -> [(&'static str, String); 8] {
+    [
+        ("Config path", snapshot.config_path.display().to_string()),
+        ("Config file", config_file_label(snapshot).into()),
+        ("Apple ID", apple_id_label(snapshot)),
+        ("Keychain session", session_label(snapshot.session).into()),
+        ("usbmuxd", usbmuxd_label(snapshot).into()),
+        ("Devices", devices_label(snapshot)),
+        ("isideload", snapshot.isideload_version.into()),
+        ("idevice", snapshot.idevice_version.into()),
+    ]
+}
+
+pub fn config_missing_message(snapshot: &DoctorSnapshot) -> String {
+    copy::config_missing_banner(&snapshot.config_path, super::account::CONFIG_MISSING_HINT)
+}
+
 pub const LOAD_ERROR: &str = "could not read status";
 
 #[cfg(test)]

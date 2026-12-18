@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 迭代 1–8 已完成；**完成线未完成**（缺 USB 真机 + unsigned IPA；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 3：正式 GUI 脚手架与只读状态页已落地（默认 gpui-kit，构建可选 iced），见 [docs/08-phase3-plan.md](docs/08-phase3-plan.md)。
+> 状态：Phase 1 迭代 1–8 已完成；**完成线未完成**（缺 USB 真机 + unsigned IPA；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/08-phase3-plan.md](docs/08-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
 
 ## 文档索引
 
@@ -24,7 +24,7 @@
 ## 快速原则
 
 1. **优先复用开源**：签名 / 门户 / 设备通信不要从零协议堆砌（见 `03-open-source.md`）。
-2. **先 CLI，后 GUI**：clap 打通「签 + 装」，默认壳为 gpui-kit，构建可用 `GUI=iced` 换壳（见 `09`）。
+2. **先 CLI，后 GUI**：clap 打通「签 + 装」，默认壳为 gpui-kit，构建可用 `GUI_PROVIDER=iced` 换壳（见 `09`）。
 3. **不逆向 Sideloadly**：闭源兼容性差时，对照 Impactor / isideload / sideport 修协议更稳。
 4. **密钥不进仓库**：Apple ID、p12、配对文件只放本机钥匙串或 gitignore 路径。
 
@@ -36,7 +36,7 @@ muxdrome/
 ├── crates/
 │   ├── core/           # 共享库：config / devices / connect / sign / install / errors
 │   ├── cli/            # 薄封装：clap → core；终端密码 / 2FA / 满证询问
-│   └── gui/            # GUI 壳：默认 gpui-kit，构建可选 iced；只读状态页，调用 muxdrome-core
+│   └── gui/            # GUI：`common/` 无 UI 依赖；`provider/gpui/` / `provider/iced/` 各一底层。默认 gpui-kit，构建可选 iced；调用 muxdrome-core
 ├── third_party/
 │   └── isideload/      # vendored：连接 Apple ID 账号 / 门户 / 重签 / 安装（可改源码）
 ├── docs/               # 背景与设计文档
@@ -52,7 +52,7 @@ make help
 make update              # 更新依赖
 make build-cli           # 调试构建 CLI
 make package-cli         # 发布构建并打包到 dist/
-make run-cli ARGS="doctor"      # 调试构建并运行（ARGS 原样传给 muxdrome）
+make run-cli ARGS="doctor"      # 调试构建并运行（ARGS 原样传给 muxdrome-cli）
 make run-release-cli ARGS="certs"   # 运行 CLI 的 release 可执行文件
 make release-tag                # 推送当前分支、打 tag、创建 GitHub Release
 
@@ -65,19 +65,19 @@ make run-cli ARGS="certs"
 make run-cli ARGS="sign ./app-unsigned.ipa"   # 产物：$MUXDROME_HOME/work/*.app 与 *-signed.ipa
 make run-cli ARGS="install ./app-unsigned.ipa"
 
-# GUI：构建时选壳。默认 GUI=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/10-gpui-build-env.md）
+# GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/10-gpui-build-env.md）
 make build-gui
 make run-gui
 make run-release-gui
 make package-gui
 # 或 iced（本机 Command Line Tools 即可）
-make build-gui GUI=iced
-make run-gui GUI=iced
-make run-release-gui GUI=iced
-make package-gui GUI=iced
+make build-gui GUI_PROVIDER=iced
+make run-gui GUI_PROVIDER=iced
+make run-release-gui GUI_PROVIDER=iced
+make package-gui GUI_PROVIDER=iced
 ```
 
-关闭 GUI 窗口后进程退出。首页只读展示与 `muxdrome doctor` 相同的摘要（配置路径、脱敏邮箱、钥匙串会话、usbmuxd、设备数、库版本）。连接 Apple ID 账号与签装仍走 CLI，GUI 连接 Apple ID 账号从迭代 4 开始。一次构建只启用一套壳。
+关闭 GUI 窗口后进程退出。首页展示与 `muxdrome doctor` 相同的摘要（配置路径、脱敏邮箱、钥匙串会话、usbmuxd、设备数、库版本）。窗口内可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI，GUI 签装从迭代 6 开始。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
 
 版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。
 

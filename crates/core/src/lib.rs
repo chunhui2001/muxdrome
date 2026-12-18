@@ -36,10 +36,15 @@ pub use errors::{
     PASSWORD_REJECTED, USBMUXD_UNREACHABLE,
 };
 pub use install::{run as install, InstallOutcome};
-pub use interact::Interact;
+pub use interact::{
+    normalize_anisette_url, parse_existing_account_choice, Interact, LogoutChoice,
+};
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;
-pub use login::{attempt_login, run as connect, two_factor_prompt};
+pub use login::{
+    attempt_login, run as connect, suggested_anisette_urls, two_factor_prompt,
+    two_factor_wait_message,
+};
 pub use logout::{clear_account, logout_all, logout_one, run as quit, LogoutTarget};
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};

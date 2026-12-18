@@ -3,7 +3,7 @@ name = "muxdrome-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GUI shells for muxdrome (gpui-kit or iced; status page)"
+description = "GUI shells for muxdrome (gpui-kit or iced; status, connect, quit)"
 rust-version = "1.100"
 
 [[bin]]
@@ -24,4 +24,4 @@ gpui-kit = { workspace = true, optional = true }
 iced = { workspace = true, optional = true }
 log.workspace = true
 muxdrome-core = { path = "../core" }
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync", "rt"] }

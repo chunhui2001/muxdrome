@@ -6,7 +6,7 @@ license.workspace = true
 description = "CLI for signing and installing IPAs with an Apple ID"
 
 [[bin]]
-name = "muxdrome"
+name = "muxdrome-cli"
 path = "src/main.rs"
 
 [dependencies]

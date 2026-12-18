@@ -74,5 +74,7 @@
 | 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |
 | 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `09-gui-tech-choice.md` |
 | 2026-12-18 | Phase 3 迭代 2：抽出 `muxdrome-core`；CLI 变薄，连接 Apple ID 账号 / 签名仍只有一套实现 |
-| 2026-12-18 | Phase 3 迭代 3：`crates/gui` 脚手架与只读 doctor 状态页；默认 `GUI=gpui`（gpui-kit），可选 `GUI=iced`；`make build-gui` / `make run-gui` |
+| 2026-12-18 | Phase 3 迭代 3：`crates/gui` 脚手架与只读 doctor 状态页；默认 `GUI_PROVIDER=gpui`（gpui-kit），可选 `GUI_PROVIDER=iced`；`make build-gui` / `make run-gui` |
+| 2026-12-18 | Phase 3 迭代 4：GUI 连接 / 退出 Apple ID 账号；core `Interact` 改为结构化回调（CLI stdin / GUI 面板） |
+| 2026-12-18 | GUI crate 拆成 `common/`（无 UI 依赖）与 `provider/gpui/` / `provider/iced/` 两套底层，便于后期换 UI |
 | 2026-12-18 | `sign` 在 `$MUXDROME_HOME/work/` 同时写出已签名 `.app` 与 `-signed.ipa` |

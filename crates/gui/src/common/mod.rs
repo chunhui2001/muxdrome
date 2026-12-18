@@ -1,0 +1,12 @@
+//! Toolkit-agnostic GUI logic shared by every provider.
+//!
+//! Providers (`provider/gpui`, `provider/iced`) depend on this module. This
+//! module does not import gpui-kit, iced, or any other UI toolkit, so a
+//! provider upgrade stays local.
+
+pub mod account;
+pub mod app;
+pub mod copy;
+pub mod interact;
+pub mod logging;
+pub mod status;

@@ -86,42 +86,9 @@ fn choose_logout_account(cfg: &Config, io: &dyn Interact) -> Result<LogoutTarget
         bail!("no accounts in config.toml; nothing to quit");
     }
 
-    io.say("Choose account to quit:");
-    if current.is_some() {
-        io.say("  Enter  current account");
-    }
-    for (index, email) in accounts.iter().enumerate() {
-        let mark = if current == Some(email.as_str()) {
-            " (current)"
-        } else {
-            ""
-        };
-        io.say(&format!("  {}  {email}{mark}", index + 1));
-    }
-    io.say("  a  all accounts (also clears shared Anisette state)");
-
-    let entered = io.ask("> ")?;
-    match entered.as_str() {
-        "" => match current {
-            Some(email) => Ok(LogoutTarget::One(email.to_string())),
-            None => bail!("no current apple_id; pick a number or a"),
-        },
-        "a" | "A" => Ok(LogoutTarget::All),
-        other => {
-            if let Ok(index) = other.parse::<usize>() {
-                if (1..=accounts.len()).contains(&index) {
-                    return Ok(LogoutTarget::One(accounts[index - 1].clone()));
-                }
-            }
-            let email = other.trim();
-            if email.is_empty() {
-                bail!("no account selected");
-            }
-            if accounts.iter().any(|item| item == email) || current == Some(email) {
-                return Ok(LogoutTarget::One(email.to_string()));
-            }
-            bail!("unknown account {email}; pick a listed number or a");
-        }
+    match io.choose_logout_account(current, accounts)? {
+        crate::interact::LogoutChoice::One(email) => Ok(LogoutTarget::One(email)),
+        crate::interact::LogoutChoice::All => Ok(LogoutTarget::All),
     }
 }
 

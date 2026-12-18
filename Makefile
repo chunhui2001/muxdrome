@@ -3,9 +3,9 @@
 #   make update               更新依赖（刷新 Cargo.lock）
 #   make build-cli            调试构建 CLI
 #   make package-cli          发布构建，并把 CLI 二进制打成 dist/ 归档
-#   make run-cli ARGS=…       调试构建并运行（ARGS 原样传给 muxdrome）
+#   make run-cli ARGS=…       调试构建并运行（ARGS 原样传给 muxdrome-cli）
 #   make run-release-cli ARGS=…   运行 CLI 的 release 可执行文件
-#   make build-gui            调试构建 GUI（默认 GUI=gpui；可选 GUI=iced）
+#   make build-gui            调试构建 GUI（默认 GUI_PROVIDER=gpui；可选 GUI_PROVIDER=iced）
 #   make run-gui              调试构建并启动 GUI 窗口
 #   make run-release-gui      发布构建并启动 GUI 窗口
 #   make package-gui          发布构建，并把 GUI 二进制打成 dist/ 归档
@@ -23,29 +23,32 @@
 #   make run-release-cli ARGS=certs
 
 CARGO       ?= cargo
-CLI_PACKAGE ?= muxdrome-cli
-GUI_PACKAGE ?= muxdrome-gui
-# gpui = gpui-kit shell (default). iced = iced shell.
-# GUI         ?= gpui
-GUI         ?= iced
-BIN         ?= muxdrome
-GUI_BIN     ?= muxdrome-gui
-LOG_TAG		?=info,iced_winit=off,iced_wgpu=off,iced_runtime=off,wgpu_core=off,wgpu_hal=off,naga=off
 
-ifeq ($(filter $(GUI),gpui iced),)
-$(error GUI must be gpui or iced)
+# gpui = gpui-kit shell (default). iced = iced shell.
+GUI_PROVIDER         ?= gpui
+# GUI_PROVIDER         ?= iced
+
+ifeq ($(filter $(GUI_PROVIDER),gpui iced),)
+$(error GUI_PROVIDER must be gpui or iced)
 endif
 
-GUI_CARGO_FLAGS := --no-default-features --features $(GUI)
+GUI_CARGO_FLAGS := --no-default-features --features $(GUI_PROVIDER)
+LOG_TAG		?=info,iced_winit=off,iced_wgpu=off,iced_runtime=off,wgpu_core=off,wgpu_hal=off,naga=off
 
 # Strip surrounding quotes with tr octal \042 so this line has no raw " (keeps editor highlighting intact).
 VERSION := $(shell awk '/^version = / { print $$3; exit }' Cargo.toml | tr -d '\042')
 HOST    := $(shell rustc -vV | awk '/^host:/ { print $$2 }')
 DIST    := dist
-ARCHIVE := $(DIST)/$(BIN)-$(VERSION)-$(HOST).tar.gz
-GUI_ARCHIVE := $(DIST)/$(GUI_BIN)-$(GUI)-$(VERSION)-$(HOST).tar.gz
-RELEASE_BIN := target/release/$(BIN)
+
+CLI_BIN     ?= muxdrome-cli
+GUI_BIN     ?= muxdrome-gui
+
+CLI_ARCHIVE := $(DIST)/$(CLI_BIN)-$(VERSION)-$(HOST).tar.gz
+GUI_ARCHIVE := $(DIST)/$(GUI_BIN)-$(GUI_PROVIDER)-$(VERSION)-$(HOST).tar.gz
+RELEASE_CLI_BIN := target/release/$(CLI_BIN)
 RELEASE_GUI_BIN := target/release/$(GUI_BIN)
+CLI_PACKAGE ?= muxdrome-cli
+GUI_PACKAGE ?= muxdrome-gui
 
 .PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui release-tag
 
@@ -56,13 +59,13 @@ help: ## 显示快捷指令
 	@echo ''
 	@echo '  make update                         更新依赖（cargo update，写入 Cargo.lock）'
 	@echo '  make build-cli                      调试构建 CLI'
-	@echo '  make package-cli                    发布构建并打包到 $(ARCHIVE)'
+	@echo '  make package-cli                    发布构建并打包到 $(CLI_ARCHIVE)'
 	@echo '  make run-cli ARGS=…                 调试构建并运行，参数经 ARGS 传入'
-	@echo '  make run-release-cli ARGS=…         构建并运行 $(RELEASE_BIN)'
-	@echo '  make build-gui GUI=gpui|iced        调试构建 GUI（默认 $(GUI)）'
-	@echo '  make run-gui GUI=gpui|iced          调试构建并启动 GUI 窗口'
-	@echo '  make run-release-gui GUI=gpui|iced  发布构建并启动 GUI 窗口'
-	@echo '  make package-gui GUI=gpui|iced      发布构建并打包到 $(GUI_ARCHIVE)'
+	@echo '  make run-release-cli ARGS=…         构建并运行 $(RELEASE_CLI_BIN)'
+	@echo '  make build-gui GUI_PROVIDER=gpui|iced        调试构建 GUI（默认 $(GUI_PROVIDER)）'
+	@echo '  make run-gui GUI_PROVIDER=gpui|iced          调试构建并启动 GUI 窗口'
+	@echo '  make run-release-gui GUI_PROVIDER=gpui|iced  发布构建并启动 GUI 窗口'
+	@echo '  make package-gui GUI_PROVIDER=gpui|iced      发布构建并打包到 $(GUI_ARCHIVE)'
 	@echo '  make release-tag                    推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release'
 	@echo ''
 	@echo 'ARGS 示范（run-cli / run-release-cli 通用）：'
@@ -77,11 +80,11 @@ help: ## 显示快捷指令
 	@echo "  RUST_LOG=debug make run-cli ARGS='install ./app-unsigned.ipa'"
 	@echo '  RUST_LOG=debug make run-release-cli ARGS=certs'
 	@echo '  make run-gui'
-	@echo '  make run-gui GUI=iced'
+	@echo '  make run-gui GUI_PROVIDER=iced'
 	@echo '  make run-release-gui'
-	@echo '  make run-release-gui GUI=iced'
+	@echo '  make run-release-gui GUI_PROVIDER=iced'
 	@echo '  make package-gui'
-	@echo '  make package-gui GUI=gpui'
+	@echo '  make package-gui GUI_PROVIDER=gpui'
 	@echo ''
 	@echo '当前版本 $(VERSION)  目标 $(HOST)'
 
@@ -94,11 +97,11 @@ build-cli: ## 调试构建 CLI
 package-cli: ## 发布构建并打包 CLI 二进制
 	$(CARGO) build --release -p $(CLI_PACKAGE)
 	mkdir -p $(DIST)
-	rm -f $(ARCHIVE) $(ARCHIVE).sha256
-	tar -C target/release -czf $(ARCHIVE) $(BIN)
-	shasum -a 256 $(ARCHIVE) > $(ARCHIVE).sha256
-	@echo "packed $(ARCHIVE)"
-	@cat $(ARCHIVE).sha256
+	rm -f $(CLI_ARCHIVE) $(CLI_ARCHIVE).sha256
+	tar -C target/release -czf $(CLI_ARCHIVE) $(CLI_BIN)
+	shasum -a 256 $(CLI_ARCHIVE) > $(CLI_ARCHIVE).sha256
+	@echo "packed $(CLI_ARCHIVE)"
+	@cat $(CLI_ARCHIVE).sha256
 
 ## 调试构建并运行 CLI
 # make run-cli ARGS="doctor"
@@ -109,11 +112,11 @@ run-cli:
 # make run-release-cli ARGS="doctor"
 run-release-cli:
 	$(CARGO) build --release -p $(CLI_PACKAGE)
-	./$(RELEASE_BIN) $(ARGS)
+	./$(RELEASE_CLI_BIN) $(ARGS)
 
 ## 调试构建 GUI
-# GUI=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/10-gpui-build-env.md
-# GUI=iced：本机 Command Line Tools 即可
+# GUI_PROVIDER=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/10-gpui-build-env.md
+# GUI_PROVIDER=iced：本机 Command Line Tools 即可
 build-gui:
 	@# cargo build -p muxdrome-gui --no-default-features --features gpui
 	@# cargo build -p muxdrome-gui --no-default-features --features iced
@@ -121,21 +124,21 @@ build-gui:
 
 ## 调试构建并启动 GUI
 # make run-gui
-# make run-gui GUI=iced
+# make run-gui GUI_PROVIDER=iced
 run-gui:
 	$(CARGO) run -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) -- $(ARGS)
 
 ## 发布构建并启动 GUI
 # make run-release-gui
-# make run-release-gui GUI=iced
+# make run-release-gui GUI_PROVIDER=iced
 run-release-gui:
 	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
 	RUST_LOG=$(LOG_TAG) ./$(RELEASE_GUI_BIN) $(ARGS)
 
 ## 发布构建并打包 GUI
-# GUI=gpui 或 GUI=iced；归档名带上壳名，避免互相覆盖
+# GUI_PROVIDER=gpui 或 GUI_PROVIDER=iced；归档名带上壳名，避免互相覆盖
 # make package-gui
-# make package-gui GUI=gpui
+# make package-gui GUI_PROVIDER=gpui
 package-gui:
 	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
 	mkdir -p $(DIST)
@@ -161,6 +164,6 @@ release-tag: ## 推送、打 tag、创建 GitHub Release
 	git push origin HEAD
 	git tag -a "v$(VERSION)" -m "muxdrome $(VERSION)"
 	git push origin "refs/tags/v$(VERSION)"
-	gh release create "v$(VERSION)" "$(ARCHIVE)" "$(ARCHIVE).sha256" \
+	gh release create "v$(VERSION)" "$(CLI_ARCHIVE)" "$(CLI_ARCHIVE).sha256" \
 		--title "muxdrome $(VERSION)" \
 		--notes "muxdrome $(VERSION)"

@@ -1,7 +1,7 @@
 # GPUI 构建环境依赖与安装
 
 日期：2026-12-18  
-范围：在 macOS 上构建本仓库的 GPUI 代码（当前为 [`spikes/gui-gpui`](../spikes/gui-gpui) 与 [`spikes/gui-gpui-kit`](../spikes/gui-gpui-kit)；正式 `crates/gui` 在 `GUI=gpui` 时）。`GUI=iced` 不依赖本文的 Metal Toolchain。纯 CLI 构建不依赖本文环境。
+范围：在 macOS 上构建本仓库的 GPUI 代码（当前为 [`spikes/gui-gpui`](../spikes/gui-gpui) 与 [`spikes/gui-gpui-kit`](../spikes/gui-gpui-kit)；正式 `crates/gui` 在 `GUI_PROVIDER=gpui` 时）。`GUI_PROVIDER=iced` 不依赖本文的 Metal Toolchain。纯 CLI 构建不依赖本文环境。
 
 GPUI 在 macOS 上用 Metal 画窗口。本仓库 spike 采用官方 crates.io 的 `gpui` / `gpui_platform` **0.3**，并且只开了 `font-kit`。这条默认路径会在 **`cargo build` 期间**调用 Xcode 的 `metal` 和 `metallib`，把 `shaders.metal` 编成 `shaders.metallib` 打进二进制。因此构建机需要完整 Xcode，以及（Xcode 26 起）单独安装的 Metal Toolchain。Command Line Tools 提供不了这两个编译工具。
 
@@ -69,7 +69,7 @@ GPUI / gpui-kit（含 spike 与日后的正式 GUI）需要 rustc **1.100+**。�
 rustup toolchain install 1.100.1
 ```
 
-仓库根目录与这两个 spike 目录都有 `rust-toolchain.toml`，`cargo` 会选用 1.100.1。正式 GUI 默认用 `make build-gui` / `make run-gui`（`GUI=gpui`）。release 窗口用 `make run-release-gui`。换 iced 壳用 `make run-gui GUI=iced` 或 `make run-release-gui GUI=iced`。
+仓库根目录与这两个 spike 目录都有 `rust-toolchain.toml`，`cargo` 会选用 1.100.1。正式 GUI 默认用 `make build-gui` / `make run-gui`（`GUI_PROVIDER=gpui`）。release 窗口用 `make run-release-gui`。换 iced 壳用 `make run-gui GUI_PROVIDER=iced` 或 `make run-release-gui GUI_PROVIDER=iced`。
 
 ### 2. 安装完整 Xcode
 
@@ -200,5 +200,5 @@ gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 | egui / iced spike | 不要（本机 CLT 即可） |
 | Tauri spike | 按其自身 Node / WebView 要求 |
 | `spikes/gui-gpui` / `spikes/gui-gpui-kit` | **要**：完整 Xcode +（Xcode 26+）Metal Toolchain；rustc 1.100+ |
-| 正式 `crates/gui` 且 `GUI=gpui`（默认，gpui-kit） | **要**：同上。启动：`make run-gui` |
-| 正式 `crates/gui` 且 `GUI=iced` | 不要本文的 Metal Toolchain。启动：`make run-gui GUI=iced` |
+| 正式 `crates/gui` 且 `GUI_PROVIDER=gpui`（默认，gpui-kit） | **要**：同上。启动：`make run-gui` |
+| 正式 `crates/gui` 且 `GUI_PROVIDER=iced` | 不要本文的 Metal Toolchain。启动：`make run-gui GUI_PROVIDER=iced` |

@@ -13,7 +13,7 @@ use muxdrome_core::Interact;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "muxdrome",
+    name = "muxdrome-cli",
     about = "Sign and install IPAs with an Apple ID (Sideloadly-class tool)",
     long_about = None
 )]

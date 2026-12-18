@@ -4,7 +4,7 @@
 
 路径约定：
 
-- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`09-gui-tech-choice.md`](09-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI=gpui` 或 `GUI=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
+- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`09-gui-tech-choice.md`](09-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI_PROVIDER=gpui` 或 `GUI_PROVIDER=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
 - **以 `09` 为准**：迭代 3 起脚手架 / Makefile（`build-gui` / `run-gui`）按该文档约束实现；换壳不影响 core API。
 - Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案（见 `errors`）；默认 `info` 不打 token、密码、cookie、p12。
 
@@ -34,7 +34,7 @@
 - 一台已「信任此电脑」的 iPhone / iPad（USB；Wi‑Fi 迭代另需无线显示 / 配对仍有效）。
 - 备用 Apple ID + 自有流水线 unsigned IPA（与 Phase 1 相同）。
 - GUI 验收在本机窗口操作；守护验收用 `launchctl` 与日志文件，不依赖 GUI 常驻。
-- 选型迭代：五份最小可运行 spike（可丢弃），不必接钥匙串或真机。`GUI=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 [`10-gpui-build-env.md`](10-gpui-build-env.md)）；`GUI=iced` 用本机 Command Line Tools 即可。
+- 选型迭代：五份最小可运行 spike（可丢弃），不必接钥匙串或真机。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 [`10-gpui-build-env.md`](10-gpui-build-env.md)）；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
 
 ## 目标仓库形态（本阶段结束时）
 
@@ -43,7 +43,7 @@ muxdrome/
 ├── crates/
 │   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
 │   ├── cli/           # 薄封装：clap → core
-│   ├── gui/           # 默认 gpui-kit，构建可选 iced → core（见 09-gui-tech-choice.md）
+│   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 09-gui-tech-choice.md）
 │   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
 ├── docs/
 │   └── 09-gui-tech-choice.md   # 迭代 1 产出：选型结论
@@ -133,11 +133,11 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ## 迭代 3 — GUI 脚手架与状态页
 
-按 [`09-gui-tech-choice.md`](09-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI=iced` 用本机 Command Line Tools 即可。
+按 [`09-gui-tech-choice.md`](09-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
 
-`Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。构建可用 `GUI=gpui`（默认）或 `GUI=iced` 选壳。
+`Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。构建可用 `GUI_PROVIDER=gpui`（默认）或 `GUI_PROVIDER=iced` 选壳。
 
-状态：已完成（2026-12-18，本机核对）。同日补上构建时选壳：`GUI=gpui`（默认，gpui-kit）或 `GUI=iced`。
+状态：已完成（2026-12-18，本机核对）。同日补上构建时选壳：`GUI_PROVIDER=gpui`（默认，gpui-kit）或 `GUI_PROVIDER=iced`。
 
 ### 验收清单
 
@@ -152,7 +152,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 1. 通过。`make run-gui` 出窗；状态与同机 `muxdrome doctor` 一致（配置 present、会话 present、usbmuxd reachable、`devices total 0 usb 0`、isideload 0.6.4 / idevice 0.1.68）。邮箱在 GUI 脱敏。
 2. 通过。空 `MUXDROME_HOME`：提示缺配置并引导终端连接 Apple ID 账号（`connect`），会话 none；真实配置：会话 present 与设备摘要。
 3. 通过。UI 与默认 `info` 日志无密码、token、p12；GUI 不写配置目录。
-4. 通过。`make run-gui GUI=iced` 出同一套字段；`GUI=gpui` 仍走 gpui-kit。同时打开 `gpui` 与 `iced` 会在编译期失败。
+4. 通过。`make run-gui GUI_PROVIDER=iced` 出同一套字段；`GUI_PROVIDER=gpui` 仍走 gpui-kit。同时打开 `gpui` 与 `iced` 会在编译期失败。
 
 ---
 
@@ -161,6 +161,8 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则引导去配置或应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `connect` 相同。提供退出当前账号（对齐 `quit` 单账号）。
 
 终端专用回调改为 core 可注入的 **交互 trait**（CLI 用 stdin；GUI 用对话框 / 面板）。
+
+状态：代码已落地（2026-12-18）。窗口与同一套 `Interact` 路径已核；真账号成功连接 / 2FA / 窗口内退出仍待本机窗口操作补勾。
 
 ### 验收清单
 
@@ -171,10 +173,10 @@ GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮�
 
 ### 验收指南
 
-1. 未连接 Apple ID 账号 → GUI 连接 Apple ID 账号 → 成功 → 状态页会话变为 present。
-2. 故意错密一次：固定拒绝文案；配置文件无密码字段。
-3. 需要 2FA 时窗口可输入验证码并完成连接 Apple ID 账号（与 CLI 同账号）。
-4. 退出账号后再打开 GUI：会话 missing。
+1. 未连接 Apple ID 账号 → GUI 连接 Apple ID 账号 → 成功 → 状态页会话变为 present。*本机：空 `MUXDROME_HOME` 窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
+2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。*
+3. 需要 2FA 时窗口可输入验证码并完成连接 Apple ID 账号（与 CLI 同账号）。*窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
+4. 退出账号后再打开 GUI：会话 missing。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待本机点一次。*
 
 ---
 
