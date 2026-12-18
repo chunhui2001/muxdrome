@@ -23,6 +23,8 @@
 
 ## Phase 2 — 实用增强
 
+迭代拆分、每步验收清单和验收指南见 [11-phase2-plan.md](11-phase2-plan.md)。安装目标本阶段仍只认 USB；Wi‑Fi 安装留在 Phase 3。
+
 - [ ] `--bundle-id` / `--name` 覆盖
 - [ ] `--udid` 指定设备
 - [ ] 安装进度输出
@@ -79,3 +81,4 @@
 | 2026-12-18 | GUI crate 拆成 `common/`（无 UI 依赖）与 `provider/gpui/` / `provider/iced/` 两套底层，便于后期换 UI |
 | 2026-12-18 | `sign` 在 `$MUXDROME_HOME/work/` 同时写出已签名 `.app` 与 `-signed.ipa` |
 | 2026-12-18 | Phase 1 迭代 7 真机完成：USB 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
+| 2026-12-18 | Phase 2 迭代计划落地：`docs/11-phase2-plan.md`（覆盖 / `--udid` / 进度 / refresh / 脱敏 debug / 撤销判定） |

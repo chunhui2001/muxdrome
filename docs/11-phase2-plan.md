@@ -1,0 +1,289 @@
+# Phase 2 开发计划 — 实用增强
+
+总验收（来自 [05-roadmap.md](05-roadmap.md)）：在 Phase 1 已能「签 + USB 装」的前提下，补齐日常侧载会用到的覆盖项、设备选择、进度、续签刷新、安全 debug 日志，以及（若满额询问仍不够）显式证书撤销。本阶段结束时，CLI 能在多台 USB 设备并存时指定目标、改 Bundle ID / 显示名、看到安装进度，并对已装 App 做一次 `refresh`。
+
+路径约定：
+
+- 业务只进 `muxdrome-core`；`cli` 只加参数解析和终端输出。GUI 本阶段不改功能，但 core API 要能被 Phase 3 直接复用（`--udid`、进度回调、`refresh`）。
+- Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案；默认 `info` 不打 token、密码、cookie、p12。
+- 安装目标仍只认 **USB**。`devices` 可以列出 `network`，但本阶段 `install` / `refresh` 不走 Wi‑Fi。Wi‑Fi 安装留在 Phase 3 迭代 8。
+- [07-phase1-plan.md](07-phase1-plan.md) 写过「Wi‑Fi 安装留在 Phase 2」，以路线图和 [08-phase3-plan.md](08-phase3-plan.md) 为准：Wi‑Fi 不在本阶段。
+
+每完成一个迭代就停下来，按该迭代的验收清单和验收指南核对，再进入下一步。
+
+## 前置条件
+
+| 条件 | 说明 |
+|------|------|
+| Phase 1 命令可用 | `sign` / `install` / `devices` / `certs` 已能跑通。完成线总场景可并行补跑，不阻塞本阶段文档与编码 |
+| 真机验收 | 迭代 2 起需要至少一台已信任 USB iPhone 或 iPad。两台 USB 设备能做满 `--udid` 正向/负向则更好 |
+| 共享库 | 签装逻辑已在 `crates/core`。不要在 GUI 里另写一套覆盖 / 选设备 / 刷新 |
+| Phase 3 | GUI 签装可继续按「恰好一台 USB」推进；本阶段的 `--udid` / 进度落地后，GUI 再复用 |
+
+## 本阶段不做
+
+这些仍属 Phase 3 / 4 或明确延后：
+
+- Wi‑Fi 安装（connection = `network` 的设备仍不能作为 `install` / `refresh` 目标）
+- GUI 功能扩展（可选在文档里记「core 已提供的接口」，不在本阶段改窗口）
+- dylib / framework 注入、去 extension、Apple Silicon 装 iOS App
+- 自动撤销证书（满额仍询问；拒绝则失败）
+- 后台 / 定时 refresh 守护（Phase 3 迭代 9；本阶段只做 CLI `refresh`）
+- 把密码、token、GrandSlam 正文打进默认日志
+
+## 建议测试环境
+
+- macOS，本机 `usbmuxd` 可用。
+- 一台已「信任此电脑」并打开开发者模式的 iPhone 或 iPad；`--udid` 双机用例需要第二台 USB 设备。
+- 备用 Apple ID + 自有流水线 unsigned IPA（与 Phase 1 相同，例如 `arkomobile-unsigned.ipa`）。
+- 负向测试用损坏 IPA、不存在的 UDID、非法 Bundle ID；不要用无权安装的包。
+- `RUST_LOG=debug` 验收在本机终端完成；不要把 `DEBUG_SENSITIVE=1` 写进脚本或文档默认命令。
+
+## 建议命令形态（实现时可微调拼写，语义保持）
+
+```text
+muxdrome sign    <ipa> [--bundle-id ID] [--name NAME]
+muxdrome install <ipa> [--bundle-id ID] [--name NAME] [--udid UDID]
+muxdrome refresh [bundle-id] [--udid UDID]
+muxdrome certs revoke <serial>          # 仅当迭代 6 判定需要独立命令
+```
+
+不传新参数时，行为必须与 Phase 1 一致。
+
+---
+
+## 迭代 1 — `--bundle-id` / `--name` 覆盖
+
+状态：未开始。
+
+给 `sign` 和 `install` 增加可选覆盖。签名不依赖设备，本迭代可以在没有 USB 的情况下先做 `sign` 验收。
+
+- `--bundle-id`：改主 App 的 `CFBundleIdentifier`（以及按现有规则跟主 ID 走的 extension）。随后仍按 Phase 1 规则追加 team 后缀（`{id}.{team_id}`）。非法 ID（空、含空格、明显不是反向 DNS）在请求 Apple 之前失败。
+- `--name`：改主屏幕显示名。优先写 `CFBundleDisplayName`；若包里只有 `CFBundleName`，一并更新，保证图标下的名字与参数一致。空名字拒绝。
+- 两个参数可单独或同时使用。不传则完全沿用 IPA 内原值。
+- 改 Bundle ID 会按**新** ID 走门户（可能占用免费账号每周 App ID 额度）；只改 `--name` 不占新 App ID。日志要打出覆盖前后的 ID / 名字。
+- `install` 若因无 USB 跳过安装，`work/` 里留下的已签名包必须已经带上本次覆盖。
+
+### 验收清单
+
+- [ ] `sign --help` / `install --help` 能看到 `--bundle-id` 与 `--name`。
+- [ ] 不传新参数时，`sign` 产物的 Bundle ID / 显示名与 Phase 1 相同。
+- [ ] `sign --name` 后，`work/` 里 `.app` 的显示名与参数一致；Bundle ID 不变。
+- [ ] `sign --bundle-id` 后，`codesign -dv` 的 identifier 为 `{新ID}.{team_id}`（或与现有 team 后缀规则一致），且与未覆盖时的 identifier 不同。
+- [ ] 非法 `--bundle-id` / 空 `--name`：退出码非 0，日志指出是哪一项，不创建半成品覆盖包冒充成功。
+- [ ] 默认 `info` 日志与仓库仍无密码、token、p12。
+
+### 验收指南
+
+1. 对自有 unsigned IPA 先跑一次不带参数的 `sign`，记下 identifier 与显示名（`codesign -dv` / `defaults read` 或 `plutil -p …/Info.plist`）。
+2. 再跑 `sign --name 'Muxdrome Test'`，确认 `Info.plist` 显示名已改，identifier 与第 1 步相同。
+3. 跑 `sign --bundle-id com.example.muxdrome.phase2`，确认 identifier 已变且带 team 后缀；`certs` / 门户侧若出现新 App ID，属预期。免费号注意本周额度，优先用可丢弃的测试 ID。
+4. 故意传入 `not a bundle id` 和空 `--name`，确认失败文案可读。
+5. 不插 USB 执行 `install --name …`：签名完成、安装按 Phase 1 跳过，`work/` 包上的名字已是覆盖后的值。
+
+---
+
+## 迭代 2 — `--udid` 指定 USB 设备
+
+状态：未开始。
+
+Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代允许用 `--udid` 点名一台 **USB** 设备。
+
+规则写死如下：
+
+| 调用 | 行为 |
+|------|------|
+| 不传 `--udid` | 与 Phase 1 相同：恰好一台 USB 才安装；0 台或多台则签名后黄字跳过（退出码 0），已签名包进 `work/` |
+| `--udid` 对应一台当前为 USB 的设备 | 登记该 UDID、按该设备重签、安装。旁边可以同时有其他 USB / network 设备 |
+| `--udid` 只以 `network` 出现 | 不安装。日志说明本阶段只装 USB，并提示改插数据线。已签名包进 `work/` |
+| `--udid` 当前看不见 | 不安装。日志说明找不到该 UDID，并提示先跑 `devices` |
+| `--udid` 格式明显非法 | 请求设备之前失败 |
+
+不传 `--udid` 时不得静默改成「自动选第一台」。`devices` 表格继续列出 USB 与 network，本迭代不改列表语义。
+
+### 验收清单
+
+- [ ] 不传 `--udid`、只插一台 USB：安装成功，与 Phase 1 相同。
+- [ ] 不传 `--udid`、两台 USB：仍跳过安装，文案仍要求只留一台（或提示改用 `--udid`，但不得偷偷装其中一台）。
+- [ ] 两台设备同时可见时，`install --udid <其中一台 USB>` 只装到该机；另一台主屏无新图标。
+- [ ] `--udid` 指向仅 `network` 的设备：不安装，文案提到 USB，不出现「no USB」这种让人以为完全没设备的歧义（可同时说明当前是 network）。
+- [ ] `--udid` 不存在：不安装，提示核对 `devices`。
+- [ ] 签名仍先于选设备；选设备失败时 `work/` 保留已签名包。
+
+### 验收指南
+
+1. 只留一台 USB，不传 `--udid` 跑 `install`，确认主屏有图标、冷启动进启动页。
+2. 同时连接两台 USB，不传 `--udid` 再跑：签名完成、安装跳过、两台都没有因这次命令新装上。
+3. 保持两台都连着，对其中一台执行 `install --udid <UDID>`（UDID 以 `devices` 为准）：只有目标机出现 / 更新图标。
+4. 拔掉目标机 USB、保留其无线显示（`devices` 为 `network`），再 `install --udid <同一 UDID>`：不得装上，日志说明需要 USB。
+5. `install --udid not-a-device`：失败或跳过（按上表），日志不含底层堆栈作为主消息。
+
+---
+
+## 迭代 3 — 安装进度输出
+
+状态：未开始。
+
+`isideload` 的 `sign_app` / `install_app` 已有进度回调，当前 CLI 传入 `None` / 空闭包。本迭代把进度接到 core，再打到 CLI。
+
+- 签名阶段至少有阶段进度（开始、门户、codesign 一类可区分的节点即可；不必假装每个节点都有精确百分比）。
+- 安装阶段输出 0–100 的百分比。间隔要可读：例如每增加约 10% 或阶段变化才打一行，避免刷屏。
+- core 提供回调（或等价进度流），CLI 写日志；GUI 本阶段不接，但不要把进度只写死在 `cli` 的 `println`。
+- 非 TTY / 重定向时仍输出阶段与百分比，不依赖动画进度条。
+- 失败时停在当时进度，随后仍走 Phase 1 固定错误文案。
+
+### 验收清单
+
+- [ ] 成功 `install` 的默认 `info` 日志里能看到安装百分比，且最终有完成语义（`install complete` 或同等句子）。
+- [ ] 进度行不含 token、密码、cookie、p12。
+- [ ] 无 USB 跳过安装时，可以有签名阶段日志，但不得打出虚假的安装 100%。
+- [ ] 把 stdout/stderr 重定向到文件后，仍能看到阶段或百分比，命令不挂起。
+- [ ] `cargo test` 覆盖「百分比单调不减 / 完成时到 100」一类纯函数或回调记录（真机进度允许抖动，单测用假回调即可）。
+
+### 验收指南
+
+1. 一台 USB + 自有 IPA 跑 `install`，观察从签名到安装的日志顺序：先签名，再选设备，再出现百分比，最后完成。
+2. 同一命令把输出存到临时文件，打开确认有进度行、无密钥字段。
+3. 拔掉 USB 再 `install`：有签名相关日志，跳过安装警告仍在，没有 `100%` 安装完成。
+4. 可选：安装中途拔线，确认失败文案仍是 Phase 1 分类，而不是卡在某个百分比不再退出。
+
+---
+
+## 迭代 4 — 脱敏 debug 日志
+
+状态：未开始。
+
+默认 `info` 已要求不打密钥。本迭代收口 `RUST_LOG=debug`：排障时可以多看阶段和底层分类，但默认仍脱敏。
+
+- `debug` 可以出现：HTTP 状态、plist 键名、设备 UDID、错误分类、重试次数。
+- `debug` 默认仍打码：密码、Apple 会话 token、cookie、Anisette 机器材料、p12 / 私钥、GrandSlam / SRP 请求体。沿用 isideload 的 `<redacted>`；muxdrome 自己的 `debug` 行不得把这些重新打印出来。
+- 只有显式 `DEBUG_SENSITIVE=1` 才允许库输出敏感正文。该开关只用于本机短时排障；文档、Makefile、默认 `make run-cli` 都不得打开它。
+- GUI / 将来的守护若复用同一 logger 约定，本迭代至少保证 CLI 默认与 `RUST_LOG=debug` 两条路径。
+
+### 验收清单
+
+- [ ] 默认 `info`：`connect` / `sign` / `install` 日志无密码、token、cookie、p12 正文。
+- [ ] `RUST_LOG=debug` 且不设 `DEBUG_SENSITIVE`：能看到比 `info` 更多的阶段或底层分类，但仍无上述秘密；GrandSlam 体保持 redacted。
+- [ ] 文档写明 `DEBUG_SENSITIVE` 的用途与「不要默认打开」。
+- [ ] 仓库、示例配置、Makefile 默认目标都不设置 `DEBUG_SENSITIVE`。
+
+### 验收指南
+
+1. 默认级别跑一遍 `connect`（或复用钥匙串后 `sign`）和一次失败路径（例如坏 IPA），在完整输出里搜索密码、`password=`、`<xml` 请求体、PEM 头。
+2. `RUST_LOG=debug make run-cli ARGS="sign <ipa>"`，确认有 debug 行，且 GrandSlam / 登录体仍是 redacted 提示。
+3. 确认 `make help` / README 示例没有 `DEBUG_SENSITIVE=1`。
+4. 在仓库内搜索把 password / token 打进 `log::debug!` 的新增代码；测试夹具里的假值要能和真实秘密区分。
+
+---
+
+## 迭代 5 — `muxdrome refresh`
+
+状态：未开始。
+
+免费签名大约 7 天过期，见 [04-apple-limits.md](04-apple-limits.md) 与 [06-unsigned-ipa-pipeline.md](06-unsigned-ipa-pipeline.md)。本迭代提供 CLI 刷新，不做到期自动守护。
+
+- `muxdrome refresh`：在选定 USB 设备上列出用户 App（至少 bundle id、显示名；能读到版本更好）。只列设备，不重签。
+- `muxdrome refresh <bundle-id>`：重签并重装该 App，使描述文件 / 证书重新起算。
+- 选设备规则与迭代 2 相同：不传 `--udid` 时恰好一台 USB；传了则点名该 USB 设备。network-only 不刷新。
+- 重签材料优先从设备上已装的 App 取回再签；若当前库做不到可靠取回，允许退化为 `refresh <bundle-id> --ipa <path>`，但必须在本迭代文档和 `--help` 写明，且 bundle id 仍要和包一致。
+- 未连接 Apple ID 账号、证书满额、App ID / 安装拒绝：复用 Phase 1 文案与询问，不新发明一套。
+- 刷新成功后提示与 `install` 相同的信任路径（若系统仍要求）。
+
+### 验收清单
+
+- [ ] 一台 USB 上 `refresh` 能列出至少刚装上的那个 App 的 bundle id。
+- [ ] `refresh <bundle-id>` 成功后，该 App 仍能冷启动进启动页。
+- [ ] 设备上没有该 bundle id：失败文案指出未安装，不误装成另一个 App。
+- [ ] 无 USB / 多 USB 且未传 `--udid`：不刷新，提示与 `install` 选设备规则一致。
+- [ ] `--udid` 可在两台 USB 中只刷新点名的那一台。
+- [ ] 默认日志无密钥。
+
+### 验收指南
+
+1. 先用迭代 2 的方式把自有 IPA 装上，记下主 App 在设备上的 bundle id（可能已带 team 后缀；`refresh --help` 与列表输出必须写清用户该传哪一种，并在验收记录里固定）。
+2. `refresh` 列出该 id。
+3. `refresh <bundle-id>`，确认主屏仍是同一个 App（显示名可不变），冷启动进启动页。
+4. `refresh com.example.does.not.exist`：失败，手机上原 App 仍能打开。
+5. 拔掉 USB 再 `refresh <bundle-id>`：不刷新；若设备仅以 `network` 列出，文案不得假装刷新成功。
+
+---
+
+## 迭代 6 — 证书撤销命令（先判定，再决定做不做）
+
+状态：未开始。
+
+路线图把本项标成「若需要」。Phase 1 已在 `sign` / `install` 证书满额时询问，拒绝则失败；`certs` 只读。本迭代先做书面判定，再决定是否加命令。
+
+判定要回答：
+
+1. 日常是否必须在**未满额**时主动撤掉某张证（例如 `quit` 后旧证仍占坑）？
+2. 满额询问是否已经能选 serial 并撤销？
+3. 若加命令，误撤的代价是否已有足够确认步骤？
+
+若判定「满额询问已够用」：本迭代交付判定记录（写在本文件状态行或短附录），不新增子命令，路线图该项勾成「不需要独立命令」。
+
+若判定「需要」：新增显式撤销，建议 `muxdrome certs revoke <serial>`。
+
+- 先 `certs` 能看到的 serial 才能撤；未知 serial 失败。
+- 撤销前必须确认，并说明：用该证签过的 App 会立即无法打开。
+- 默认拒绝；空输入 / `n` 不调用 Apple 撤销接口。
+- 不自动撤销，不提供 `--yes` 作为默认文档路径（若实现静默开关，默认关闭且验收不依赖它）。
+- 撤销后再次 `certs`：该 serial 消失或明确标为已撤销；本机 `local=yes` 那张若被撤，下次 `sign` 应重新申请或给出可读失败，而不是继续拿已撤证书去签。
+
+### 验收清单
+
+- [ ] 本文件或附录有判定结论：做独立命令，或不做及理由。
+- [ ] 若不做：`certs` / 满额询问行为与 Phase 1 一致，无新的撤销子命令。
+- [ ] 若做：未确认不会发撤销请求；确认后 `certs` 列表变化符合上文。
+- [ ] 若做：默认日志无证书 DER / 私钥 / 密码。
+- [ ] 无论做不做：仍然禁止自动撤销。
+
+### 验收指南
+
+1. 阅读 `sign` 满额询问与 `certs` 现状，写下判定三段答案。
+2. 若不做：跑一次 `certs`，确认没有 `revoke` 子命令；满额路径仍询问。
+3. 若做：用 `certs` 抄一个**非当前正在用、可牺牲**的 serial（没有第二张证就不要拿 `local=yes` 做破坏性验收，除非准备重新 `sign`）。先对确认提示回答 `n`，`certs` 列表不变。
+4. 若做且你明确要撤那张可牺牲证书：确认后列表更新；再用该证签过的 App 若仍留在手机上，打开失败属预期，需重签重装。
+5. 搜索默认日志：无 p12 / 私钥块。
+
+---
+
+## Phase 2 完成线
+
+全部满足才算 Phase 2 完成：
+
+| # | 条件 | 说明 |
+|---|------|------|
+| 1 | 覆盖 | `sign` / `install` 支持 `--bundle-id` 与 `--name`；不传参时与 Phase 1 相同 |
+| 2 | 选设备 | 不传 `--udid` 时仍要求恰好一台 USB；传入后可在多台并存时只装点名的 USB 设备 |
+| 3 | 进度 | 成功安装的默认日志能看到安装进度，且无密钥 |
+| 4 | 刷新 | `refresh` 能列出目标 App，并对已装 bundle id 完成一次重签重装，冷启动进启动页 |
+| 5 | debug 脱敏 | `RUST_LOG=debug` 默认仍不泄漏密码 / token / 请求体 |
+| 6 | 撤销 | 迭代 6 有判定；若做了命令，则确认后可撤可查，且无自动撤销 |
+| 7 | 边界 | Wi‑Fi 设备仍不能被 `install` / `refresh` 装上；仓库与默认日志无密钥 |
+
+### 完成线验收指南
+
+1. 准备免费备用 Apple ID、自有 unsigned IPA、至少一台已信任 USB 设备。
+2. `devices` 记下 USB UDID。执行一次不带新参数的 `install`，确认仍能装上（回归 Phase 1）。
+3. `sign --name` 与 `sign --bundle-id` 各一次，按迭代 1 核对产物。
+4. 若有第二台设备：不传 `--udid` 应跳过；`--udid` 只装一台。
+5. 再 `install` 一次，确认进度日志。然后 `refresh` 列表 + `refresh <bundle-id>`，冷启动。
+6. `RUST_LOG=debug` 跑一次 `sign`，按迭代 4 搜索秘密。
+7. 按迭代 6 结论核撤销项。
+8. 设备仅 `network` 可见时再 `install`：仍不安装。
+9. 仓库搜索无真实密码 / p12 / 会话。
+
+---
+
+## 与 Phase 3 的衔接
+
+| 本阶段产出 | Phase 3 怎么用 |
+|------------|----------------|
+| `--udid` / 选设备 API | GUI 安装目标下拉框；Wi‑Fi 迭代沿用「点名 UDID」，只是把可选连接类型扩到 `network` |
+| 进度回调 | GUI 进度条 |
+| `refresh` | 迭代 9 守护的真正重签入口 |
+| 脱敏 debug | GUI / 守护共用同一套 logger 约定 |
+| 证书撤销判定 | 满额询问可继续复用；独立命令不是 GUI 管理台的前置 |
+
+建议顺序：先做迭代 1（不依赖 USB），再做 2–3（真机），4 可与 2–3 交错，5 依赖 2，6 放最后以免过早做破坏性撤销。

@@ -12,5 +12,6 @@
 8. [08-phase3-plan.md](08-phase3-plan.md) — Phase 3 的小步迭代（选型 → GUI → Wi‑Fi → 守护）、验收清单和验收指南  
 9. [09-gui-tech-choice.md](09-gui-tech-choice.md) — Phase 3 迭代 1 产出：GUI 选型结论（**gpui-kit**；候选含 egui / iced / Tauri / gpui）
 10. [10-gpui-build-env.md](10-gpui-build-env.md) — 在 macOS 上构建 GPUI 所需的 Xcode / Metal Toolchain 与安装步骤。正式 GUI：`make run-gui`（默认 gpui）或 `make run-gui GUI_PROVIDER=iced`
+11. [11-phase2-plan.md](11-phase2-plan.md) — Phase 2 的小步迭代（覆盖、`--udid`、进度、refresh、脱敏 debug、撤销判定）、验收清单和验收指南
 
 实现过程中若选型变更，请同步改 `03` / `05` / `09`，并在 `05` 里程碑表补一行。

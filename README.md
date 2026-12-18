@@ -18,6 +18,7 @@
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
 | [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
 | [docs/08-phase3-plan.md](docs/08-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
+| [docs/11-phase2-plan.md](docs/11-phase2-plan.md) | Phase 2 小步迭代与验收（覆盖 / `--udid` / 进度 / refresh / 脱敏日志） |
 | [docs/09-gui-tech-choice.md](docs/09-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
 | [docs/10-gpui-build-env.md](docs/10-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
 

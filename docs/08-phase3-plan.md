@@ -15,7 +15,7 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 完成线 | GUI 主流程验收需要真机签+装；未完成前可先做迭代 1–5（选型、拆库、脚手架、连接 Apple ID 账号、设备列表） |
-| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB） |
+| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB）。迭代拆分见 [11-phase2-plan.md](11-phase2-plan.md) |
 | `refresh` 命令 | **阻塞**迭代 9（守护）的「真重签」勾选。若 Phase 2 的 `refresh` 尚未落地，迭代 9 只验收 launchd 安装/卸载与空跑心跳，真正重签留待 `refresh` 可用后再补勾 |
 
 ## 本阶段不做
