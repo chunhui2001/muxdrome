@@ -1,11 +1,11 @@
-# Phase 3 开发计划 — 体验（选型 / 拆库 → Wi‑Fi → 刷新守护 → GUI）
+# Phase 3 开发计划 — 体验（Wi‑Fi → 刷新守护 → GUI 选型 → GUI）
 
-总验收（来自 [05-roadmap.md](05-roadmap.md)）：在已完成 GUI 选型、拆库与基础脚手架的基础上，优先支持 **Wi‑Fi 安装**（在已配对前提下）与可选 **定时刷新守护**（launchd，到期前重签重装）；随后在 macOS 上用 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」，同一套核心库驱动。
+总验收（来自 [05-roadmap.md](05-roadmap.md)）：按路线图顺序，先支持 **Wi‑Fi 安装**（在已配对前提下）与可选 **定时刷新守护**（launchd，到期前重签重装）；随后在 macOS 上用 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」，同一套核心库驱动。
 
 路径约定：
 
-- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`10-gui-tech-choice.md`](10-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI_PROVIDER=gpui` 或 `GUI_PROVIDER=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
-- **以 `09` 为准**：迭代 3 起脚手架 / Makefile（`build-gui` / `run-gui`）按该文档约束实现；换壳不影响 core API。
+- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 3 拍板，见 [`10-gui-tech-choice.md`](10-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI_PROVIDER=gpui` 或 `GUI_PROVIDER=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
+- **以 `10-gui-tech-choice.md` 为准**：迭代 5 起脚手架 / Makefile（`build-gui` / `run-gui`）按该文档约束实现；换壳不影响 core API。
 - Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案（见 `errors`）；默认 `info` 不打 token、密码、cookie、p12。
 
 每完成一个迭代就停下来，按该迭代的验收清单和验收指南核对，再进入下一步。
@@ -15,7 +15,7 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
-| 优先级顺序 | 迭代 1–4（选型、拆库、脚手架、GUI 登录代码）已完成或落地；接下来优先做 **迭代 5（Wi‑Fi 安装）** 与 **迭代 6（刷新守护）**，再继续 **迭代 7–9（GUI 设备列表 / 签装 / 证书与设置）** |
+| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；按路线图顺序，当前优先推进 **迭代 1（Wi‑Fi 安装）** 与 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
 
 ## 本阶段不做
 
@@ -45,7 +45,7 @@ muxdrome/
 │   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 10-gui-tech-choice.md）
 │   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
 ├── docs/
-│   └── 10-gui-tech-choice.md   # 迭代 1 产出：选型结论
+│   └── 10-gui-tech-choice.md   # 迭代 3 产出：选型结论
 └── …
 ```
 
@@ -53,133 +53,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ---
 
-## 迭代 1 — GUI 技术方案选型（egui / iced / Tauri / gpui / gpui-kit）
-
-在写正式 `crates/gui` 之前，对候选做**同一套对比维度**的调研，并落到书面结论。本迭代 **不** 把业务上的连接 Apple ID 账号/签名接进任一框架；允许（鼓励）仓库外或 `spikes/` 下的可删除原型。
-
-### 候选
-
-| 候选 | 一句话 |
-|------|--------|
-| [egui](https://github.com/emilk/egui)（+ eframe） | 即时模式纯 Rust UI；与现有 Cargo workspace 同构 |
-| [iced](https://github.com/iced-rs/iced) | Elm 架构纯 Rust UI；`Task` + tokio 集成顺手 |
-| [Tauri](https://tauri.app/) 2.x | 系统 WebView + Rust 后端；UI 可用 HTML/CSS/JS 或前端框架 |
-| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed） | GPU 加速的 Rust UI；原生感强，生态与文档相对年轻 |
-| [gpui-kit](https://gpui-kit.com/)（Longbridge） | gpui 之上的组件 / 应用框架；默认后端即官方 gpui 0.3 |
-
-### 必须对比的维度
-
-用同一张表给三个候选打分或写「通过 / 有条件 / 否」：
-
-1. **与 `muxdrome-core` 集成**：从 UI 线程调 async Rust（连接 Apple ID 账号 / 装包）是否顺手；是否易注入 2FA / 满证询问回调。
-2. **macOS 打包与分发**：本地 `make run-gui`、签名/公证难度（本阶段可只要求本地可跑）。
-3. **密钥边界**：密码输入控件是否容易误记入日志 / WebView 持久化；是否便于「只走钥匙串」。
-4. **文件选择与长任务**：选 `.ipa`、后台签名时 UI 不卡死的惯用写法。
-5. **系统能力**：若 Phase 3 后期要托盘 / 通知，成本如何（可不做，但记一笔）。
-6. **学习与维护成本**：文档、示例、破坏性变更频率；一人维护是否吃力。
-7. **许可与依赖体积**：license、冷启动体感、依赖树大小（量级即可）。
-8. **风险**：gpui 是否适合「非 Zed 应用」独立使用；Tauri 是否引入不必要的前端栈；egui 观感是否可接受。
-
-### 产出物
-
-- 新文档 [`docs/10-gui-tech-choice.md`](10-gui-tech-choice.md)（本迭代创建），至少包含：
-  - 对比表（上列维度）；
-  - 每个候选 1 个最小 spike 的结论（能开窗 + 一按钮触发 `async` 延时任务即可）；
-  - **唯一推荐**与否决理由；
-  - 「若推荐方案半年后翻车」的次选。
-- 可选：`spikes/gui-egui`、`spikes/gui-iced`、`spikes/gui-tauri`、`spikes/gui-gpui`、`spikes/gui-gpui-kit`（gitignore 或日后删除）；**不要**在正式 `crates/gui` 里多套壳并存。
-
-### 验收清单
-
-- [x] `docs/10-gui-tech-choice.md` 存在且各候选均有对比，不是只写赢家。
-- [x] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。*注：五套 spike 均已出窗并 `SPIKE_OK`。gpui 在 2026-12-17 因缺 Metal 失败，2026-12-18 复评通过；同日补评 gpui-kit 通过。2026-12-18 因硬约束改为「原生感 + 成品控件」，正式壳改选 gpui-kit，见 `09`。*
-- [x] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 3（脚手架）的约束（crate 布局、`Makefile` 目标名）。
-- [x] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接连接 Apple ID 账号。
-- [x] 选型结论同步改本文件「路径约定」与 [05-roadmap.md](05-roadmap.md) Phase 3 GUI 那一行的括号说明（若需要）。
-
-### 验收指南
-
-1. 打开 `10-gui-tech-choice.md`，核对八个维度是否都有 egui / iced / Tauri / gpui / gpui-kit 的条目。
-2. 按文档里的命令分别跑各 spike（或附截图 / 终端记录）：能出窗的记通过。gpui 与 gpui-kit 需完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 `10`）。
-3. 确认推荐理由能回答：「为什么另外几个现在不做？」
-4. 确认下一步（迭代 3）不会再出现「先写一套再改主意」的模糊表述——以 `09` 为准。
-
----
-
-## 迭代 2 — 抽出 `muxdrome-core`
-
-把 `crates/cli` 里可复用的逻辑（至少：`config`、`credentials`/`vault`、`devices`、`errors`、`connect`/`quit`、`sign`、`certs`、`install` 编排）迁到 library crate。`cli` 只保留参数解析、终端 I/O（密码 / 2FA / 满证询问）和日志初始化，业务调用 core。
-
-本迭代 **不改** 用户可见 CLI 行为，不新增正式 GUI。可与迭代 1 部分并行，但正式 `crates/gui` 须等迭代 1 结论 + 本迭代 core API 稳定后再开。
-
-状态：已完成（2026-12-18，本机核对）。
-
-### 验收清单
-
-- [x] `make build-cli` / `cargo test -p muxdrome-cli`（及 core 单测）通过。
-- [x] 现有 CLI 子命令（`doctor` / `devices` / `connect` / `quit` / `certs` / `sign` / `install`）行为与迁库前一致（抽查：无 USB 时 `install` 仍签名后黄字跳过）。
-- [x] GUI / 其它 crate 尚未出现第二套连接 Apple ID 账号或签名实现。
-- [x] 仓库仍无真实密钥材料。
-
-### 验收指南
-
-1. `git diff` 确认业务逻辑主要在 `crates/core`，`cli` 变薄。
-2. `make run-release-cli ARGS="doctor"` 与迁库前字段一致（配置路径、会话、usbmuxd、设备数）。
-3. 跑一遍 `cargo test`；重点看 `errors` / `config` 单测仍绿。
-4. 可选：对同一 unsigned IPA 再 `sign` 一次，产物仍进 `$MUXDROME_HOME/work/`。
-
----
-
-## 迭代 3 — GUI 脚手架与状态页
-
-按 [`10-gui-tech-choice.md`](10-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
-
-`Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。构建可用 `GUI_PROVIDER=gpui`（默认）或 `GUI_PROVIDER=iced` 选壳。
-
-状态：已完成（2026-12-18，本机核对）。同日补上构建时选壳：`GUI_PROVIDER=gpui`（默认，gpui-kit）或 `GUI_PROVIDER=iced`。
-
-### 验收清单
-
-- [x] `make build-gui`（或等价）通过；能启动窗口。
-- [x] 实现栈与 `10-gui-tech-choice.md` 推荐一致（不是 spike 残留的另一套）。
-- [x] 首页展示：配置路径是否存在、当前 `apple_id`（可脱敏显示邮箱）、钥匙串会话有/无、`usbmuxd` 可达性、USB / 总设备数、isideload / idevice 版本。
-- [x] 关闭窗口进程干净退出；不写密码文件。
-- [x] 文档写明如何启动 GUI。
-
-### 验收指南
-
-1. 通过。`make run-gui` 出窗；状态与同机 `muxdrome doctor` 一致（配置 present、会话 present、usbmuxd reachable、`devices total 0 usb 0`、isideload 0.6.4 / idevice 0.1.68）。邮箱在 GUI 脱敏。
-2. 通过。空 `MUXDROME_HOME`：提示缺配置并引导终端连接 Apple ID 账号（`connect`），会话 none；真实配置：会话 present 与设备摘要。
-3. 通过。UI 与默认 `info` 日志无密码、token、p12；GUI 不写配置目录。
-4. 通过。`make run-gui GUI_PROVIDER=iced` 出同一套字段；`GUI_PROVIDER=gpui` 仍走 gpui-kit。同时打开 `gpui` 与 `iced` 会在编译期失败。
-
----
-
-## 迭代 4 — 连接 Apple ID 账号（GUI）
-
-GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则引导去配置或应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `connect` 相同。提供退出当前账号（对齐 `quit` 单账号）。
-
-终端专用回调改为 core 可注入的 **交互 trait**（CLI 用 stdin；GUI 用对话框 / 面板）。
-
-状态：代码已落地（2026-12-18）。窗口与同一套 `Interact` 路径已核；真账号成功连接 / 2FA / 窗口内退出仍待本机窗口操作补勾。
-
-### 验收清单
-
-- [ ] GUI 连接 Apple ID 账号成功后，`doctor` / GUI 状态页均显示 keychain session present。
-- [ ] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。
-- [ ] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
-- [ ] GUI `quit`（或等价）后，再装/再签会要求重新连接 Apple ID 账号。
-
-### 验收指南
-
-1. 未连接 Apple ID 账号 → GUI 连接 Apple ID 账号 → 成功 → 状态页会话变为 present。*本机：空 `MUXDROME_HOME` 窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
-2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。*
-3. 需要 2FA 时窗口可输入验证码并完成连接 Apple ID 账号（与 CLI 同账号）。*窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
-4. 退出账号后再打开 GUI：会话 missing。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待本机点一次。*
-
----
-
-## 迭代 5 — Wi‑Fi 安装
+## 迭代 1 — Wi‑Fi 安装
 
 在 **已配对且 usbmuxd 仍能看见该设备（connection = network）** 的前提下，允许安装与刷新目标为网络设备（core + CLI 先落地，后续 GUI 迭代 8 直接复用同一开关）。
 
@@ -204,7 +78,7 @@ GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮�
 
 ---
 
-## 迭代 6 — 后台 / 定时刷新守护（可选 launchd）
+## 迭代 2 — 后台 / 定时刷新守护（可选 launchd）
 
 提供可安装的用户级 launchd agent（或等价）：按间隔调用 core 的 `refresh`（重签已装 / 已知 bundle）。CLI（及后续 GUI）能 **安装 / 卸载** agent，并显示最近一次运行结果（成功 / 固定错误文案）。
 
@@ -224,6 +98,134 @@ Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重
 2. 等待一轮或手动 start → 日志有心跳或 refresh 结果。
 3. `daemon uninstall` → job 消失；再 status 为未安装。
 4. 负向：未连接 Apple ID 账号时失败文案指向连接 Apple ID 账号（`connect`），不刷 token。
+
+---
+
+## 迭代 3 — GUI 技术方案选型（egui / iced / Tauri / gpui / gpui-kit）
+
+在写正式 `crates/gui` 之前，对候选做**同一套对比维度**的调研，并落到书面结论。本迭代 **不** 把业务上的连接 Apple ID 账号/签名接进任一框架；允许（鼓励）仓库外或 `spikes/` 下的可删除原型。
+
+状态：已完成（2026-12-18，本机核对）。
+
+### 候选
+
+| 候选 | 一句话 |
+|------|--------|
+| [egui](https://github.com/emilk/egui)（+ eframe） | 即时模式纯 Rust UI；与现有 Cargo workspace 同构 |
+| [iced](https://github.com/iced-rs/iced) | Elm 架构纯 Rust UI；`Task` + tokio 集成顺手 |
+| [Tauri](https://tauri.app/) 2.x | 系统 WebView + Rust 后端；UI 可用 HTML/CSS/JS 或前端框架 |
+| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed） | GPU 加速的 Rust UI；原生感强，生态与文档相对年轻 |
+| [gpui-kit](https://gpui-kit.com/)（Longbridge） | gpui 之上的组件 / 应用框架；默认后端即官方 gpui 0.3 |
+
+### 必须对比的维度
+
+用同一张表给候选打分或写「通过 / 有条件 / 否」：
+
+1. **与 `muxdrome-core` 集成**：从 UI 线程调 async Rust（连接 Apple ID 账号 / 装包）是否顺手；是否易注入 2FA / 满证询问回调。
+2. **macOS 打包与分发**：本地 `make run-gui`、签名/公证难度（本阶段可只要求本地可跑）。
+3. **密钥边界**：密码输入控件是否容易误记入日志 / WebView 持久化；是否便于「只走钥匙串」。
+4. **文件选择与长任务**：选 `.ipa`、后台签名时 UI 不卡死的惯用写法。
+5. **系统能力**：若 Phase 3 后期要托盘 / 通知，成本如何（可不做，但记一笔）。
+6. **学习与维护成本**：文档、示例、破坏性变更频率；一人维护是否吃力。
+7. **许可与依赖体积**：license、冷启动体感、依赖树大小（量级即可）。
+8. **风险**：gpui 是否适合「非 Zed 应用」独立使用；Tauri 是否引入不必要的前端栈；egui 观感是否可接受。
+
+### 产出物
+
+- 新文档 [`docs/10-gui-tech-choice.md`](10-gui-tech-choice.md)（本迭代创建），至少包含：
+  - 对比表（上列维度）；
+  - 每个候选 1 个最小 spike 的结论（能开窗 + 一按钮触发 `async` 延时任务即可）；
+  - **唯一推荐**与否决理由；
+  - 「若推荐方案半年后翻车」的次选。
+- 可选：`spikes/gui-egui`、`spikes/gui-iced`、`spikes/gui-tauri`、`spikes/gui-gpui`、`spikes/gui-gpui-kit`（gitignore 或日后删除）；**不要**在正式 `crates/gui` 里多套壳并存。
+
+### 验收清单
+
+- [x] `docs/10-gui-tech-choice.md` 存在且各候选均有对比，不是只写赢家。
+- [x] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。*注：五套 spike 均已出窗并 `SPIKE_OK`。gpui 在 2026-12-17 因缺 Metal 失败，2026-12-18 复评通过；同日补评 gpui-kit 通过。2026-12-18 因硬约束改为「原生感 + 成品控件」，正式壳改选 gpui-kit，见 `10-gui-tech-choice.md`。*
+- [x] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 5（脚手架）的约束（crate 布局、`Makefile` 目标名）。
+- [x] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接连接 Apple ID 账号。
+- [x] 选型结论同步改本文件「路径约定」与 [05-roadmap.md](05-roadmap.md) Phase 3 GUI 那一行的括号说明（若需要）。
+
+### 验收指南
+
+1. 打开 `10-gui-tech-choice.md`，核对八个维度是否都有 egui / iced / Tauri / gpui / gpui-kit 的条目。
+2. 按文档里的命令分别跑各 spike（或附截图 / 终端记录）：能出窗的记通过。gpui 与 gpui-kit 需完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 `11-gpui-build-env.md`）。
+3. 确认推荐理由能回答：「为什么另外几个现在不做？」
+4. 确认下一步（迭代 5）不会再出现「先写一套再改主意」的模糊表述——以 `10-gui-tech-choice.md` 为准。
+
+---
+
+## 迭代 4 — 抽出 `muxdrome-core`
+
+把 `crates/cli` 里可复用的逻辑（至少：`config`、`credentials`/`vault`、`devices`、`errors`、`connect`/`quit`、`sign`、`certs`、`install` 编排）迁到 library crate。`cli` 只保留参数解析、终端 I/O（密码 / 2FA / 满证询问）和日志初始化，业务调用 core。
+
+本迭代 **不改** 用户可见 CLI 行为，不新增正式 GUI。可与迭代 3 部分并行，但正式 `crates/gui` 须等迭代 3 结论 + 本迭代 core API 稳定后再开。
+
+状态：已完成（2026-12-18，本机核对）。
+
+### 验收清单
+
+- [x] `make build-cli` / `cargo test -p muxdrome-cli`（及 core 单测）通过。
+- [x] 现有 CLI 子命令（`doctor` / `devices` / `connect` / `quit` / `certs` / `sign` / `install`）行为与迁库前一致（抽查：无 USB 时 `install` 仍签名后黄字跳过）。
+- [x] GUI / 其它 crate 尚未出现第二套连接 Apple ID 账号或签名实现。
+- [x] 仓库仍无真实密钥材料。
+
+### 验收指南
+
+1. `git diff` 确认业务逻辑主要在 `crates/core`，`cli` 变薄。
+2. `make run-release-cli ARGS="doctor"` 与迁库前字段一致（配置路径、会话、usbmuxd、设备数）。
+3. 跑一遍 `cargo test`；重点看 `errors` / `config` 单测仍绿。
+4. 可选：对同一 unsigned IPA 再 `sign` 一次，产物仍进 `$MUXDROME_HOME/work/`。
+
+---
+
+## 迭代 5 — GUI 脚手架与状态页
+
+按 [`10-gui-tech-choice.md`](10-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
+
+`Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。构建可用 `GUI_PROVIDER=gpui`（默认）或 `GUI_PROVIDER=iced` 选壳。
+
+状态：已完成（2026-12-18，本机核对）。同日补上构建时选壳：`GUI_PROVIDER=gpui`（默认，gpui-kit）或 `GUI_PROVIDER=iced`。
+
+### 验收清单
+
+- [x] `make build-gui`（或等价）通过；能启动窗口。
+- [x] 实现栈与 `10-gui-tech-choice.md` 推荐一致（不是 spike 残留的另一套）。
+- [x] 首页展示：配置路径是否存在、当前 `apple_id`（可脱敏显示邮箱）、钥匙串会话有/无、`usbmuxd` 可达性、USB / 总设备数、isideload / idevice 版本。
+- [x] 关闭窗口进程干净退出；不写密码文件。
+- [x] 文档写明如何启动 GUI。
+
+### 验收指南
+
+1. 通过。`make run-gui` 出窗；状态与同机 `muxdrome doctor` 一致（配置 present、会话 present、usbmuxd reachable、`devices total 0 usb 0`、isideload 0.6.4 / idevice 0.1.68）。邮箱在 GUI 脱敏。
+2. 通过。空 `MUXDROME_HOME`：提示缺配置并引导终端连接 Apple ID 账号（`connect`），会话 none；真实配置：会话 present 与设备摘要。
+3. 通过。UI 与默认 `info` 日志无密码、token、p12；GUI 不写配置目录。
+4. 通过。`make run-gui GUI_PROVIDER=iced` 出同一套字段；`GUI_PROVIDER=gpui` 仍走 gpui-kit。同时打开 `gpui` 与 `iced` 会在编译期失败。
+
+---
+
+## 迭代 6 — 连接 Apple ID 账号（GUI）
+
+GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则引导去配置或应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `connect` 相同。提供退出当前账号（对齐 `quit` 单账号）。
+
+终端专用回调改为 core 可注入的 **交互 trait**（CLI 用 stdin；GUI 用对话框 / 面板）。
+
+状态：代码已落地（2026-12-18）。窗口与同一套 `Interact` 路径已核；真账号成功连接 / 2FA / 窗口内退出仍待本机窗口操作补勾。
+
+### 验收清单
+
+- [ ] GUI 连接 Apple ID 账号成功后，`doctor` / GUI 状态页均显示 keychain session present。
+- [ ] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。
+- [ ] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
+- [ ] GUI `quit`（或等价）后，再装/再签会要求重新连接 Apple ID 账号。
+
+### 验收指南
+
+1. 未连接 Apple ID 账号 → GUI 连接 Apple ID 账号 → 成功 → 状态页会话变为 present。*本机：空 `MUXDROME_HOME` 窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
+2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。*
+3. 需要 2FA 时窗口可输入验证码并完成连接 Apple ID 账号（与 CLI 同账号）。*窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
+4. 退出账号后再打开 GUI：会话 missing。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待本机点一次。*
 
 ---
 
@@ -250,7 +252,7 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 主界面：选择 `.ipa` → **Sign** 与/或 **Install**。调用 core，与 CLI 同规则：
 
 - 签名产物进 `$MUXDROME_HOME/work/`。
-- 安装支持选定 UDID（含迭代 5 已支持的网络设备）或恰好一台可用目标。
+- 安装支持选定 UDID（含迭代 1 已支持的网络设备）或恰好一台可用目标。
 - 无可用设备时：签名可完成，安装跳过并给出与 CLI 同语义的警告（退出码对 CLI；GUI 用非模态状态 / 横幅）。
 - 满证：GUI 内询问是否撤销；拒绝则固定「未撤销 / 会使已签 App 失效」文案。
 - 用户可见错误继续走 `errors` 固定文案；细节仅 debug。
@@ -300,14 +302,14 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 | # | 条件 | 说明 |
 |---|------|------|
-| 0 | 选型落地 | `10-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
-| 1 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
-| 2 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
-| 3 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+| 0 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
+| 1 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+| 2 | 选型落地 | `10-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
+| 3 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
 | 4 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
 | 5 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |
 
-迭代 5–6 优先交付「Wi‑Fi + 刷新守护」；迭代 7–9 补齐「GUI 主线」。
+迭代 1–2 优先交付「Wi‑Fi + 刷新守护」；迭代 3–9 为「选型 + GUI 主线」（其中 3–5 已完成，6 代码已落地）。
 
 ---
 
@@ -315,10 +317,10 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 | Phase 2 项 | 对 Phase 3 的影响 |
 |------------|-------------------|
-| `--udid` | 迭代 5（Wi‑Fi）与迭代 8（GUI 设备选择）直接复用 |
+| `--udid` | 迭代 1（Wi‑Fi）与迭代 8（GUI 设备选择）直接复用 |
 | 安装进度 | 迭代 8 GUI 进度条有数据源 |
-| `refresh` | 迭代 6 守护的实质重签 |
+| `refresh` | 迭代 2 守护的实质重签 |
 | 脱敏 debug | GUI / 守护同样受益 |
 | 证书撤销命令 | 满额询问可复用；GUI 不必另做管理台 |
 
-建议：Phase 2 与 Phase 3 迭代 1（选型）/ 迭代 2（拆 core）可并行；**不要**在未拆 core、未完成选型前在正式 `gui` 里复制 `sign`/`install`。
+建议：Phase 2 与 Phase 3 迭代 3（选型）/ 迭代 4（拆 core）可并行；**不要**在未拆 core、未完成选型前在正式 `gui` 里复制 `sign`/`install`。
