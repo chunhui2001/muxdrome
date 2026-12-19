@@ -7,7 +7,7 @@
 //! macOS note: gpui_platform_apple compiles Metal shaders at build time and
 //! needs full Xcode plus the Metal Toolchain (`xcrun metal`), not just
 //! Command Line Tools. gpui 0.3.0 also needs rustc 1.100+.
-//! See docs/10-gpui-build-env.md.
+//! See docs/11-gpui-build-env.md.
 
 use std::time::{Duration, Instant};
 

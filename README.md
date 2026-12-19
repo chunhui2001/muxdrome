@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 迭代 1–8 已完成；迭代 7 已在 USB 真机上核对签装与冷启动。**完成线未完成**（总场景待单独重跑；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/08-phase3-plan.md](docs/08-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
+> 状态：Phase 1 迭代 1–8 已完成；迭代 7 已在 USB 真机上核对签装与冷启动。**完成线未完成**（总场景待单独重跑；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
 
 ## 文档索引
 
@@ -17,10 +17,10 @@
 | [docs/05-roadmap.md](docs/05-roadmap.md) | MVP → 完整功能路线图 |
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
 | [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
-| [docs/08-phase3-plan.md](docs/08-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
-| [docs/11-phase2-plan.md](docs/11-phase2-plan.md) | Phase 2 小步迭代与验收（覆盖 / `--udid` / 进度 / refresh / 脱敏日志） |
-| [docs/09-gui-tech-choice.md](docs/09-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
-| [docs/10-gpui-build-env.md](docs/10-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
+| [docs/08-phase2-plan.md](docs/08-phase2-plan.md) | Phase 2 小步迭代与验收（覆盖 / `--udid` / 进度 / refresh / 脱敏日志） |
+| [docs/09-phase3-plan.md](docs/09-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
+| [docs/10-gui-tech-choice.md](docs/10-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
+| [docs/11-gpui-build-env.md](docs/11-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
 
 ## 快速原则
 
@@ -71,7 +71,7 @@ make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa --udid 0000812
 make run-cli ARGS="refresh"                                                    # 列出选定 USB 设备上的用户 App
 make run-cli ARGS="refresh com.example.app.TEAMID"                             # 重签并重装（优先复用 work/ 内匹配 IPA，也可用 --ipa 指定）
 
-# GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/10-gpui-build-env.md）
+# GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/11-gpui-build-env.md）
 make build-gui
 make run-gui
 make run-release-gui

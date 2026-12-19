@@ -7,7 +7,7 @@
 - 业务只进 `muxdrome-core`；`cli` 只加参数解析和终端输出。GUI 本阶段不改功能，但 core API 要能被 Phase 3 直接复用（`--udid`、进度回调、`refresh`）。
 - Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案；默认 `info` 不打 token、密码、cookie、p12。
 - 安装目标仍只认 **USB**。`devices` 可以列出 `network`，但本阶段 `install` / `refresh` 不走 Wi‑Fi。Wi‑Fi 安装留在 Phase 3 迭代 8。
-- [07-phase1-plan.md](07-phase1-plan.md) 写过「Wi‑Fi 安装留在 Phase 2」，以路线图和 [08-phase3-plan.md](08-phase3-plan.md) 为准：Wi‑Fi 不在本阶段。
+- [07-phase1-plan.md](07-phase1-plan.md) 写过「Wi‑Fi 安装留在 Phase 2」，以路线图和 [09-phase3-plan.md](09-phase3-plan.md) 为准：Wi‑Fi 不在本阶段。
 
 每完成一个迭代就停下来，按该迭代的验收清单和验收指南核对，再进入下一步。
 

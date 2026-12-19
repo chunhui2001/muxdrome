@@ -37,7 +37,7 @@
 
 | 项 | 结论 |
 |----|------|
-| 构建环境 | 完整 Xcode + Metal Toolchain；CLT 不够。本阶段接受。安装见 [10-gpui-build-env.md](10-gpui-build-env.md) |
+| 构建环境 | 完整 Xcode + Metal Toolchain；CLT 不够。本阶段接受。安装见 [11-gpui-build-env.md](11-gpui-build-env.md) |
 | rustc | **1.100+**（spike 钉 `1.100.1`）。仓库未把 MSRV 钉在 1.99；2026-12-18 已在 1.100.1 上跑通 `cargo test --workspace` 与 `muxdrome doctor`。迭代 3 起根目录工具链与文档最低版本对齐 1.100.1 |
 | Entity / Context | gpui 0.3 底层模型。Kit 1.x 稳住自身 API；GPUI 升级仍会进 minor。已接受 |
 | 依赖体积 | lock 约 804 包；debug 约 119 MB。已接受 |
@@ -128,7 +128,7 @@
 | 结果 | **编译失败**：`xcrun: unable to find utility "metal"` | 窗口打开；`SPIKE_OK gpui async_done_ms≈1141` |
 | 环境 | `xcode-select -p` → `/Library/Developer/CommandLineTools` | Xcode 27.2；Metal Toolchain 27B47；`rustc 1.100.1` |
 | 耗时量级 | 依赖拉取 + 编译至 Metal 失败约数分钟 | `cargo clean` 后复编 wall ≈ 22 s；已编译后再跑 wall ≈ 2.5 s（含约 1 s timer） |
-| 要点 | 当时环境不足 | 出窗前还踩到：Metal Toolchain 未装、当时默认 rustc 1.99 编不过 `trim_prefix`、0.3 API 与旧 spike 不合。安装见 [10-gpui-build-env.md](10-gpui-build-env.md) |
+| 要点 | 当时环境不足 | 出窗前还踩到：Metal Toolchain 未装、当时默认 rustc 1.99 编不过 `trim_prefix`、0.3 API 与旧 spike 不合。安装见 [11-gpui-build-env.md](11-gpui-build-env.md) |
 
 复评中 gpui 库本身已能过 Metal；spike 源码按当前 0.3 API 改了三处后才开窗：`prelude::*`（`when`）、`WeakEntity::update(cx, …)`、`AsyncApp::update` 不再返回 `Result`。观感上系统红绿灯与默认字体更接近原生，按钮仍是自绘。
 
@@ -177,7 +177,7 @@ SPIKE_OK gpui-kit async_done_ms=1140
 | 约束 | 说明 |
 |------|------|
 | 实现栈 | 默认 **gpui-kit**（版本随 crates.io 锁定；迭代 3 起钉在 `crates/gui`）。默认组件层 + assets；底层 gpui 0.3。构建可选 **iced 0.14** |
-| 构建环境 | `GUI_PROVIDER=gpui`：完整 Xcode + Metal Toolchain；rustc **1.100+**。见 [10-gpui-build-env.md](10-gpui-build-env.md)。`GUI_PROVIDER=iced`：本机 Command Line Tools 即可 |
+| 构建环境 | `GUI_PROVIDER=gpui`：完整 Xcode + Metal Toolchain；rustc **1.100+**。见 [11-gpui-build-env.md](11-gpui-build-env.md)。`GUI_PROVIDER=iced`：本机 Command Line Tools 即可 |
 | 工具链 | 迭代 3 起根目录 `rust-toolchain.toml` 与文档最低版本钉 **1.100.1**，CLI 与 GUI 共用 |
 | Crate 布局 | 新增 `crates/gui`（包名建议 `muxdrome-gui`）；**只**依赖已抽出的 `muxdrome-core` + UI；禁止第二套连接 Apple ID 账号/签名。`src/common/` 不依赖 UI 工具包；`src/provider/gpui/` 与 `src/provider/iced/` 各自只依赖 common + 对应工具包 |
 | Workspace | `Cargo.toml` members 增加 `crates/gui`；**不**把 `spikes/*` 收进 workspace |
@@ -186,7 +186,7 @@ SPIKE_OK gpui-kit async_done_ms=1140
 | 业务边界 | Spike **不**接连接 Apple ID 账号。迭代 3 脚手架只读状态；迭代 4 起 GUI 连接 / 退出只调 core |
 | 若换壳 | 构建时 `GUI_PROVIDER=gpui`（默认）或 `GUI_PROVIDER=iced`。Kit 层翻车而 GPUI 仍可用时，退回 **裸 gpui**。若放弃原生感硬约束，用已落地的 **iced** 壳，再评估 **Tauri**。换壳不得迫使 core 为某一 UI 特化 |
 
-目标形态（与 [08-phase3-plan.md](08-phase3-plan.md) 对齐）：
+目标形态（与 [09-phase3-plan.md](09-phase3-plan.md) 对齐）：
 
 ```text
 crates/
@@ -213,4 +213,4 @@ crates/
 - [iced](https://github.com/iced-rs/iced)  
 - [Tauri 2](https://tauri.app/)  
 - Spike 说明：[`spikes/README.md`](../spikes/README.md)
-- 构建环境：[`10-gpui-build-env.md`](10-gpui-build-env.md)
+- 构建环境：[`11-gpui-build-env.md`](11-gpui-build-env.md)

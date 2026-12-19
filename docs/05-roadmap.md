@@ -23,7 +23,7 @@
 
 ## Phase 2 — 实用增强
 
-迭代拆分、每步验收清单和验收指南见 [11-phase2-plan.md](11-phase2-plan.md)。安装目标本阶段仍只认 USB；Wi‑Fi 安装留在 Phase 3。
+迭代拆分、每步验收清单和验收指南见 [08-phase2-plan.md](08-phase2-plan.md)。安装目标本阶段仍只认 USB；Wi‑Fi 安装留在 Phase 3。
 
 - [x] `--bundle-id` / `--name` 覆盖
 - [x] `--udid` 指定设备
@@ -34,9 +34,9 @@
 
 ## Phase 3 — 体验
 
-迭代拆分、每步验收清单和验收指南见 [08-phase3-plan.md](08-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
+迭代拆分、每步验收清单和验收指南见 [09-phase3-plan.md](09-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
 
-- [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [09-gui-tech-choice.md](09-gui-tech-choice.md)
+- [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [10-gui-tech-choice.md](10-gui-tech-choice.md)
 - [ ] 简单 GUI（默认 gpui-kit，构建可选 iced），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
@@ -73,15 +73,15 @@
 | 2026-12-17 | Phase 1 迭代 7：`install` 先签名再装；安装阶段要求恰好一台 USB；无设备时已签名包进 work/ |
 | 2026-12-17 | Phase 1 迭代 8：错误文案收口；`doctor` 摘要（会话 / usbmuxd / USB 数） |
 | 2026-12-17 | Phase 1 完成线核对：未完成——缺 USB 真机与 unsigned IPA；仓库无密钥通过 |
-| 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `09-gui-tech-choice.md` |
-| 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `09-gui-tech-choice.md` |
+| 2026-12-17 | Phase 3 迭代 1：GUI 选型 → egui + eframe（次选 iced）；spike 见 `spikes/`；结论 `10-gui-tech-choice.md` |
+| 2026-12-18 | Phase 3 迭代 1 改选：硬约束定为原生感 + 成品控件；正式 GUI → **gpui-kit**；见 `10-gui-tech-choice.md` |
 | 2026-12-18 | Phase 3 迭代 2：抽出 `muxdrome-core`；CLI 变薄，连接 Apple ID 账号 / 签名仍只有一套实现 |
 | 2026-12-18 | Phase 3 迭代 3：`crates/gui` 脚手架与只读 doctor 状态页；默认 `GUI_PROVIDER=gpui`（gpui-kit），可选 `GUI_PROVIDER=iced`；`make build-gui` / `make run-gui` |
 | 2026-12-18 | Phase 3 迭代 4：GUI 连接 / 退出 Apple ID 账号；core `Interact` 改为结构化回调（CLI stdin / GUI 面板） |
 | 2026-12-18 | GUI crate 拆成 `common/`（无 UI 依赖）与 `provider/gpui/` / `provider/iced/` 两套底层，便于后期换 UI |
 | 2026-12-18 | `sign` 在 `$MUXDROME_HOME/work/` 同时写出已签名 `.app` 与 `-signed.ipa` |
 | 2026-12-18 | Phase 1 迭代 7 真机完成：USB 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
-| 2026-12-18 | Phase 2 迭代计划落地：`docs/11-phase2-plan.md`（覆盖 / `--udid` / 进度 / refresh / 脱敏 debug / 撤销判定） |
+| 2026-12-18 | Phase 2 迭代计划落地：`docs/08-phase2-plan.md`（覆盖 / `--udid` / 进度 / refresh / 脱敏 debug / 撤销判定） |
 | 2026-12-18 | Phase 2 迭代 1：`sign` / `install` 支持 `--bundle-id` 与 `--name`；非法参数在连接 Apple ID 账号前失败 |
 | 2026-12-18 | Phase 2 迭代 2：`install --udid` 指定 USB 设备完成真机验收；`sign` 摘要新增 `bundle_id` / `name` |
 | 2026-12-18 | 拆成两步流程：`sign` 负责 Apple ID 登录、可选 `--udid` 登记设备与重签；`install` 纯本地校验已签名包与 `ProvisionedDevices` 后经 USB 安装（不再登录 Apple ID） |

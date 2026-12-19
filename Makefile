@@ -119,7 +119,7 @@ run-release-cli:
 	./$(RELEASE_CLI_BIN) $(ARGS)
 
 ## 调试构建 GUI
-# GUI_PROVIDER=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/10-gpui-build-env.md
+# GUI_PROVIDER=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/11-gpui-build-env.md
 # GUI_PROVIDER=iced：本机 Command Line Tools 即可
 build-gui:
 	@# cargo build -p muxdrome-gui --no-default-features --features gpui

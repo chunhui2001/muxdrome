@@ -1,4 +1,4 @@
-//! CLI entry. See docs/07-phase1-plan.md and docs/11-phase2-plan.md.
+//! CLI entry. See docs/07-phase1-plan.md and docs/08-phase2-plan.md.
 
 mod interact;
 mod logging;

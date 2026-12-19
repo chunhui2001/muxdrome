@@ -5,7 +5,7 @@
 //! Exits 0 after the async task finishes (~1s).
 //!
 //! gpui-kit sits on gpui 0.3. Same macOS build needs as spikes/gui-gpui:
-//! full Xcode + Metal Toolchain, rustc 1.100+. See docs/10-gpui-build-env.md.
+//! full Xcode + Metal Toolchain, rustc 1.100+. See docs/11-gpui-build-env.md.
 
 use std::time::{Duration, Instant};
 

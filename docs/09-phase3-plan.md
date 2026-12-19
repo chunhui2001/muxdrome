@@ -4,7 +4,7 @@
 
 路径约定：
 
-- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`09-gui-tech-choice.md`](09-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI_PROVIDER=gpui` 或 `GUI_PROVIDER=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
+- **先选型、再拆库、再挂壳**：GUI 栈已在迭代 1 拍板，见 [`10-gui-tech-choice.md`](10-gui-tech-choice.md)——**默认壳为 gpui-kit**；构建可用 `GUI_PROVIDER=gpui` 或 `GUI_PROVIDER=iced` 选壳。正式 GUI 不得复制一套门户 / 签名逻辑；CLI 与 GUI 共用 `muxdrome-core`（名称可微调，职责不变）。
 - **以 `09` 为准**：迭代 3 起脚手架 / Makefile（`build-gui` / `run-gui`）按该文档约束实现；换壳不影响 core API。
 - Phase 1 密钥与错误约定继续有效：密码 / Anisette / 证书私钥只进钥匙串；用户可见错误用固定文案（见 `errors`）；默认 `info` 不打 token、密码、cookie、p12。
 
@@ -15,7 +15,7 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 完成线 | GUI 主流程验收需要真机签+装；未完成前可先做迭代 1–5（选型、拆库、脚手架、连接 Apple ID 账号、设备列表） |
-| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB）。迭代拆分见 [11-phase2-plan.md](11-phase2-plan.md) |
+| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB）。迭代拆分见 [08-phase2-plan.md](08-phase2-plan.md) |
 | `refresh` 命令 | **阻塞**迭代 9（守护）的「真重签」勾选。若 Phase 2 的 `refresh` 尚未落地，迭代 9 只验收 launchd 安装/卸载与空跑心跳，真正重签留待 `refresh` 可用后再补勾 |
 
 ## 本阶段不做
@@ -34,7 +34,7 @@
 - 一台已「信任此电脑」的 iPhone / iPad（USB；Wi‑Fi 迭代另需无线显示 / 配对仍有效）。
 - 备用 Apple ID + 自有流水线 unsigned IPA（与 Phase 1 相同）。
 - GUI 验收在本机窗口操作；守护验收用 `launchctl` 与日志文件，不依赖 GUI 常驻。
-- 选型迭代：五份最小可运行 spike（可丢弃），不必接钥匙串或真机。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 [`10-gpui-build-env.md`](10-gpui-build-env.md)）；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
+- 选型迭代：五份最小可运行 spike（可丢弃），不必接钥匙串或真机。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 [`11-gpui-build-env.md`](11-gpui-build-env.md)）；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
 
 ## 目标仓库形态（本阶段结束时）
 
@@ -43,10 +43,10 @@ muxdrome/
 ├── crates/
 │   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
 │   ├── cli/           # 薄封装：clap → core
-│   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 09-gui-tech-choice.md）
+│   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 10-gui-tech-choice.md）
 │   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
 ├── docs/
-│   └── 09-gui-tech-choice.md   # 迭代 1 产出：选型结论
+│   └── 10-gui-tech-choice.md   # 迭代 1 产出：选型结论
 └── …
 ```
 
@@ -83,7 +83,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ### 产出物
 
-- 新文档 [`docs/09-gui-tech-choice.md`](09-gui-tech-choice.md)（本迭代创建），至少包含：
+- 新文档 [`docs/10-gui-tech-choice.md`](10-gui-tech-choice.md)（本迭代创建），至少包含：
   - 对比表（上列维度）；
   - 每个候选 1 个最小 spike 的结论（能开窗 + 一按钮触发 `async` 延时任务即可）；
   - **唯一推荐**与否决理由；
@@ -92,7 +92,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ### 验收清单
 
-- [x] `docs/09-gui-tech-choice.md` 存在且各候选均有对比，不是只写赢家。
+- [x] `docs/10-gui-tech-choice.md` 存在且各候选均有对比，不是只写赢家。
 - [x] 每个候选至少有一次本机可运行的最小验证（开窗；记录命令与耗时量级）。*注：五套 spike 均已出窗并 `SPIKE_OK`。gpui 在 2026-12-17 因缺 Metal 失败，2026-12-18 复评通过；同日补评 gpui-kit 通过。2026-12-18 因硬约束改为「原生感 + 成品控件」，正式壳改选 gpui-kit，见 `09`。*
 - [x] 文档给出**唯一** Phase 3 GUI 选型，并写明对迭代 3（脚手架）的约束（crate 布局、`Makefile` 目标名）。
 - [x] 明确：正式业务只进 core + 单一 GUI 壳；spike 不承接连接 Apple ID 账号。
@@ -100,7 +100,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ### 验收指南
 
-1. 打开 `09-gui-tech-choice.md`，核对八个维度是否都有 egui / iced / Tauri / gpui / gpui-kit 的条目。
+1. 打开 `10-gui-tech-choice.md`，核对八个维度是否都有 egui / iced / Tauri / gpui / gpui-kit 的条目。
 2. 按文档里的命令分别跑各 spike（或附截图 / 终端记录）：能出窗的记通过。gpui 与 gpui-kit 需完整 Xcode、Metal Toolchain 与 rustc 1.100+（见 `10`）。
 3. 确认推荐理由能回答：「为什么另外几个现在不做？」
 4. 确认下一步（迭代 3）不会再出现「先写一套再改主意」的模糊表述——以 `09` 为准。
@@ -133,7 +133,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 
 ## 迭代 3 — GUI 脚手架与状态页
 
-按 [`09-gui-tech-choice.md`](09-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
+按 [`10-gui-tech-choice.md`](10-gui-tech-choice.md) 的结论新增 `crates/gui`（默认 **gpui-kit**）。窗口能打开；首页只做 **只读状态**（等价 `doctor` 摘要 + 库版本），不连接 Apple ID 账号、不选包。`GUI_PROVIDER=gpui` 构建需要完整 Xcode、Metal Toolchain 与 rustc 1.100+；`GUI_PROVIDER=iced` 用本机 Command Line Tools 即可。
 
 `Makefile` 增加例如 `make run-gui` / `make build-gui`（名称以选型文档为准）。构建可用 `GUI_PROVIDER=gpui`（默认）或 `GUI_PROVIDER=iced` 选壳。
 
@@ -142,7 +142,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 ### 验收清单
 
 - [x] `make build-gui`（或等价）通过；能启动窗口。
-- [x] 实现栈与 `09-gui-tech-choice.md` 推荐一致（不是 spike 残留的另一套）。
+- [x] 实现栈与 `10-gui-tech-choice.md` 推荐一致（不是 spike 残留的另一套）。
 - [x] 首页展示：配置路径是否存在、当前 `apple_id`（可脱敏显示邮箱）、钥匙串会话有/无、`usbmuxd` 可达性、USB / 总设备数、isideload / idevice 版本。
 - [x] 关闭窗口进程干净退出；不写密码文件。
 - [x] 文档写明如何启动 GUI。
@@ -304,7 +304,7 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 | # | 条件 | 说明 |
 |---|------|------|
-| 0 | 选型落地 | `09-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
+| 0 | 选型落地 | `10-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
 | 1 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
 | 2 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
 | 3 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |

@@ -8,7 +8,7 @@
 
 ## 本阶段不做
 
-这些留在 Phase 2 及以后（Phase 2 迭代见 [11-phase2-plan.md](11-phase2-plan.md)）：
+这些留在 Phase 2 及以后（Phase 2 迭代见 [08-phase2-plan.md](08-phase2-plan.md)）：
 
 - `--bundle-id` / `--name`
 - `--udid` 选设备（多台 USB 设备时直接报错，要求只留一台）
@@ -113,7 +113,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 
 也可以用 Xcode：菜单 Window → Devices and Simulators，选中这台设备，勾选 Connect via network。
 
-然后再拔线。这时日志里的连接类型是 `network`，不是 `USB`。本阶段的 `install` 仍要求恰好一台 USB 设备。Wi‑Fi 安装留在 Phase 3（见 [05-roadmap.md](05-roadmap.md) 与 [08-phase3-plan.md](08-phase3-plan.md)）；Phase 2 只做 `--udid` 等实用增强，仍不装 network 设备。没有打开无线显示时，拔线后应回到无设备。
+然后再拔线。这时日志里的连接类型是 `network`，不是 `USB`。本阶段的 `install` 仍要求恰好一台 USB 设备。Wi‑Fi 安装留在 Phase 3（见 [05-roadmap.md](05-roadmap.md) 与 [09-phase3-plan.md](09-phase3-plan.md)）；Phase 2 只做 `--udid` 等实用增强，仍不装 network 设备。没有打开无线显示时，拔线后应回到无设备。
 
 无设备：退出码 0，日志说明当前没有设备。`usbmuxd` 连不上：退出码非 0，说明检查线缆和「信任此电脑」，不把底层栈当成给用户的主消息。
 
