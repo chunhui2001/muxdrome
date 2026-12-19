@@ -178,7 +178,7 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 
 ## 迭代 5 — `muxdrome refresh`
 
-状态：已实现（2026-12-19，本机与 USB 真机列表/负向路径已核对；`refresh <bundle-id>` 真机重装后冷启动待本机确认）。core 新增 `refresh` 模块，CLI 新增 `refresh [bundle-id] [--ipa <path>] [--udid <UDID>]`。由于 iOS 无法经 USB 可靠导回已安装 App 的完整 `.app` 包，`refresh <bundle-id>` 校验目标 App 已安装在选定 USB 设备后，优先从 `$MUXDROME_HOME/work/` 匹配同 Bundle ID 的 `.ipa`，也可通过 `--ipa <path>` 显式指定源 IPA（校验 `CFBundleIdentifier` 一致，防止误装）；`isideload` 同步修复了已带 `.{team_id}` 后缀时重复追加后缀的问题。
+状态：已完成（2026-12-19，本机与 USB 真机核对）。core 新增 `refresh` 模块，CLI 新增 `refresh --list [--udid <UDID>]` 与 `refresh <bundle-id> --ipa <path> [--udid <UDID>]`。由于 iOS 无法经 USB 可靠导回已安装 App 的完整 `.app` 包，`refresh <bundle-id> --ipa <path>` 校验目标 App 已安装在选定 USB 设备且与 `--ipa` 的 `CFBundleIdentifier` 一致后，重新签名并覆盖安装；`isideload` 同步修复了已带 `.{team_id}` 后缀时重复追加后缀的问题。
 
 免费签名大约 7 天过期，见 [04-apple-limits.md](04-apple-limits.md) 与 [06-unsigned-ipa-pipeline.md](06-unsigned-ipa-pipeline.md)。本迭代提供 CLI 刷新，不做到期自动守护。
 
@@ -192,7 +192,7 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 ### 验收清单
 
 - [x] 一台 USB 上 `refresh` 能列出至少刚装上的那个 App 的 bundle id。
-- [ ] `refresh <bundle-id>` 成功后，该 App 仍能冷启动进启动页。
+- [x] `refresh <bundle-id>` 成功后，该 App 仍能冷启动进启动页。
 - [x] 设备上没有该 bundle id：失败文案指出未安装，不误装成另一个 App。
 - [x] 无 USB / 多 USB 且未传 `--udid`：不刷新，提示与 `install` 选设备规则一致。
 - [x] `--udid` 可在两台 USB 中只刷新点名的那一台。
@@ -201,10 +201,23 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
 ### 验收指南
 
 1. 通过。`refresh --help` 与列表输出均标明使用列表中的 `BUNDLE ID`（带 team 后缀，如 `com.anonymous.arko-mobile.ZA4H8Z97BV`）。
-2. 通过。USB iPhone 上 `muxdrome refresh` 列出 35 个用户 App，含 `com.anonymous.arko-mobile.ZA4H8Z97BV  Arko Mobile4  1.0.0`。
-3. 待本机真机确认：`make run-cli ARGS="refresh com.anonymous.arko-mobile.ZA4H8Z97BV"`（若 `work/` 无匹配包则加 `--ipa <path>`），确认重装后冷启动进启动页。
+2. 通过。USB iPhone 上 `muxdrome refresh --list` 列出 35 个用户 App，含 `com.anonymous.arko-mobile.ZA4H8Z97BV  Arko Mobile4  1.0.0`。
+3. 通过。真机执行 `refresh <bundle-id> --ipa <path>` 重签覆盖安装后，App 冷启动正常进入启动页。
 4. 通过。`muxdrome refresh com.example.does.not.exist` 失败并提示 `app com.example.does.not.exist is not installed on device ...`。
 5. 通过。`muxdrome refresh --udid 00008120-00066CE114380032`（仅 network iPad）拒绝刷新并提示 `connected over network; this phase installs over USB only`。
+
+#### 流程与签名说明
+
+- **列出已安装 App**：必须显式传入 `--list`（如 `muxdrome refresh --list [--udid <UDID>]`），仅查询设备，不重签；不传 `--list` 且不传 `<bundle-id>` 会直接报参数错误。
+- **执行流程**（`muxdrome refresh <bundle-id> --ipa <path> [--udid <UDID>]`）：
+  1. 按 `--udid`（或唯一 USB 设备）查询设备上已安装的用户 App，校验目标 `<bundle-id>` 已安装，防止误装成其他 App。
+  2. 校验必传的 `--ipa <path>` 存在且其 `CFBundleIdentifier` 与目标 Bundle ID 匹配（不再默认扫描 `$MUXDROME_HOME/work/`）。
+  3. **重新签名**：连接 Apple ID、登记设备 UDID、获取最新开发证书与描述文件（7 天有效期重新起算），重签并输出到 `work/`。
+  4. **USB 覆盖安装**：将新签好的 IPA 安装回该设备（覆盖原 App，保留数据）。
+- **未签名与已签名 IPA 的处理**：
+  - 传入**未签名 IPA** 时会自动签名并安装（`CFBundleIdentifier` 校验兼容不含 `.TEAM_ID` 后缀的基础 ID）。
+  - 传入**已签名 IPA** 时仍会重新签名（不会重复追加 `.TEAM_ID` 后缀），以确保描述文件与有效期真正刷新。
+  - 若不想重签、只需直接覆盖安装已有签名包，改用 `muxdrome install <signed.ipa> --udid <UDID>`。
 
 ---
 

@@ -54,12 +54,16 @@ enum Commands {
         #[arg(long, value_name = "UDID")]
         udid: Option<String>,
     },
-    /// List user apps on a USB device, or re-sign and reinstall one by its BUNDLE ID
+    /// List user apps on a USB device (--list), or re-sign and reinstall one by its BUNDLE ID
     Refresh {
-        /// Installed app BUNDLE ID from `muxdrome refresh` (omit to list apps only)
+        /// List user apps installed on the USB device
+        #[arg(long, conflicts_with_all = ["bundle_id", "ipa"])]
+        list: bool,
+        /// Installed app BUNDLE ID from `muxdrome refresh --list`
+        #[arg(required_unless_present = "list")]
         bundle_id: Option<String>,
-        /// Source .ipa to re-sign (optional when a matching .ipa exists in $MUXDROME_HOME/work/)
-        #[arg(long, value_name = "PATH")]
+        /// Source .ipa to re-sign (required unless --list is passed)
+        #[arg(long, value_name = "PATH", required_unless_present = "list")]
         ipa: Option<PathBuf>,
         /// Target this USB device when several are visible
         #[arg(long, value_name = "UDID")]
@@ -113,10 +117,14 @@ async fn run() -> Result<()> {
             muxdrome_core::install(package, udid, log_progress()).await
         }
         Commands::Refresh {
+            list,
             bundle_id,
             ipa,
             udid,
-        } => muxdrome_core::refresh(bundle_id, ipa, udid, io, log_progress()).await,
+        } => {
+            let target = if list { None } else { bundle_id };
+            muxdrome_core::refresh(target, ipa, udid, io, log_progress()).await
+        }
     }
 }
 

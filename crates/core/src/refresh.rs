@@ -1,13 +1,12 @@
 //! List user apps on a USB device and refresh (re-sign + reinstall) one by bundle ID.
 //!
 //! iOS does not expose a reliable way over USB to pull a full signed `.app` bundle
-//! back off an unjailbroken device. `refresh <bundle-id>` therefore re-signs from
-//! `--ipa <path>` or a matching `.ipa` already stored in `$MUXDROME_HOME/work/`,
-//! after verifying that `<bundle-id>` is installed on the target USB device and
-//! matches the IPA's `CFBundleIdentifier`.
+//! back off an unjailbroken device. `refresh <bundle-id> --ipa <path>` therefore
+//! re-signs from the specified `--ipa <path>`, after verifying that `<bundle-id>`
+//! is installed on the target USB device and matches the IPA's `CFBundleIdentifier`.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +18,6 @@ use isideload::util::device::IdeviceInfo;
 use unicode_width::UnicodeWidthStr;
 use zip::ZipArchive;
 
-use crate::config;
 use crate::devices;
 use crate::errors;
 use crate::install;
@@ -104,7 +102,7 @@ pub async fn run(
 
     let Some(installed) = apps.iter().find(|app| app.bundle_id == target_bundle_id) else {
         bail!(
-            "app {target_bundle_id} is not installed on device {}; run muxdrome refresh to list installed apps",
+            "app {target_bundle_id} is not installed on device {}; run muxdrome refresh --list to list installed apps",
             device_info.udid
         );
     };
@@ -131,61 +129,23 @@ pub async fn run(
 }
 
 fn resolve_source_ipa(target_bundle_id: &str, explicit_ipa: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = explicit_ipa {
-        if !path.exists() {
-            bail!("IPA not found: {}", path.display());
-        }
-        if !path.is_file() {
-            bail!("IPA path is not a file: {}", path.display());
-        }
-        let ipa_bundle_id = read_ipa_bundle_id(path)?;
-        if !bundle_id_matches(&ipa_bundle_id, target_bundle_id) {
-            bail!(
-                "IPA bundle ID ({ipa_bundle_id}) does not match target app ({target_bundle_id}); \
+    let Some(path) = explicit_ipa else {
+        bail!("--ipa <path> is required when refreshing {target_bundle_id}");
+    };
+    if !path.exists() {
+        bail!("IPA not found: {}", path.display());
+    }
+    if !path.is_file() {
+        bail!("IPA path is not a file: {}", path.display());
+    }
+    let ipa_bundle_id = read_ipa_bundle_id(path)?;
+    if !bundle_id_matches(&ipa_bundle_id, target_bundle_id) {
+        bail!(
+            "IPA bundle ID ({ipa_bundle_id}) does not match target app ({target_bundle_id}); \
 refusing to install a different app"
-            );
-        }
-        return Ok(path.to_path_buf());
+        );
     }
-
-    let work = config::work_dir()?;
-    if let Some(found) = find_work_ipa_for_bundle_id(&work, target_bundle_id) {
-        return Ok(found);
-    }
-
-    bail!(
-        "no matching IPA for {target_bundle_id} found in {}; \
-pass --ipa <path> to specify the source IPA",
-        work.display()
-    );
-}
-
-fn find_work_ipa_for_bundle_id(work_dir: &Path, target_bundle_id: &str) -> Option<PathBuf> {
-    let entries = fs::read_dir(work_dir).ok()?;
-    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_ipa = path.is_file()
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("ipa"));
-        if !is_ipa {
-            continue;
-        }
-        let Ok(ipa_bundle_id) = read_ipa_bundle_id(&path) else {
-            continue;
-        };
-        if bundle_id_matches(&ipa_bundle_id, target_bundle_id) {
-            let modified = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            candidates.push((modified, path));
-        }
-    }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    candidates.into_iter().next().map(|(_, path)| path)
+    Ok(path.to_path_buf())
 }
 
 /// True when `ipa_bundle_id` is either identical to `target_bundle_id` or is its base ID
