@@ -18,9 +18,10 @@
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
 | [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
 | [docs/08-phase2-plan.md](docs/08-phase2-plan.md) | Phase 2 小步迭代与验收（覆盖 / `--udid` / 进度 / refresh / 脱敏日志） |
-| [docs/09-phase3-plan.md](docs/09-phase3-plan.md) | Phase 3 小步迭代与验收（选型 → GUI → Wi‑Fi → 守护） |
+| [docs/09-phase3-plan.md](docs/09-phase3-plan.md) | Phase 3 小步迭代与验收（Wi‑Fi 已完成；下一步紧凑窗口 GUI；刷新守护暂缓） |
 | [docs/10-gui-tech-choice.md](docs/10-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
 | [docs/11-gpui-build-env.md](docs/11-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
+| [docs/12-gui-ux.md](docs/12-gui-ux.md) | GUI 窗口、交互与设计稿（v0.17 已确认） |
 
 ## 快速原则
 
@@ -85,7 +86,9 @@ make run-release-gui GUI_PROVIDER=iced
 make package-gui GUI_PROVIDER=iced
 ```
 
-关闭 GUI 窗口后进程退出。首页展示与 `muxdrome doctor` 相同的摘要（配置路径、脱敏邮箱、钥匙串会话、usbmuxd、设备数、库版本）。窗口内可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI，GUI 签装从迭代 6 开始。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+关闭 GUI 窗口后进程退出。当前窗口仍是 doctor 摘要页，可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+
+下一版窗口按已确认的 [docs/12-gui-ux.md](docs/12-gui-ux.md) v0.17 改，顺序见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)：先做迭代 6 紧凑壳与登录，再做设备下拉、签装和左上菜单。刷新守护暂缓。第一次启动默认 OFF 主屏；空态主屏 240×300；自定义标题栏左上汉堡、右上关闭；OFF / ON 只连接 / 断开账号，点 ON 先确认并清掉当前包；LOGIN 沉底；恰好一台设备时自动选定；多设备未选时仍可 Sign，Install 必须先选定一台；Sign 带上当前设备 UDID；不能直接装到当前设备时显示 Sign，否则显示 Install；签名显示阶段文案和进行中动画，安装进度用百分比；进行中禁用开关、下拉和换包；Cancel 中止任务并回到当前包预览；钥匙串密码被拒时先提示再登录。Anisette 页可点备选地址一键填入。当前仍不改窗口代码。
 
 ### 本机连接设备 vs 团队已登记设备
 

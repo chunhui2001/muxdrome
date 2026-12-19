@@ -1,6 +1,6 @@
-# Phase 3 开发计划 — 体验（Wi‑Fi → 刷新守护 → GUI 选型 → GUI）
+# Phase 3 开发计划 — 体验（Wi‑Fi → GUI）
 
-总验收（来自 [05-roadmap.md](05-roadmap.md)）：按路线图顺序，先支持 **Wi‑Fi 安装**（在已配对前提下）与可选 **定时刷新守护**（launchd，到期前重签重装）；随后在 macOS 上用 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」，同一套核心库驱动。
+总验收（来自 [05-roadmap.md](05-roadmap.md)）：先支持 **Wi‑Fi 安装**（在已配对前提下）；再在 macOS 上用紧凑窗口 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」，同一套核心库驱动。可选 **定时刷新守护**（launchd）暂缓，不挡 GUI。
 
 路径约定：
 
@@ -15,17 +15,29 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
-| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；迭代 1（Wi‑Fi 安装）已完成（core + CLI，网络设备真实安装已验证）；下一步 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
+| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6 的 `Interact` 登录路径已落地；迭代 1（Wi‑Fi 安装）已完成（core + CLI，网络设备真实安装已验证）；迭代 10（GUI 交互设计稿 v0.17）已确认。迭代 2（刷新守护）暂缓。下一步按确认稿做 **迭代 6（紧凑壳与登录）**；当前尚未改 `crates/gui` |
+
+## 剩余顺序
+
+已完成的迭代编号保持不变。后面按确认稿推进 GUI，不再先在旧 doctor 首页上叠功能：
+
+1. 迭代 2 刷新守护：暂缓。
+2. 迭代 6：紧凑壳与登录。
+3. 迭代 7：主屏设备行与两行下拉。
+4. 迭代 8：选包、Sign、Install、进度。
+5. 迭代 9：左上菜单里的 doctor、证书、设置。
+6. 迭代 10：设计已完成。实现验收并入迭代 6–9。
 
 ## 本阶段不做
 
-这些仍属 Phase 2 / 4 或明确延后：
+这些仍属 Phase 2 / 4、明确延后，或本轮暂缓：
 
 - 完整复制 Sideloadly 全部长尾 UI
 - Windows 优先；本阶段只保证 macOS（选型文档可记「日后 Windows」影响，但不作为 Phase 3 验收）
 - dylib 注入、去 extension、Apple Silicon 装 iOS App
 - GUI 内嵌公共 Anisette；地址仍须配置显式给出
 - 自动撤销证书（满额仍询问；拒绝则失败）
+- 刷新守护（迭代 2）本轮暂缓
 
 ## 建议测试环境
 
@@ -43,9 +55,10 @@ muxdrome/
 │   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
 │   ├── cli/           # 薄封装：clap → core
 │   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 10-gui-tech-choice.md）
-│   └── daemon/        # 可选：定时 refresh 入口（可先放 cli 子命令）
+│   └── daemon/        # 可选：定时 refresh 入口（本轮暂缓）
 ├── docs/
-│   └── 10-gui-tech-choice.md   # 迭代 3 产出：选型结论
+│   ├── 10-gui-tech-choice.md   # 迭代 3 产出：选型结论
+│   └── 12-gui-ux.md            # 迭代 10 产出：GUI 交互与设计稿
 └── …
 ```
 
@@ -128,6 +141,8 @@ core 的 `select_install_target`，`install` 与 `refresh` 共用：
 提供可安装的用户级 launchd agent（或等价）：按间隔调用 core 的 `refresh`（重签已装 / 已知 bundle）。CLI（及后续 GUI）能 **安装 / 卸载** agent，并显示最近一次运行结果（成功 / 固定错误文案）。
 
 Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重签重装。
+
+状态：暂缓（2026-12-19）。不挡迭代 6–9 的 GUI 主线。恢复时仍按下列清单验收。
 
 ### 验收清单
 
@@ -250,94 +265,146 @@ Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重
 
 ---
 
-## 迭代 6 — 连接 Apple ID 账号（GUI）
+## 迭代 6 — 紧凑壳与连接 Apple ID 账号（GUI）
 
-GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则引导去配置或应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `connect` 相同。提供退出当前账号（对齐 `quit` 单账号）。
+按 [`12-gui-ux.md`](12-gui-ux.md) 改窗口壳，并在 GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮箱、密码框（不明文落盘）、2FA 输入、Anisette URL（缺则应用内填写并写回 `config.toml` 非秘密字段）。成功后钥匙串行为与 `connect` 相同。提供退出当前账号（对齐 `quit` 单账号）。
 
-终端专用回调改为 core 可注入的 **交互 trait**（CLI 用 stdin；GUI 用对话框 / 面板）。
+本迭代落地：自定义标题栏、第一次启动 OFF 主屏、OFF / ON 开关、断开确认并清掉当前包、登录向导、Anisette、2FA、底栏账号入口。设备行可先显示占位；完整下拉留到迭代 7。选包、Sign、Install 留到迭代 8。左上菜单里的 doctor / 证书 / 设置留到迭代 9。已落地的 `Interact` 路径保持。
 
-状态：代码已落地（2026-12-18）。窗口与同一套 `Interact` 路径已核；真账号成功连接 / 2FA / 窗口内退出仍待本机窗口操作补勾。
+状态：`Interact` 路径已落地（2026-12-18）。旧 doctor 首页上的真账号成功连接 / 2FA / 窗口内退出仍待核对。下一步按确认稿改紧凑壳，不再以 doctor 状态页作为登录验收目标。
 
 ### 验收清单
 
-- [ ] GUI 连接 Apple ID 账号成功后，`doctor` / GUI 状态页均显示 keychain session present。
+- [ ] 第一次启动、以及会话缺失时，默认显示 OFF 主屏，不先打开登录页。会话存在时显示 ON 主屏。
+- [ ] 自定义标题栏：左上汉堡、中间 `muxdrome`、右上关闭。不显示系统标题栏和红绿灯。
+- [ ] 点 OFF 进入登录；多账号时先选账号。LOGIN、Back 按确认稿沉底。
+- [ ] GUI 连接成功后，主屏变为 ON；`doctor` 显示 keychain session present。
+- [ ] 点 ON 先确认再断开，并清掉当前包，回到 OFF 空态。
 - [ ] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。
+- [ ] 2FA 默认页不展开换方式。Resend 后仍收不到码时出现 `Need another way`，点开后才展开。
 - [ ] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
-- [ ] GUI `quit`（或等价）后，再装/再签会要求重新连接 Apple ID 账号。
+- [ ] GUI 退出账号后，再装/再签会要求重新连接 Apple ID 账号。
 
 ### 验收指南
 
-1. 未连接 Apple ID 账号 → GUI 连接 Apple ID 账号 → 成功 → 状态页会话变为 present。*本机：空 `MUXDROME_HOME` 窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
+1. 空会话启动：OFF 主屏，圆点靠左。点 OFF → 登录。*2026-12-18：空 `MUXDROME_HOME` 旧窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
 2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。*
-3. 需要 2FA 时窗口可输入验证码并完成连接 Apple ID 账号（与 CLI 同账号）。*窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
-4. 退出账号后再打开 GUI：会话 missing。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待本机点一次。*
+3. 需要 2FA 时窗口可输入验证码并完成连接（与 CLI 同账号）。默认页无换方式列表。*旧窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
+4. 连接成功后主屏为 ON。点 ON → 确认断开 → OFF。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待按确认稿点一次。*
 
 ---
 
-## 迭代 7 — 设备列表（GUI）
+## 迭代 7 — 设备下拉（GUI）
 
-GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd 设备号。提供手动刷新。多设备时明确提示安装选择约束（选择留到迭代 8）。
+在迭代 6 的紧凑主屏上，把当前设备做成一行，点开后是两行下拉。同一 UDID 的 USB 与 network 合成一行。打开下拉时刷新。每项有设备类型图标，两行都不换行。有超长项时窗口加宽，收起后回到 240。下拉最多显示 10 项；10 项及以下不显示纵向滚动条。下拉可以超出窗口高度。UDID、型号、连接类型仍与 `devices` 一致。展开下拉不改变空态主屏高度。
+
+恰好一台设备时自动选定，对齐 CLI。多设备时该行显示 `Select a device`，须由用户选定一台。
 
 ### 验收清单
 
-- [ ] 列表字段与 `muxdrome devices` 一致。
-- [ ] 拔线 / 插线后点刷新，列表变化正确。
-- [ ] `usbmuxd` 不可达时显示固定文案（与 `errors` / CLI 一致），不崩溃。
+- [ ] 下拉每一项的名字、型号、UDID、连接类型与 `muxdrome devices` 一致；同一 UDID 不重复成两行。
+- [ ] 恰好一台设备时自动选定。多设备时不静默挑一台。
+- [ ] 拔线 / 插线后再次打开下拉，列表变化正确。
+- [ ] `usbmuxd` 不可达时设备行显示 `usbmuxd unreachable`，不崩溃。
+- [ ] 下拉两行不换行；有超长项时窗口加宽；收起后宽度回到 240；超过 10 项才出现纵向滚动条。
 
 ### 验收指南
 
-1. 无设备、一台 USB、（若有）网络设备：GUI 与 CLI 对照。
-2. 人为造成 usbmuxd 不可达（或模拟错误路径）：UI 显示可达性失败文案。
-3. 两台设备（若可得）：UI 警告安装约束，而不是静默选一台。
+1. 无设备、一台 USB、（若有）网络设备：GUI 与 CLI 对照。恰好一台时主屏直接显示该设备。
+2. 人为造成 usbmuxd 不可达（或模拟错误路径）：设备行显示不可达，不崩溃。
+3. 两台设备（若可得）：主屏显示 `Select a device`，须用户选定一台。
 
 ---
 
 ## 迭代 8 — 签名与安装主流程（GUI）
 
-主界面：选择 `.ipa` → **Sign** 与/或 **Install**。调用 core，与 CLI 同规则：
+主界面按 [`12-gui-ux.md`](12-gui-ux.md)：拖入或选择 `.ipa` 后显示大小与预览状态。不能直接装到当前设备时只出 **Sign**，已签名且描述文件含当前设备时出 **Install**。Sign 在已选定设备时传入该 UDID。调用 core，与 CLI 同规则：
 
-- 签名产物进 `$MUXDROME_HOME/work/`。
+- 签名产物进 `$MUXDROME_HOME/work/`。成功后预览改为可安装包；已选定设备且可装时，按钮换成 **Install**。
+- 不能直接装到当前设备的包不出现 Install。多设备未选时仍可 Sign，Install 必须先选定一台。
 - 安装支持选定 UDID（含迭代 1 已支持的网络设备）或恰好一台可用目标。
-- 无可用设备时：签名可完成，安装跳过并给出与 CLI 同语义的警告（退出码对 CLI；GUI 用非模态状态 / 横幅）。
+- 无可用设备时：签名可完成，安装不出现 Install，预览提示先连接设备。
 - 满证：GUI 内询问是否撤销；拒绝则固定「未撤销 / 会使已签 App 失效」文案。
 - 用户可见错误继续走 `errors` 固定文案；细节仅 debug。
 
-进度：直接复用 Phase 2 core 进度回调（阶段文案 + 百分比）。
+进度：直接复用 Phase 2 core 进度回调。签名显示 `SignStage` 文案和进行中动画，不写数字百分比；安装显示 `InstallStage` 与百分比。进行中禁用开关、设备下拉和换包。Cancel 中止当前任务，并回到当前包预览。Sign 时钥匙串密码被拒则先提示再登录。
 
 ### 验收清单
 
 - [ ] GUI Sign：产物路径可见，可用 `codesign -dv` 抽查。
-- [ ] GUI Install（一台已信任 USB + unsigned IPA）：手机主屏出现图标。
+- [ ] 一台已信任 USB + unsigned IPA：先 GUI Sign，再 GUI Install，手机主屏出现图标。
 - [ ] 冷启动能进启动页（与 Phase 1 完成线同标准）。
-- [ ] 无可用设备时 Install：不装设备，work/ 有签名包，UI 说明原因。
+- [ ] 无可用设备时：Sign 可完成，work/ 有签名包；不出现 Install，预览提示先连接设备。
+- [ ] 多设备未选时仍可 Sign；已签名包不出现 Install。
 - [ ] 损坏 IPA / 未配对：固定文案，无密钥泄漏。
+- [ ] 网络设备可作为安装目标，行为与 CLI 一致。
 
 ### 验收指南
 
-1. 对照 CLI：同一 IPA、同一账号，GUI Sign 与 `muxdrome sign` 产物均可 `codesign -dv`。
-2. 插一台信任机，GUI Install → 主屏图标 → 冷启动启动页。
-3. 拔掉手机再 Install：签名成功 + 跳过安装提示。
+1. 对照 CLI：同一 unsigned IPA、同一账号，GUI Sign 与 `muxdrome sign` 产物均可 `codesign -dv`。
+2. 插一台信任机，GUI Sign 后再 Install → 主屏图标 → 冷启动启动页。
+3. 拔掉手机再打开已签名包：不出现 Install，预览提示先连接设备，work/ 仍有签名包。
 4. 负向：坏 IPA、（可选）取消信任后安装，文案落在「包无效」或「未配对/未信任」。
+5. 仅网络可见的已配对设备：GUI Install 与 CLI 一样能装上，或给出与 CLI 同类的失败文案。
 
 ---
 
-## 迭代 9 — 证书与设置面板（GUI）
+## 迭代 9 — 左上菜单：doctor、证书与设置（GUI）
 
-- **证书页**：等价 `muxdrome certs`（team / name / machine / serial / local 匹配），只读表格。
-- **设置页**：只编辑非秘密项（当前账号切换、`anisette_url`、打开配置目录）；密码仍只在连接 Apple ID 账号的流程里出现。
-- 可选：在状态页保留一键「复制 doctor 摘要」（不含密钥）。
+标题栏左上汉堡打开窗口内菜单。默认展示 **Doctor** 摘要，字段与迭代 5 的 doctor 集合相同。同一菜单进入 **Certificates**、**Settings**。证书和设置窗口用 360×420。
+
+- **证书页**：等价 `muxdrome certs`（team / name / machine / serial / local 匹配），只读表格。未连接账号时提示先连接。
+- **设置页**：只编辑非秘密项（当前账号切换、`anisette_url`、打开配置目录）；密码仍只在连接 Apple ID 账号的流程里出现。改 Anisette URL 时列出与 CLI 相同的备选项，点一项填入。Save 写回 `config.toml`。
+- 菜单里不出现密码、token、p12。
 
 ### 验收清单
 
+- [ ] 点汉堡显示 doctor 摘要，字段与 `muxdrome doctor` 一致。
 - [ ] 证书表与 CLI `certs` 一致（含 local 匹配列语义）。
 - [ ] 设置里改 `anisette_url` 会写回 `config.toml`；不含密码键。
-- [ ] 输出区域无 DER / 私钥 / 密码。
+- [ ] 菜单、证书页、设置页无 DER / 私钥 / 密码。
 
 ### 验收指南
 
-1. CLI `certs` 与 GUI 证书页并排核对行数与 serial。
-2. 改 Anisette URL → 重启 GUI → 状态 / 配置文件均为新值。
-3. 搜索 GUI 日志与配置：无 `password =`、无 p12 正文。
+1. 点汉堡，doctor 字段与 CLI `doctor` 对照。
+2. CLI `certs` 与 GUI 证书页并排核对行数与 serial。
+3. 改 Anisette URL → Save → 重启 GUI → 配置文件为新值。
+4. 搜索 GUI 日志与配置：无 `password =`、无 p12 正文。
+
+---
+
+## 迭代 10 — GUI 交互与紧凑窗口设计
+
+按用户参考图重做 GUI 体验。本迭代只出设计稿和交互说明，**不改** `crates/gui` 窗口代码。规格写在 [`12-gui-ux.md`](12-gui-ux.md)。
+
+已确认：
+
+- 空态主屏 240×300；预览、进度、结果和登录相关页 240×340；Anisette 240×400；证书和设置 360×420。关闭系统标题栏，自定义标题栏左上汉堡、右上关闭。
+- **ON / OFF** 只控制 Apple ID 账号连接 / 断开。点 ON 先确认再断开，并清掉当前包。ON 圆点靠右贴边，OFF 圆点靠左贴边。恰好一台设备时自动选定。
+- 第一次启动默认显示 OFF 主屏，不先打开登录页。会话缺失或断开后也显示 OFF 主屏；点 OFF 进入登录。LOGIN 按钮沉底。多账号先选再登录。Anisette 页和设置页提供备选地址，点一项填入 URL。
+- 拖入或选择 `.ipa` 后显示大小和预览状态。不能直接装到当前设备时显示 **Sign**，否则显示 **Install**。多设备未选时仍可 Sign；Install 必须先选定一台。已选定设备时 Sign 带上当前 UDID。
+- 签名显示 `SignStage` 文案和进行中动画，不写数字百分比；安装进度用百分比。进行中禁用开关、设备下拉和换包。Cancel 中止当前任务，并回到当前包预览。Sign 时钥匙串密码被拒则先提示再登录。Sign 时缺少 Anisette URL 则先进入 Anisette 页。
+- 满证页的 Revoke selected / Refuse 沉底显示在窗口底部。
+- 2FA 页不放 Back，点 Cancel 即返回。Submit / Resend / Cancel 沉底显示在窗口底部同一行。Resend 后仍收不到码时出现 `Need another way`，点开后才展开换方式。
+- 选账号、登录、Anisette 页的 Back 与主按钮同一行沉底，Back 在左。
+- 标题栏左上菜单展示 `doctor` 信息。
+- 设备列表是下拉；同一 UDID 合成一行；每项有设备类型图标；两行都不换行；有超长项时窗口加宽；收起下拉后宽度回到 240；最多显示 10 项；10 项及以下不显示纵向滚动条；下拉可超出窗口；展开后空态主屏高度不变。
+- 下拉每一项两行：第一行小字 `名字：型号 · 连接类型`，第二行完整 UDID。
+- 补齐登录中 / 登录失败、Anisette 不可用、2FA 输错与换方式、无设备、多设备未选、非 IPA、usbmuxd 不可达、已签名但不能安装、签名失败、证书未连接、设置保存与切换账号。
+
+状态：设计稿 v0.17 已确认（2026-12-19）。本迭代只完成设计，不改 `crates/gui`。窗口实现按确认稿拆进迭代 6–9。
+
+### 验收清单
+
+- [x] 单独文档记录 UI 设计与用户体验：[`12-gui-ux.md`](12-gui-ux.md)。
+- [x] 设计稿覆盖第一次启动、登录、多账号、Anisette、2FA、Need another way、OFF / ON、断开确认、设备下拉（含超长项和超过 10 项）、Sign / Install、进度、成功、失败、满证、doctor、证书、设置，以及登录失败、2FA 换方式、无设备、多设备未选、未选时 Sign / 不能 Install、usbmuxd 不可达、签名时密码被拒和签名失败。图在 [`docs/assets/gui-ux/`](assets/gui-ux/)。
+- [x] 设计稿已经确认。
+
+### 验收指南
+
+1. 打开 `12-gui-ux.md` 与 `docs/assets/gui-ux/overview.png`，核对第一次启动默认 OFF 主屏、OFF / ON、断开确认、LOGIN 沉底、恰好一台自动选定、未选设备仍可 Sign、Sign 传 UDID、Needs Sign、签名进行中动画、安装百分比、Need another way、菜单、下拉。
+2. 打开 `docs/assets/gui-ux/mockups.html`，确认 OFF 圆点靠左贴边，下拉两行不换行，有设备类型图标，超长项时窗口加宽，超过 10 项出现纵向滚动条，下拉可以超出窗口，同一设备不重复成两行。
+3. 确认本迭代没有改 GUI 业务代码。窗口实现分别在迭代 6–9 验收。
 
 ---
 
@@ -347,14 +414,14 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 | # | 条件 | 说明 |
 |---|------|------|
-| 0 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
-| 1 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+| 0 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读。core + CLI 已完成；GUI 在迭代 8 补勾 |
+| 1 | 守护（可选，暂缓） | 本轮不做。若日后宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
 | 2 | 选型落地 | `10-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
 | 3 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
-| 4 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
-| 5 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |
+| 4 | GUI 签装 | 紧凑窗口按 [`12-gui-ux.md`](12-gui-ux.md) 完成连接账号、选包、签名、安装。本机用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
+| 5 | 密钥边界 | GUI / 仓库 / 默认日志均无密码、token、cookie、p12 |
 
-迭代 1–2 优先交付「Wi‑Fi + 刷新守护」；迭代 3–9 为「选型 + GUI 主线」（其中 3–5 已完成，6 代码已落地）。
+迭代 1 的 Wi‑Fi 与迭代 3–5 的选型、拆库、脚手架已完成。迭代 6 的 `Interact` 路径已落地。迭代 10 的紧凑窗口交互已确认。下一步按迭代 6 → 7 → 8 → 9 做 GUI。迭代 2 刷新守护暂缓。
 
 ---
 
@@ -364,8 +431,8 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 |------------|-------------------|
 | `--udid` | 迭代 1（Wi‑Fi）与迭代 8（GUI 设备选择）直接复用 |
 | 安装进度 | 迭代 8 GUI 进度条有数据源 |
-| `refresh` | 迭代 2 守护的实质重签 |
-| 脱敏 debug | GUI / 守护同样受益 |
+| `refresh` | 迭代 2 守护的实质重签。本轮暂缓，CLI `refresh` 仍可用 |
+| 脱敏 debug | GUI 同样受益；守护恢复后一并遵守 |
 | 证书撤销命令 | 满额询问可复用；GUI 不必另做管理台 |
 
 建议：Phase 2 与 Phase 3 迭代 3（选型）/ 迭代 4（拆 core）可并行；**不要**在未拆 core、未完成选型前在正式 `gui` 里复制 `sign`/`install`。

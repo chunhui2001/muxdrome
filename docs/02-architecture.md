@@ -41,7 +41,7 @@ IPA (unsigned / foreign-signed)
 | `refresh` | 到期前重签重装（守护进程或 cron） | 组合上述模块 |
 | `cli` | 用户入口 | clap |
 
-第一阶段代码曾全部放在 `crates/cli`。Phase 3 迭代 2 起，可复用逻辑在 `crates/core`（`muxdrome-core`）；`cli` 只保留参数解析、终端 I/O 和日志初始化。迭代 3 起正式 GUI 在 `crates/gui`，只调用 core，不另写连接 Apple ID 账号或签名。迭代 4 起 GUI 通过同一 `Interact` trait 完成连接 / 退出 Apple ID 账号。构建时用 `GUI_PROVIDER=gpui`（默认，gpui-kit）或 `GUI_PROVIDER=iced` 选壳。`crates/gui/src/common/` 放与工具包无关的状态、账号、Interact 和窗口状态机；`provider/gpui/` 与 `provider/iced/` 只保留各自的窗口、控件和事件。
+第一阶段代码曾全部放在 `crates/cli`。Phase 3 迭代 2 起，可复用逻辑在 `crates/core`（`muxdrome-core`）；`cli` 只保留参数解析、终端 I/O 和日志初始化。迭代 3 起正式 GUI 在 `crates/gui`，只调用 core，不另写连接 Apple ID 账号或签名。迭代 4 起 GUI 通过同一 `Interact` trait 完成连接 / 退出 Apple ID 账号。下一版窗口交互以 [12-gui-ux.md](12-gui-ux.md) 为准。构建时用 `GUI_PROVIDER=gpui`（默认，gpui-kit）或 `GUI_PROVIDER=iced` 选壳。`crates/gui/src/common/` 放与工具包无关的状态、账号、Interact 和窗口状态机；`provider/gpui/` 与 `provider/iced/` 只保留各自的窗口、控件和事件。
 
 ## 关键数据流
 

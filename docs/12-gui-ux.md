@@ -1,0 +1,354 @@
+# GUI 设计与用户体验
+
+日期：2026-12-19  
+状态：设计稿 v0.17，已确认。窗口改版按本文；本轮仍只改文档和对照图。  
+范围：正式 GUI 的窗口、信息架构和点击路径。不改 CLI。  
+选型仍以 [10-gui-tech-choice.md](10-gui-tech-choice.md) 为准：默认 **gpui-kit**，构建可选 iced。业务仍只走 `muxdrome-core`。
+
+本文件是 GUI 观感与操作的单一记录处。Phase 3 计划见 [09-phase3-plan.md](09-phase3-plan.md) 迭代 10。可交互对照稿：[assets/gui-ux/mockups.html](assets/gui-ux/mockups.html)。
+
+用户提供的参考图是紧凑工具窗，不是要复刻 VPN 产品：
+
+![参考：紧凑工具窗与登录页](assets/gui-ux/reference-astrill.png)
+
+设备下拉取这张的两行信息：第一行小字写 `名字：型号 · 连接类型`，第二行写 UDID。正式下拉两行都不换行；有超长项时窗口加宽。
+
+![参考：设备列表两行排版](assets/gui-ux/reference-device-list.png)
+
+## 已确认的交互
+
+| # | 决定 | 含义 |
+|---|------|------|
+| 1 | ON / OFF 开关只控制账号 | ON = 当前 Apple ID 钥匙串会话存在。点 OFF 进入登录。点 ON 先确认再断开。开关不表示 App 是否已装上设备 |
+| 2 | 先选包，再按能否装到当前设备操作 | 拖入或点选 `.ipa` 后显示大小和状态。不能直接装到当前设备时显示 **Sign**；已签名且描述文件含当前设备时显示 **Install**。多设备未选时仍可 Sign；Install 必须先选定一台 |
+| 3 | Sign 带上当前设备 | 已选定设备时，Sign 传入该 UDID，对齐 CLI `sign --udid`。未选定时 Sign 不传 UDID |
+| 4 | 自定义标题栏 | 关闭系统标题栏和红绿灯。左上汉堡打开 `muxdrome doctor` 摘要，中间是 `muxdrome`，右上 `×` 关闭窗口 |
+| 5 | 设备列表是下拉 | 同一 UDID 合成一行。最多显示 10 项；10 项及以下不显示纵向滚动条。超过 10 项时显示 10 项并纵向滚动。下拉可以超出窗口高度。窗口高度保持 300。有超长项时窗口加宽。收起下拉后宽度回到 240 |
+| 6 | 列表项两行且不换行 | 每项左侧有设备类型图标。第一行 `名字：型号 · 连接类型`，第二行完整 UDID。两行都不换行 |
+| 7 | LOGIN 沉底 | 登录页的 LOGIN 按钮固定在窗口底部 |
+| 8 | 签名 / 安装各有进度 | 签名显示 `SignStage` 文案和进行中动画，不写数字百分比。安装跟 `InstallStage` 与百分比。进行中禁用开关、设备下拉和换包。Cancel 中止当前任务，并回到当前包预览 |
+| 9 | 空态主屏默认 240×300，内容页可增高 | 预览、进度、成功、失败、登录、2FA、2FA Need another way、满证、密码被拒提示用 240×340。Anisette 和 2FA 换方式展开用 240×400。证书和设置用 360×420。下拉可以超出窗口高度。有超长下拉项时窗口加宽，收起后回到 240。菜单仍不撑大空态主屏 |
+| 10 | 密码只进钥匙串 | 登录页不放 Remember password。Start automatically 留给后续 launchd 守护 |
+| 11 | 满证按钮沉底 | 满证页的 Revoke selected / Refuse 固定在窗口底部 |
+| 12 | 登录向导 Back 沉底 | 选账号、登录、Anisette 页的 Back 与主按钮同一行，Back 在左 |
+| 13 | 2FA 三按钮沉底 | 2FA 页的 Submit / Resend / Cancel 固定在窗口底部同一行 |
+| 14 | 补齐缺口状态 | 登录失败、2FA 换方式、无设备、多设备未选、usbmuxd 不可达、签名失败、设置保存与切换账号都有对照图 |
+| 15 | 2FA 换方式只在需要时展开 | 默认 2FA 页只保留 Submit / Resend / Cancel。Resend 后仍收不到码时，出现 `Need another way`；点开后才展开换方式 |
+| 16 | Sign 时钥匙串密码被拒 | 先显示提示页，再进入登录。提示页 Back 回到当前包预览 |
+| 17 | 恰好一台设备时自动选定 | 对齐 CLI：恰好一台 USB 就用它；没有 USB 时，恰好一台网络设备也可以。多设备仍须用户选定 |
+| 18 | 断开账号清掉当前包 | 确认断开后回到 OFF 空态，当前 IPA 预览一并清掉 |
+| 19 | Sign 时缺少 Anisette URL | 进入现有 Anisette 页。Continue 后回到当前包预览，再点 Sign |
+
+## 设计稿
+
+总览：
+
+![muxdrome GUI 设计稿总览](assets/gui-ux/overview.png)
+
+| 屏幕 | 图 |
+|------|----|
+| 第一次启动 | ![第一次启动](assets/gui-ux/launch.png) |
+| 选账号 | ![选账号](assets/gui-ux/accounts.png) |
+| 登录 | ![登录](assets/gui-ux/login.png) |
+| 登录中 | ![登录中](assets/gui-ux/login-busy.png) |
+| 登录失败 | ![登录失败](assets/gui-ux/login-error.png) |
+| Anisette | ![Anisette](assets/gui-ux/anisette.png) |
+| Anisette 不可用 | ![Anisette 不可用](assets/gui-ux/anisette-error.png) |
+| 2FA | ![2FA](assets/gui-ux/twofa.png) |
+| 2FA 验证码错误 | ![2FA 错误](assets/gui-ux/twofa-error.png) |
+| 2FA 仍收不到码 | ![2FA Need another way](assets/gui-ux/twofa-need.png) |
+| 2FA 换方式 | ![2FA 换方式](assets/gui-ux/twofa-sms.png) |
+| 已断开主屏 | ![OFF](assets/gui-ux/off.png) |
+| 已连接主屏 | ![主屏](assets/gui-ux/home.png) |
+| 已连接，无设备 | ![无设备](assets/gui-ux/home-nodevice.png) |
+| 多设备未选定 | ![待选设备](assets/gui-ux/home-pick.png) |
+| 非 IPA | ![非 IPA](assets/gui-ux/drop-reject.png) |
+| usbmuxd 不可达 | ![usbmuxd](assets/gui-ux/usbmuxd.png) |
+| 断开确认 | ![断开确认](assets/gui-ux/confirm.png) |
+| 设备下拉 | ![设备下拉](assets/gui-ux/dropdown.png) |
+| 设备下拉，超长项 | ![超长下拉](assets/gui-ux/dropdown-long.png) |
+| 设备下拉，超过 10 项 | ![下拉滚动](assets/gui-ux/dropdown-scroll.png) |
+| 未签名 IPA | ![未签名](assets/gui-ux/unsigned.png) |
+| 需按当前设备重签 | ![需重签](assets/gui-ux/resign.png) |
+| 签名中 | ![签名中](assets/gui-ux/signing.png) |
+| 满证询问 | ![满证](assets/gui-ux/certs-limit.png) |
+| 已可安装 | ![已签名](assets/gui-ux/signed.png) |
+| 已签名但无设备 | ![无设备不能安装](assets/gui-ux/signed-nodevice.png) |
+| 多设备未选，未签名 | ![未选仍可 Sign](assets/gui-ux/sign-pick.png) |
+| 多设备未选，已签名 | ![未选不能 Install](assets/gui-ux/signed-pick.png) |
+| 安装中 | ![安装中](assets/gui-ux/installing.png) |
+| 安装成功 | ![成功](assets/gui-ux/success.png) |
+| 安装失败 | ![失败](assets/gui-ux/error.png) |
+| 签名时密码被拒 | ![密码被拒](assets/gui-ux/password-rejected.png) |
+| 签名失败 | ![签名失败](assets/gui-ux/sign-error.png) |
+| doctor 菜单 | ![doctor 菜单](assets/gui-ux/doctor.png) |
+| 证书 | ![证书](assets/gui-ux/certs.png) |
+| 证书，未连接账号 | ![证书未连接](assets/gui-ux/certs-offline.png) |
+| 设置 | ![设置](assets/gui-ux/settings.png) |
+
+本地打开对照稿：
+
+```bash
+open docs/assets/gui-ux/mockups.html
+```
+
+单屏：`mockups.html?s=launch`，以及 `home` / `home-nodevice` / `home-pick` / `drop-reject` / `usbmuxd` / `accounts` / `login` / `login-busy` / `login-error` / `anisette` / `anisette-error` / `twofa` / `twofa-error` / `twofa-need` / `twofa-sms` / `off` / `confirm` / `dropdown` / `dropdown-long` / `dropdown-scroll` / `unsigned` / `resign` / `signing` / `certs-limit` / `signed` / `signed-nodevice` / `sign-pick` / `signed-pick` / `installing` / `success` / `error` / `password-rejected` / `sign-error` / `doctor` / `certs` / `certs-offline` / `settings`。
+
+## 窗口
+
+- 第一次启动、空态主屏、OFF、doctor 菜单、断开确认：**240×300**。下拉打开时高度仍是 300；没有超长项时宽度仍是 240，有超长项时加宽到能放下最长一行。收起下拉后，宽度回到 240。
+- 选账号、登录、登录中、登录失败、2FA、2FA 验证码错误、2FA Need another way、满证、预览、进度、成功、失败、密码被拒提示：**240×340**。
+- Anisette、Anisette 不可用、2FA 换方式：**240×400**。
+- 证书、设置：**360×420**。
+- 关闭系统标题栏，改用自定义标题栏：左侧汉堡，中间 `muxdrome`，右侧关闭。不显示 macOS 红绿灯。
+- 自定义标题栏可拖动窗口。点 `×`、`Cmd+W` 或 `Cmd+Q` 关闭窗口并退出进程。
+- 汉堡和 doctor 菜单画在窗口内部。设备下拉用覆盖层，可以超出窗口高度显示。窗口高度保持不变。有超长项时窗口宽度跟着加宽。收起下拉后宽度回到 240。预览、进度和结果页保持 240 宽。
+- 界面文案先用英文。CLI 固定错误保留原意；其中的 `run muxdrome …` 换成窗口里的下一步。本文用中文说明操作。
+
+## 第一次启动
+
+App 第一次启动、以及之后每次启动且钥匙串会话缺失时，默认显示 **OFF 主屏**，不先打开登录页。
+
+![第一次启动默认界面](assets/gui-ux/launch.png)
+
+- 开关为 **OFF**，圆点靠左贴边。
+- 还没有设备时，设备行显示 `No device`。若启动时已经插着设备，这一行显示该设备的名字和连接类型。
+- 文件区：`Account disconnected` / `Click to connect Apple ID`。此时不能 Sign / Install。
+- 底栏：`Not connected`。
+- 点 OFF 或底栏账号入口后，才进入登录。多账号时先选账号。
+
+之后启动时，若钥匙串会话仍在，默认显示 **ON** 主屏。
+
+## 屏幕与状态
+
+```mermaid
+flowchart TD
+  launch[Launch] --> session{KeychainSession}
+  session -->|missing| off[HomeOff]
+  session -->|present| home[HomeOn]
+  off -->|OFF or account| pick{KnownAccounts}
+  pick -->|many| accounts[ChooseAccount]
+  pick -->|one or none| login[Login]
+  accounts --> login
+  login -->|Back| off
+  login -->|LOGIN| anisette{NeedAnisette}
+  anisette -->|yes| anisettePage[Anisette]
+  anisettePage --> need2fa{Need2FA}
+  anisette -->|no| need2fa
+  need2fa -->|yes| twofa[TwoFactor]
+  need2fa -->|no| home
+  twofa -->|success| home
+  twofa -->|Cancel| login
+  twofa -->|Resend still missing| twofaNeed[NeedAnotherWay]
+  twofaNeed -->|Need another way| twofaAlt[TwoFactorMethods]
+  twofaAlt --> twofa
+  home -->|ON click| confirm[ConfirmDisconnect]
+  confirm -->|Disconnect, clear package| off
+  confirm -->|Cancel| home
+  home --> drop[DropOrChooseIpa]
+  drop --> preview{ReadyForDevice}
+  preview -->|no| unsigned[ShowSign]
+  preview -->|yes, device selected| signed[ShowInstall]
+  preview -->|signed, device unselected| waitPick[SelectDeviceToInstall]
+  waitPick -->|device selected| preview
+  unsigned -->|Sign click| signing[SignPackage]
+  signing -->|missing Anisette| anisettePage
+  signing -->|2FA or certs| prompt[WindowPrompt]
+  prompt --> signing
+  signing -->|password rejected| pwd[PasswordRejected]
+  pwd -->|Log in| login
+  pwd -->|Back| unsigned
+  signing -->|ok| signed
+  signing -->|fail| signError[SignError]
+  signing -->|Cancel| unsigned
+  signError -->|Back to package| unsigned
+  signed -->|Install click| work[InstallPackage]
+  work -->|ok| success[InstallSuccess]
+  work -->|fail| error[ShowError]
+  work -->|Cancel| signed
+  error -->|Back to package| signed
+  success --> home
+  home --> devices[DeviceDropdown]
+  devices -->|collapse| home
+  home --> menu[DoctorMenu]
+```
+
+### 登录
+
+OFF 主屏点开关，或点底栏账号入口，进入连接向导。
+
+- 若 `accounts` 里已有多个账号，先列出脱敏邮箱，并提供输入新邮箱。只有一个或没有时，直接进登录页。账号多于窗口高度时，账号列表在页内滚动，窗口仍是 240×340。
+- 登录页字段：Apple ID、密码（掩码），都有可见标签。
+- 选账号、登录、Anisette 三页都不在左上角放 Back。底部一行沉底：左边 **Back**，右边主按钮。
+- 登录页主按钮是 **LOGIN**，位于版本号上方。点击后走现有 `connect` / GUI `Interact`。连接过程中按钮变为 **Connecting…** 并禁用，Back 也禁用。
+- 错密时留在登录页，显示固定文案，可再输入。Anisette 不可用时留在 Anisette 页，显示固定文案，可改 URL 后再 Continue。
+- 登录页或选账号页点 **Back** 回到 OFF。无 Register account，无 Forgot password。Sign 过程中因钥匙串密码被拒而进入的登录页，Back 回到密码被拒提示页；登录成功后回到当前包预览。
+- 密码成功后写入钥匙串。页面只说明这一点，不放 Remember password。
+- 若配置缺少 Anisette URL，LOGIN 之后进入 Anisette 页，写回 `config.toml` 的非秘密字段。Sign 时若缺少 Anisette URL，也进入这一页；点 **Continue** 后回到当前包预览，再点 Sign。这一路上的 **Back** 回到当前包预览。
+- Anisette 页给出与 CLI 相同的备选地址，点一项就把完整 URL 填进输入框。用户仍可改，再点 **Continue**。备选顺序与 `suggested_anisette_urls()` 一致：
+  1. `https://mac-ani.jkcoxson.com`
+  2. `https://ani.iloader.app`
+  3. `https://ani3.stikstore.app`
+  4. `https://new.ani.sidestore.io`
+- 设置页改 Anisette URL 时用同一组备选项，同样一键填入。
+- 需要 2FA 时进入验证码页：Submit / Resend / Cancel。三个按钮沉底显示在窗口底部同一行，位于版本号上方。这一页不放 Back。点 **Cancel** 就是返回：登录流程回到登录页，并保留已填 Apple ID；Sign 过程中的 2FA 回到签名前的预览。
+- 默认 2FA 页不列出换方式，也不显示 `Need another way`。
+- 验证码错误时仍停在 2FA 页，显示固定文案，可再输入或 Resend。
+- 点 **Resend** 后仍收不到码时，验证码框下出现一行 `Need another way`。窗口仍是 240×340。
+- 点 `Need another way` 后才展开换方式，窗口改为 240×400。选项与 CLI 相同：改发到受信任设备，或改发短信到列出的号码。当前等待方式写在说明里。
+- Sign 过程中若再次需要 2FA 或满证询问，用同一套窗口页，不另开第二套门户流程。
+- 满证页的 **Revoke selected** 和 **Refuse** 沉底显示在窗口底部，位于版本号上方。
+
+### 主屏
+
+账号会话存在时显示 **ON** 主屏。会话缺失或刚断开时显示 **OFF** 主屏。
+
+标题栏之下，从上到下：
+
+1. 开关。**ON** 表示已连接，圆点靠右贴边；点击后弹出确认，确认后断开当前账号（对齐 `quit` 单账号），清掉当前 IPA，回到 **OFF** 空态。**OFF** 表示未连接，圆点靠左贴边；点击后进入登录。
+2. **当前设备** 一行：设备类型图标 + 名字 + 连接类型（USB / Wi‑Fi / network）+ 下拉箭头。未选设备、无设备、usbmuxd 不可达时用通用设备图标。
+3. **文件区**。ON 时空态：`Drop IPA here or click to choose`。OFF 时：`Account disconnected` / `Click to connect Apple ID`。
+4. 底栏：账号入口、脱敏邮箱或 `Not connected`、版本号。
+
+底栏账号入口用于切换或重新连接账号。OFF 开关是进入登录的主入口。OFF 时不能 Sign / Install。
+
+### 设备下拉
+
+- 点击当前设备行或箭头，展开列表。打开下拉时刷新设备。主窗口高度仍是 300，下拉可以超出窗口高度显示。
+- 同一 UDID 的 USB 与 network 合成一行。有 USB 时连接类型显示 USB；否则显示 Wi‑Fi 或 network。安装仍按现有规则，同一 UDID 优先 USB。
+- 每一项左侧有设备类型图标：iPhone 用手机图标，iPad 用平板图标。
+- 每一项两行排版，两行都不换行：
+  - 第一行小字：`名字：型号 · 连接类型`，例如 `小徐姐姐：iPhone 17 Pro Max · USB`
+  - 第二行：完整 UDID，例如 `00008150-000969E03C47401C`
+- 当前项打勾，勾选留在行右侧，不盖住文字。
+- 没有超长项时，窗口宽度保持 240。有超长项时，窗口加宽，直到最长一行能完整显示。收起下拉后，窗口宽度回到 240。
+- 下拉最多显示 10 个选项。10 项及以下按内容增高，默认不显示纵向滚动条。超过 10 项时只显示 10 项，并出现纵向滚动条。
+- 点选一项后收起。主屏收起态显示类型图标、名字和连接类型，UDID 留在下拉列表里。
+- 无设备时该行显示 `No device`。ON 时 Sign 仍可点，签名产物进 `$MUXDROME_HOME/work/`。已签名包在无设备时不出现 Install，并提示先连接设备。无设备时 Sign 不传 UDID。
+- 恰好一台设备时自动选定，对齐 CLI：恰好一台 USB 就用它；没有 USB 时，恰好一台网络设备也可以。
+- 多设备且尚未选定时，该行显示 `Select a device`。不静默挑一台。未签名或不能确认可装时，仍可点 Sign，且不传 UDID。已签名包在未选定时不出现 Install，并提示先选定一台。选定后 Install 传入该 UDID，对应 CLI `--udid`。
+- `usbmuxd` 不可达时，设备行显示 `usbmuxd unreachable`，文件区说明无法列出设备。
+- 插拔线或 Wi‑Fi 显示变化后，再次打开下拉应看到新列表。当前设备消失时，该行回到 `No device` 或剩余设备中待选状态。
+
+### 选包、Sign 与 Install
+
+仅 ON 主屏可拖入或选择 `.ipa`。OFF 与登录页不出现 Sign / Install。
+
+1. 拖入 `.ipa`，或点击文件区打开系统文件选择框。非 `.ipa` 留在原空态，并提示 `Only IPA files are accepted`。
+2. 文件区改为预览：文件名、路径、大小，以及状态。
+3. 预览状态：
+   - **Unsigned**：没有可用的 `_CodeSignature` / `embedded.mobileprovision`。主按钮 **Sign**。
+   - **Needs Sign**：包已有签名，但当前设备不在描述文件里，或无法确认可装到当前设备。主按钮 **Sign**。
+   - **Signed**：已签名，且已选定当前设备，并且当前设备在描述文件中，或描述文件没有设备名单。主按钮 **Install**。未选定设备或没有设备时不出现 Install。
+4. 点 Sign：调用 core 的 `sign`。已选定设备时传入该 UDID。多设备未选时仍可 Sign，且不传 UDID。缺少 Anisette URL 时先进入 Anisette 页。含必要时的 Apple ID / 2FA / 满证询问。成功后预览改为可安装包；若当前已选定设备且描述文件含该设备，按钮换成 **Install**，否则提示先选定或连接设备。
+5. 点 Install：调用 core 的 `install`，装到当前选定设备。未选定设备时不出现 Install。
+6. 进行中：保留文件名和目标设备。签名显示 `SignStage` 文案和一条进行中动画，不写数字百分比。安装显示 `InstallStage`、真实百分比和按该百分比填充的进度条。主按钮变为 **Signing…** 或 **Installing…** 并禁用。开关、设备下拉和换包同时禁用。提供 **Cancel**。点 Cancel 中止当前任务，并回到当前包的预览页。
+7. 成功：安装成功页写出包名和设备名，并提供再选一个包。
+8. 失败：窗口内显示错误，不刷底层堆栈。提供回到预览。签名失败和安装失败用同一套失败页，只换标题和固定文案。免费账号本周 App ID 额度用完、坏包、满证后拒绝，都走签名失败。
+9. Sign 过程中若钥匙串密码被拒：先进入提示页，写明保存的 Apple ID 密码被拒绝，需要重新登录。点 **Log in** 再进入登录。点 **Back** 回到当前包预览。登录成功后回到该预览，可再点 Sign。
+10. 预览上可清掉当前包，回到拖入空态。
+
+GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设备的包，不出现 Install。
+
+未选设备、usbmuxd 不可达、包损坏、未配对，都用现有 `errors` 语义。GUI 把 `run muxdrome connect` 换成去登录，把 `run muxdrome sign` 换成去 Sign。
+
+### 左上角菜单
+
+点击标题栏左上汉堡，在同一窗口内打开菜单，默认展示 **Doctor**：
+
+| 字段 | 来源 |
+|------|------|
+| Config | `doctor` 配置是否存在 |
+| Apple ID | 脱敏邮箱 |
+| Session | none / present / missing / unknown |
+| usbmuxd | reachable / unreachable |
+| Devices | total / usb 计数 |
+| isideload / idevice | 库版本 |
+
+同一菜单进入 **Certificates**、**Settings**。这两页按迭代 9 做，窗口用 360×420。菜单里不出现密码、token、p12。
+
+- 证书页和设置页的 **Back** 沉底。证书页未连接账号时，提示先连接，并提供 **Connect Apple ID**。
+- 设置页可点当前账号去切换。Anisette URL 改完后点 **Save** 写回 `config.toml`。备选项与登录 Anisette 页一样显示主机名，点一项把完整 URL 填入输入框，不立刻保存。
+
+再点一次汉堡，或点关闭区域，回到主屏。
+
+## 操作一览
+
+| 用户动作 | 结果 |
+|----------|------|
+| 第一次启动 App | OFF 主屏。无设备时显示 `No device` |
+| 打开 GUI，会话缺失 | OFF 主屏 |
+| 打开 GUI，会话存在 | ON 主屏 |
+| 点 OFF | 进入登录；多账号时先选账号 |
+| 点底栏账号入口 | 切换或重新连接账号 |
+| 选账号、登录、Anisette 页点底部 Back | 返回上一页。登录或选账号页回到 OFF |
+| 输入 Apple ID / 密码，点 LOGIN | 连接账号；必要时 Anisette 或 2FA |
+| Anisette 页点备选项 | 把该地址填进 URL 框，仍可再改 |
+| 2FA 点 Cancel | 返回上一页。登录流程回到登录页并保留 Apple ID |
+| 打开 2FA 页 | Submit / Resend / Cancel 沉底显示在窗口底部同一行。默认不展开换方式 |
+| 2FA 点 Resend 后仍收不到码 | 出现 `Need another way` |
+| 点 `Need another way` | 这时才展开改发短信或受信任设备 |
+| 打开满证页 | Revoke selected / Refuse 沉底显示在窗口底部 |
+| 点 LOGIN | 进入连接中；按钮变为 Connecting… 并禁用 |
+| 登录错密或 Anisette 不可用 | 留在当前页，显示固定文案，可重试 |
+| 2FA 验证码错误 | 留在 2FA 页，可再输入或 Resend |
+| 2FA 改发短信或受信任设备 | 更换等待方式后继续输入验证码 |
+| 主屏点 ON | 弹出断开确认；Disconnect / Cancel 沉底 |
+| 恰好一台设备 | 自动选定该设备 |
+| 多设备尚未选定 | 设备行显示 Select a device。未签名包仍可 Sign；已签名包不出现 Install |
+| 拖入非 IPA | 留在空态，提示只接受 IPA |
+| usbmuxd 不可达 | 设备行显示 usbmuxd unreachable |
+| 已签名但无设备 | 不出现 Install，提示先连接设备 |
+| 设置页点 Save | 把 Anisette URL 写回配置 |
+| 设置页点当前账号 | 进入切换账号 |
+| 确认断开 | 清掉当前包，回到 OFF 空态 |
+| OFF 或登录页 | 不能 Sign / Install |
+| 点设备行 | 展开下拉并刷新；窗口高度仍是 300；下拉可超出窗口；两行不换行；有超长项时窗口加宽；10 项及以下不显示纵向滚动条 |
+| 下拉中点选 | 更新当前设备，列表收起，窗口宽度回到 240 |
+| 收起下拉 | 列表关闭，窗口宽度回到 240 |
+| 拖入或选择 `.ipa` | 显示文件名、大小和预览状态 |
+| 未签名，或不能装到当前设备 | 出现 Sign。多设备未选时仍可 Sign |
+| 点 Sign | 已选定设备时带上该 UDID；未选定时不传 UDID。显示阶段文案和进行中动画；成功后可 Install |
+| Sign 时缺少 Anisette URL | 进入 Anisette 页；Continue 后回到当前包预览 |
+| Sign 时钥匙串密码被拒 | 先显示提示，再进入登录 |
+| 已签名且当前设备在描述文件中 | 出现 Install。未选定设备时不出现 |
+| 点 Install | 显示安装百分比进度，安装到当前设备 |
+| 签名或安装进行中 | 禁用开关、设备下拉和换包 |
+| 签名或安装点 Cancel | 中止当前任务，回到当前包的预览页 |
+| 安装成功 | 显示包名和设备名，可再选包 |
+| 失败 | 显示固定错误和下一步 |
+| 点汉堡 | 显示 doctor 摘要 |
+| 点右上角关闭 | 窗口关闭，进程退出 |
+
+## 和现有迭代的关系
+
+迭代 5 的脚手架与 doctor 字段验收仍然有效。doctor 摘要从首页表格改到左上角菜单，字段集合不变。
+
+后续实现按此稿改壳，不回写迭代 5 的完成记录：
+
+| 后续工作 | 按本稿落地的部分 |
+|----------|------------------|
+| 迭代 6 紧凑壳与登录 | 自定义标题栏、第一次启动 OFF 主屏、OFF / ON、断开确认并清掉当前包、多账号、LOGIN 沉底、Anisette、2FA、底栏账号入口。2FA 换方式只在 Need another way 之后展开 |
+| 迭代 7 设备下拉 | 主屏当前设备 + 下拉；恰好一台时自动选定；同一 UDID 合并；打开时刷新；设备类型图标；两行不换行；最多显示 10 项；下拉可超出窗口；超长项时窗口加宽；收起后回到 240 |
+| 迭代 8 签装 | 拖入 / 选文件、预览状态、未选设备仍可 Sign、Install 先选定一台、Sign 传 UDID、缺 Anisette 先去填写、Install、签名进行中动画、安装百分比、进行中禁用开关下拉和换包、Cancel 中止并回预览、密码被拒先提示、成功与失败 |
+| 迭代 9 左上菜单 | doctor 摘要、Certificates、Settings。证书和设置窗口 360×420；设置页 Anisette 备选项一键填入 |
+| 迭代 10 设计 | 本稿已确认。实现验收并入迭代 6–9 |
+
+窗口实现按本文，顺序见 [`09-phase3-plan.md`](09-phase3-plan.md)。刷新守护暂缓，不挡 GUI。当前仓库窗口仍是 doctor 摘要页，改版尚未开工。
+
+## 本轮明确不做
+
+- 不改 `crates/gui` 窗口代码
+- 不把 Register / Forgot password 做进登录页
+- 不放 Remember password、Start automatically
+- 不用 ON 表示安装结果或设备在线
+- 不因下拉或菜单改变空态主屏高度；没有超长项时也不改变 240 宽度
+- 不在 GUI 里再写一套签名或安装
+- 签名进度不写数字百分比
+
+## 已拍板
+
+1. 空态主屏默认锁定 240×300。下拉有超长项时窗口加宽，高度仍是 300；收起下拉后宽度回到 240。预览、进度、结果和登录相关页用 240×340。Anisette 和 2FA 换方式展开用 240×400。证书和设置用 360×420。
+2. 密码只进钥匙串。登录页不放 Remember password。
+3. Start automatically 不放进登录主路径。
+4. 关闭系统标题栏，使用自定义标题栏：左上汉堡，右上关闭。

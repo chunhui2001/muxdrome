@@ -200,6 +200,7 @@ crates/
 ## 明确边界（验收用）
 
 - 正式业务只进 **core + GUI 壳**。默认壳是 **gpui-kit**（`GUI_PROVIDER=gpui`）；构建可选 **iced**（`GUI_PROVIDER=iced`）。一次构建只启用一套壳。
+- 紧凑工具窗按 [12-gui-ux.md](12-gui-ux.md) 使用自定义标题栏：隐藏系统标题栏和红绿灯，左上汉堡，右上关闭。控件与系统字体仍用当前壳。
 - Spike **不**承接连接 Apple ID 账号、钥匙串写入、真机安装。
 - 换壳（若将来改走裸 gpui / iced / Tauri）不得迫使 core 为某一 UI 框架特化；交互用可注入 trait（CLI stdin / GUI 对话框）。
 

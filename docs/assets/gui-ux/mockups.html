@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>muxdrome GUI mockups</title>
+  <style>
+    :root {
+      --chrome: #2c2c2e;
+      --body: #ececee;
+      --line: #d2d2d6;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --on: #2c2c2e;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      background: #d8d8dc;
+      color: var(--text);
+      font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    .note { color: #444; margin: 0 0 18px; max-width: 1100px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, max-content);
+      gap: 28px 24px;
+      align-items: start;
+    }
+    figure { margin: 0; }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #333;
+      text-align: center;
+    }
+    .win {
+      width: 240px;
+      height: 300px;
+      background: var(--body);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 10px 24px rgba(0,0,0,.18);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .win.form { height: 340px; }
+    .win.tall { height: 400px; }
+    .win.wide { width: 360px; height: 420px; }
+    .bar {
+      height: 28px;
+      background: var(--chrome);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      flex: 0 0 28px;
+    }
+    .bar .menu, .bar .close {
+      width: 22px;
+      text-align: center;
+      font-size: 14px;
+    }
+    .bar .title {
+      flex: 1;
+      text-align: center;
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .content {
+      flex: 1;
+      padding: 8px 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      position: relative;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      height: 22px;
+      flex: 0 0 22px;
+    }
+    .toolbar .menu {
+      width: 22px;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .toolbar .back {
+      font-size: 12px;
+      color: #0a60d0;
+    }
+    .toggle {
+      height: 42px;
+      border-radius: 21px;
+      border: 1.5px solid #bdbdc2;
+      background: #f4f4f6;
+      display: flex;
+      align-items: center;
+      padding: 0 4px 0 16px;
+    }
+    .toggle .label {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 1px;
+    }
+    .toggle .knob {
+      margin-left: auto;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--on);
+    }
+    .toggle.off { padding: 0 16px 0 4px; }
+    .toggle.off .label {
+      color: #8e8e93;
+      margin-left: auto;
+    }
+    .toggle.off .knob {
+      margin-left: 0;
+      margin-right: auto;
+      order: -1;
+      background: #8e8e93;
+    }
+    .select {
+      height: 32px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      gap: 6px;
+    }
+    .select .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .drop {
+      flex: 1;
+      border: 1.5px dashed #b0b0b6;
+      border-radius: 10px;
+      background: #f4f4f6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      text-align: center;
+      padding: 8px;
+      min-height: 0;
+    }
+    .file {
+      flex: 1;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 72px;
+      overflow: hidden;
+    }
+    .file .fn { font-weight: 650; }
+    .file .path { color: var(--muted); font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file .meta {
+      margin-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .file .badge { font-weight: 650; color: var(--text); }
+    .file .clear { margin-top: 8px; font-size: 11px; color: #0a60d0; }
+    .btn {
+      height: 32px;
+      border: 0;
+      border-radius: 8px;
+      background: #2c2c2e;
+      color: #fff;
+      font-weight: 650;
+    }
+    .btn.secondary {
+      background: #fff;
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+    .btn:disabled { opacity: .45; }
+    .toggle.busy, .select.busy { opacity: .45; }
+    .need-way { font-size: 12px; color: #0a60d0; }
+    .footer {
+      height: 26px;
+      flex: 0 0 26px;
+      border-top: 1px solid #ddd;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 11px;
+      background: #e6e6e9;
+    }
+    .footer .grow { flex: 1; }
+    .label { font-size: 11px; color: var(--muted); }
+    .field {
+      height: 32px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      color: #8e8e93;
+    }
+    .field.filled { color: var(--text); }
+    .hint { color: var(--muted); font-size: 11px; }
+    .login-title { font-size: 15px; font-weight: 700; }
+    .content.login .btn.login-submit { margin-top: auto; }
+    .bottom-actions {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bottom-row {
+      margin-top: auto;
+      display: flex;
+      gap: 8px;
+    }
+    .bottom-row .btn { height: 32px; }
+    .bottom-row .back-btn { flex: 0 0 72px; }
+    .bottom-row .grow-btn { flex: 1; }
+    .row-btns { display: flex; gap: 6px; }
+    .row-btns .btn { flex: 1; font-size: 12px; height: 32px; }
+    .row-btns.pin { margin-top: auto; }
+    .account {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 8px 10px;
+    }
+    .presets { display: flex; flex-direction: column; gap: 4px; }
+    .preset {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 5px 8px;
+      font-size: 11px;
+      line-height: 1.25;
+    }
+    .preset.sel { border-color: #2c2c2e; font-weight: 650; }
+    .method {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      padding: 6px 8px;
+      font-size: 11px;
+    }
+    .sheet.pin-bottom {
+      justify-content: flex-end;
+      padding-bottom: 12px;
+    }
+    .win:has(.overlay) { overflow: visible; }
+    .overlay {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      top: 90px;
+      height: auto;
+      background: #fff;
+      border: 1px solid #c7c7cc;
+      border-radius: 8px;
+      box-shadow: 0 8px 18px rgba(0,0,0,.16);
+      overflow-x: hidden;
+      overflow-y: hidden;
+      z-index: 3;
+    }
+    .overlay.many { overflow-y: scroll; }
+    .overlay::-webkit-scrollbar { width: 6px; height: 6px; }
+    .overlay::-webkit-scrollbar-thumb { background: #8e8e93; border-radius: 4px; }
+    .overlay::-webkit-scrollbar-track { background: #ececee; }
+    .overlay .item {
+      display: flex;
+      align-items: flex-start;
+      padding: 5px 8px;
+      border-bottom: 1px solid #eee;
+      gap: 6px;
+      width: 100%;
+    }
+    .overlay .item.sel { background: #efeff1; }
+    .overlay .dev {
+      flex: 0 0 18px;
+      width: 18px;
+      height: 18px;
+      margin-top: 1px;
+      background: center / contain no-repeat;
+    }
+    .overlay .dev.phone {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='5.2' y='1.2' width='7.6' height='15.6' rx='1.6' fill='none' stroke='%23333' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='14.2' r='0.7' fill='%23333'/%3E%3C/svg%3E");
+    }
+    .overlay .dev.pad {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='1.2' y='4.2' width='15.6' height='9.6' rx='1.6' fill='none' stroke='%23333' stroke-width='1.5'/%3E%3Ccircle cx='14.4' cy='9' r='0.7' fill='%23333'/%3E%3C/svg%3E");
+    }
+    .overlay .meta { flex: 1 0 auto; min-width: max-content; }
+    .overlay .line1 {
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    .overlay .item.sel .line1 { font-weight: 650; }
+    .overlay .udid {
+      margin-top: 1px;
+      font-size: 10px;
+      line-height: 1.2;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .overlay .check { font-size: 11px; padding-top: 1px; margin-left: auto; flex: 0 0 auto; }
+    .menu-panel {
+      position: absolute;
+      inset: 28px 0 0 0;
+      background: #f4f4f6;
+      z-index: 4;
+      padding: 8px 10px;
+      overflow: auto;
+    }
+    .sheet {
+      position: absolute;
+      inset: 28px 0 0 0;
+      background: #f4f4f6;
+      z-index: 4;
+      padding: 8px 10px;
+      overflow: auto;
+    }
+    .sheet {
+      background: #ececee;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+    .win.wide .content { gap: 5px; }
+    .win.wide .preset { padding: 4px 8px; }
+    .kv, .cert {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px solid #ddd;
+      font-size: 11px;
+    }
+    .kv span:first-child, .cert span:first-child { color: var(--muted); }
+    .menu-link { padding: 6px 0; font-weight: 650; }
+    .progress {
+      height: 6px;
+      background: #ddd;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress > i {
+      display: block;
+      height: 100%;
+      width: 46%;
+      background: #2c2c2e;
+    }
+    .progress.sign > i {
+      width: 32%;
+      margin-left: 34%;
+      animation: sign-slide 1.2s ease-in-out infinite;
+    }
+    @keyframes sign-slide {
+      0% { margin-left: 0; }
+      50% { margin-left: 68%; }
+      100% { margin-left: 0; }
+    }
+    body.single .progress.sign > i,
+    body.board .progress.sign > i {
+      animation: none;
+    }
+    .select .dev {
+      flex: 0 0 16px;
+      width: 16px;
+      height: 16px;
+      background: center / contain no-repeat;
+    }
+    .select .dev.phone {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='5.2' y='1.2' width='7.6' height='15.6' rx='1.6' fill='none' stroke='%23333' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='14.2' r='0.7' fill='%23333'/%3E%3C/svg%3E");
+    }
+    .select .dev.pad {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='1.2' y='4.2' width='15.6' height='9.6' rx='1.6' fill='none' stroke='%23333' stroke-width='1.5'/%3E%3Ccircle cx='14.4' cy='9' r='0.7' fill='%23333'/%3E%3C/svg%3E");
+    }
+    .accounts-scroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+    .status { font-size: 11px; color: var(--muted); }
+    .error { color: #b42318; font-size: 12px; }
+    body.single { background: transparent; }
+    body.single .win { box-shadow: none; border-radius: 0; }
+    body.single.dropdown { background: #d8d8dc; overflow: visible; }
+    body.single.dropdown .win { overflow: visible; }
+    body.single.dropdown .win::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 1px solid #8e8e93;
+      pointer-events: none;
+      z-index: 6;
+    }
+    body.board {
+      width: 1280px;
+      min-height: 720px;
+      padding: 20px;
+      background: #d8d8dc;
+    }
+  </style>
+</head>
+<body>
+  <div class="gallery-head" id="head">
+    <h1>muxdrome GUI 设计稿 v0.17</h1>
+    <p class="note">第一次启动默认显示 OFF 主屏。空态主屏默认 240×300。自定义标题栏：左上汉堡，中间 muxdrome，右上关闭。OFF / ON 只表示 Apple ID 账号会话；点 ON 先确认再断开。LOGIN 沉底。同一设备的 USB / network 合成一行。恰好一台设备时自动选定。下拉每项有设备类型图标，两行都不换行；有超长项时窗口加宽，收起后回到 240。多设备未选时仍可 Sign，Install 必须先选定一台。Sign 带上当前 UDID。不能直接装到当前设备时显示 Sign。签名显示阶段文案和进行中动画，不写数字百分比；安装进度用百分比。进行中禁用开关、下拉和换包。Cancel 中止任务并回到预览。2FA 在 Resend 后仍收不到码时出现 Need another way。预览、进度、结果和登录相关页 240×340；证书和设置 360×420。</p>
+  </div>
+  <div class="grid" id="grid"></div>
+  <template id="chrome">
+    <div class="bar">
+      <div class="menu">☰</div>
+      <div class="title">muxdrome</div>
+      <div class="close">×</div>
+    </div>
+  </template>
+  <script>
+    const chrome = document.getElementById("chrome").innerHTML;
+    const screens = {
+      launch: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle off"><div class="label">OFF</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">No device</span><span>▾</span></div>
+            <div class="drop">Account disconnected<br>Click to connect Apple ID</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">Not connected</span><span>v0.1.0</span></div>
+        </div>`,
+      accounts: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Choose Apple ID</div>
+            <div class="accounts-scroll">
+              <div class="account">d***@example.com (current)</div>
+              <div class="account">a***@example.com</div>
+            </div>
+            <div class="hint">Or type a new email</div>
+            <div class="field">Apple ID</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Continue</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      login: `
+        <div class="win form">
+          ${chrome}
+          <div class="content login">
+            <div class="login-title">Connect Apple ID</div>
+            <div class="label">Apple ID</div>
+            <div class="field filled">name@example.com</div>
+            <div class="label">Password</div>
+            <div class="field filled">••••••••••</div>
+            <div class="hint">Password is saved in the macOS keychain.</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">LOGIN</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "login-busy": `
+        <div class="win form">
+          ${chrome}
+          <div class="content login">
+            <div class="login-title">Connect Apple ID</div>
+            <div class="label">Apple ID</div>
+            <div class="field filled">name@example.com</div>
+            <div class="label">Password</div>
+            <div class="field filled">••••••••••</div>
+            <div class="hint">Connecting…</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn" disabled>Back</button>
+              <button class="btn grow-btn" disabled>Connecting…</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "login-error": `
+        <div class="win form">
+          ${chrome}
+          <div class="content login">
+            <div class="login-title">Connect Apple ID</div>
+            <div class="label">Apple ID</div>
+            <div class="field filled">name@example.com</div>
+            <div class="label">Password</div>
+            <div class="field filled">••••••••••</div>
+            <div class="error">Apple ID password or account rejected. Try again.</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">LOGIN</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      anisette: `
+        <div class="win tall">
+          ${chrome}
+          <div class="content login">
+            <div class="login-title">Anisette URL</div>
+            <div class="hint">Tap a server to fill the URL. You can still edit it.</div>
+            <div class="label">URL</div>
+            <div class="field filled">https://mac-ani.jkcoxson.com</div>
+            <div class="label">Suggested</div>
+            <div class="presets">
+              <div class="preset sel">mac-ani.jkcoxson.com</div>
+              <div class="preset">ani.iloader.app</div>
+              <div class="preset">ani3.stikstore.app</div>
+              <div class="preset">new.ani.sidestore.io</div>
+            </div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Continue</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "anisette-error": `
+        <div class="win tall">
+          ${chrome}
+          <div class="content login">
+            <div class="login-title">Anisette URL</div>
+            <div class="error">Anisette is unavailable. Check the URL and try again.</div>
+            <div class="label">URL</div>
+            <div class="field filled">https://mac-ani.jkcoxson.com</div>
+            <div class="label">Suggested</div>
+            <div class="presets">
+              <div class="preset sel">mac-ani.jkcoxson.com</div>
+              <div class="preset">ani.iloader.app</div>
+              <div class="preset">ani3.stikstore.app</div>
+              <div class="preset">new.ani.sidestore.io</div>
+            </div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Continue</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      twofa: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Two-factor verification</div>
+            <div class="hint">Enter the code sent to your device.</div>
+            <div class="label">Code</div>
+            <div class="field">6-digit code</div>
+            <div class="row-btns pin">
+              <button class="btn">Submit</button>
+              <button class="btn secondary">Resend</button>
+              <button class="btn secondary">Cancel</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "twofa-error": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Two-factor verification</div>
+            <div class="hint">Enter the code sent to your device.</div>
+            <div class="label">Code</div>
+            <div class="field">6-digit code</div>
+            <div class="error">Verification code incorrect. Try again.</div>
+            <div class="row-btns pin">
+              <button class="btn">Submit</button>
+              <button class="btn secondary">Resend</button>
+              <button class="btn secondary">Cancel</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "twofa-need": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Two-factor verification</div>
+            <div class="hint">Code resent. Enter the new code.</div>
+            <div class="label">Code</div>
+            <div class="field">6-digit code</div>
+            <div class="need-way">Need another way</div>
+            <div class="row-btns pin">
+              <button class="btn">Submit</button>
+              <button class="btn secondary">Resend</button>
+              <button class="btn secondary">Cancel</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "twofa-sms": `
+        <div class="win tall">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Two-factor verification</div>
+            <div class="hint">Waiting for SMS code sent to +86 •••• 1234.</div>
+            <div class="label">Code</div>
+            <div class="field">6-digit code</div>
+            <div class="label">Send code another way</div>
+            <div class="method">Send to trusted Apple devices</div>
+            <div class="method">Send SMS to +86 •••• 5678</div>
+            <div class="row-btns pin">
+              <button class="btn">Submit</button>
+              <button class="btn secondary">Resend</button>
+              <button class="btn secondary">Cancel</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      off: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle off"><div class="label">OFF</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="drop">Account disconnected<br>Click to connect Apple ID</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">Not connected</span><span>v0.1.0</span></div>
+        </div>`,
+      home: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="drop">Drop IPA here<br>or click to choose</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "home-nodevice": `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">No device</span><span>▾</span></div>
+            <div class="drop">Drop IPA here<br>or click to choose</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "home-pick": `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">Select a device</span><span>▾</span></div>
+            <div class="drop">Drop IPA here<br>or click to choose</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "drop-reject": `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="drop">Only IPA files are accepted</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      usbmuxd: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">usbmuxd unreachable</span><span>▾</span></div>
+            <div class="drop">Cannot list devices.<br>Check that usbmuxd is running.</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      confirm: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="drop">Drop IPA here</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+          <div class="sheet pin-bottom">
+            <div class="login-title">Disconnect Apple ID?</div>
+            <div class="hint">You may need to sign in again, including 2FA.</div>
+            <div class="bottom-actions">
+              <button class="btn">Disconnect</button>
+              <button class="btn secondary">Cancel</button>
+            </div>
+          </div>
+        </div>`,
+      dropdown: `
+        <div class="win drop-open">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐 · USB</span><span>▴</span></div>
+            <div class="drop">Drop IPA here</div>
+            <div class="overlay">
+              <div class="item sel"><span class="dev phone"></span><div class="meta"><div class="line1">小徐：iPhone · USB</div><div class="udid">00008150-000969E03C47401C</div></div><span class="check">✓</span></div>
+              <div class="item"><span class="dev pad"></span><div class="meta"><div class="line1">客厅：iPad · Wi‑Fi</div><div class="udid">00008120-00066CE114380032</div></div></div>
+              <div class="item"><span class="dev pad"></span><div class="meta"><div class="line1">备用：iPad mini · USB</div><div class="udid">00008110-001A2B3C4D5E6F70</div></div></div>
+              <div class="item"><span class="dev phone"></span><div class="meta"><div class="line1">旧机：iPhone SE · USB</div><div class="udid">00008030-0011223344556677</div></div></div>
+            </div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "dropdown-long": `
+        <div class="win drop-open">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▴</span></div>
+            <div class="drop">Drop IPA here</div>
+            <div class="overlay">
+              <div class="item sel"><span class="dev phone"></span><div class="meta"><div class="line1">小徐姐姐：iPhone 17 Pro Max · USB</div><div class="udid">00008150-000969E03C47401C</div></div><span class="check">✓</span></div>
+              <div class="item"><span class="dev pad"></span><div class="meta"><div class="line1">客厅的 iPad：iPad · Wi‑Fi</div><div class="udid">00008120-00066CE114380032</div></div></div>
+              <div class="item"><span class="dev pad"></span><div class="meta"><div class="line1">办公室备用平板名称很长：iPad Air · Wi‑Fi</div><div class="udid">00008103-00AABBCCDDEEFF00</div></div></div>
+              <div class="item"><span class="dev phone"></span><div class="meta"><div class="line1">会议室投屏测试用的超长设备名称：iPhone · USB</div><div class="udid">00008030-0011223344556677</div></div></div>
+            </div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "dropdown-scroll": `
+        <div class="win drop-open">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐 · USB</span><span>▴</span></div>
+            <div class="drop">Drop IPA here</div>
+            <div class="overlay" id="scroll-list"></div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      unsigned: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-unsigned.ipa</div>
+              <div class="path">~/Downloads/Demo-unsigned.ipa</div>
+              <div class="meta"><span>24.6 MB</span><span class="badge">Unsigned</span></div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+            <button class="btn">Sign</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      resign: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-signed.ipa</div>
+              <div class="path">~/Downloads/Demo-signed.ipa</div>
+              <div class="meta"><span>26.1 MB</span><span class="badge">Needs Sign</span></div>
+              <div class="hint">Current device is not in this profile.</div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+            <button class="btn">Sign</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      signing: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle busy"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select busy"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-unsigned.ipa</div>
+              <div class="status">code signing</div>
+              <div class="progress sign"><i></i></div>
+            </div>
+            <button class="btn" disabled>Signing…</button>
+            <button class="btn secondary">Cancel</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "certs-limit": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Certificate limit</div>
+            <div class="hint">Revoking a certificate can stop already signed apps from opening.</div>
+            <div class="account">Team cert · serial …A1</div>
+            <div class="account">Old cert · serial …B2</div>
+            <div class="bottom-actions">
+              <button class="btn">Revoke selected</button>
+              <button class="btn secondary">Refuse</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      signed: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-signed.ipa</div>
+              <div class="path">~/…/work/Demo-signed.ipa</div>
+              <div class="meta"><span>26.1 MB</span><span class="badge">Signed</span></div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+            <button class="btn">Install</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "signed-nodevice": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">No device</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-signed.ipa</div>
+              <div class="path">~/…/work/Demo-signed.ipa</div>
+              <div class="meta"><span>26.1 MB</span><span class="badge">Signed</span></div>
+              <div class="hint">Connect a device to install.</div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "sign-pick": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">Select a device</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-unsigned.ipa</div>
+              <div class="path">~/Downloads/Demo-unsigned.ipa</div>
+              <div class="meta"><span>24.6 MB</span><span class="badge">Unsigned</span></div>
+              <div class="hint">Sign is available. Select a device to install.</div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+            <button class="btn">Sign</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "signed-pick": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span>📱</span><span class="name">Select a device</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-signed.ipa</div>
+              <div class="path">~/…/work/Demo-signed.ipa</div>
+              <div class="meta"><span>26.1 MB</span><span class="badge">Signed</span></div>
+              <div class="hint">Select a device to install.</div>
+              <div class="clear">Choose another IPA</div>
+            </div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      installing: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle busy"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select busy"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Demo-signed.ipa</div>
+              <div class="status">installing · 46%</div>
+              <div class="progress"><i></i></div>
+            </div>
+            <button class="btn" disabled>Installing…</button>
+            <button class="btn secondary">Cancel</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      success: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Installed</div>
+              <div class="path">Demo installed on 小徐姐姐</div>
+            </div>
+            <button class="btn">Choose another IPA</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      error: `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Install failed</div>
+              <div class="error">Device is not paired or trusted. Unlock the device and tap Trust.</div>
+            </div>
+            <button class="btn">Back to package</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      "password-rejected": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Password rejected</div>
+            <div class="hint">The saved Apple ID password was rejected. Log in again to continue.</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Log in</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "sign-error": `
+        <div class="win form">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="file">
+              <div class="fn">Sign failed</div>
+              <div class="error">Apple free-account App ID limit reached for this week.</div>
+            </div>
+            <button class="btn">Back to package</button>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+        </div>`,
+      doctor: `
+        <div class="win">
+          ${chrome}
+          <div class="content">
+            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+            <div class="drop">Drop IPA here</div>
+          </div>
+          <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
+          <div class="menu-panel">
+            <div class="menu-link">Doctor</div>
+            <div class="kv"><span>Config</span><span>present</span></div>
+            <div class="kv"><span>Apple ID</span><span>d***@example.com</span></div>
+            <div class="kv"><span>Session</span><span>present</span></div>
+            <div class="kv"><span>usbmuxd</span><span>reachable</span></div>
+            <div class="kv"><span>Devices</span><span>total 1 usb 1</span></div>
+            <div class="kv"><span>isideload</span><span>0.6.4</span></div>
+            <div class="kv"><span>idevice</span><span>0.1.68</span></div>
+            <div class="menu-link">Certificates</div>
+            <div class="menu-link">Settings</div>
+          </div>
+        </div>`,
+      certs: `
+        <div class="win wide">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Certificates</div>
+            <div class="cert"><span>Team / name</span><span>machine / serial</span></div>
+            <div class="cert"><span>ABCDE12345 · iPhone Developer</span><span>muxdrome · …A1 · local</span></div>
+            <div class="cert"><span>ABCDE12345 · iPhone Developer</span><span>other-mac · …B2</span></div>
+            <div class="bottom-row">
+              <button class="btn secondary grow-btn">Back</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      "certs-offline": `
+        <div class="win wide">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Certificates</div>
+            <div class="hint">Connect an Apple ID to view development certificates.</div>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Connect Apple ID</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+      settings: `
+        <div class="win wide">
+          ${chrome}
+          <div class="content">
+            <div class="login-title">Settings</div>
+            <div class="label">Current Apple ID</div>
+            <div class="account">d***@example.com · Switch account</div>
+            <div class="label">Anisette URL</div>
+            <div class="field filled">https://mac-ani.jkcoxson.com</div>
+            <div class="label">Suggested</div>
+            <div class="presets">
+              <div class="preset sel">mac-ani.jkcoxson.com</div>
+              <div class="preset">ani.iloader.app</div>
+              <div class="preset">ani3.stikstore.app</div>
+              <div class="preset">new.ani.sidestore.io</div>
+            </div>
+            <button class="btn secondary">Open config folder</button>
+            <div class="bottom-row">
+              <button class="btn secondary back-btn">Back</button>
+              <button class="btn grow-btn">Save</button>
+            </div>
+          </div>
+          <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
+        </div>`,
+    };
+
+    const captions = {
+      launch: "第一次启动：默认 OFF 主屏",
+      accounts: "多账号：Back 与 Continue 沉底",
+      login: "登录：Back 与 LOGIN 沉底",
+      "login-busy": "登录中：按钮禁用",
+      "login-error": "登录失败：错密可重试",
+      anisette: "Anisette：Back 与 Continue 沉底",
+      "anisette-error": "Anisette 不可用",
+      twofa: "2FA：三个按钮沉底，Cancel 即返回",
+      "twofa-error": "2FA：验证码错误可重试",
+      "twofa-need": "2FA：Resend 后仍收不到码，出现 Need another way",
+      "twofa-sms": "2FA：点 Need another way 后才展开换方式",
+      off: "已断开：OFF 圆点靠左",
+      home: "已连接：恰好一台时自动选定",
+      "home-nodevice": "已连接：无设备",
+      "home-pick": "多设备：先选定一台",
+      "drop-reject": "非 IPA：留在空态并提示",
+      usbmuxd: "usbmuxd 不可达",
+      confirm: "点 ON：先确认再断开，按钮沉底",
+      dropdown: "设备下拉：无超长项，两行不换行",
+      "dropdown-long": "设备下拉：超长项，窗口加宽",
+      "dropdown-scroll": "设备下拉：超过 10 项，显示滚动条",
+      unsigned: "未签名：显示 Sign",
+      resign: "描述文件不含当前设备：Sign",
+      signing: "签名：进行中禁用开关和下拉，可取消",
+      "certs-limit": "满证：按钮沉底",
+      signed: "可装到当前设备：Install",
+      "signed-nodevice": "已签名但无设备：不能 Install",
+      "sign-pick": "多设备未选：仍可 Sign",
+      "signed-pick": "多设备未选：不能 Install",
+      installing: "安装：百分比进度，进行中禁用开关和下拉",
+      success: "安装成功",
+      error: "失败：固定文案和下一步",
+      "password-rejected": "签名时密码被拒：先提示",
+      "sign-error": "签名失败：固定文案",
+      doctor: "左上角菜单：doctor 信息",
+      certs: "证书页：Back 沉底",
+      "certs-offline": "证书页：未连接账号",
+      settings: "设置：切换账号、Save 与 Back 沉底",
+    };
+
+    const sizes = {
+      dropdown: [240, 360], "dropdown-long": [420, 360], "dropdown-scroll": [240, 900],
+      accounts: [240, 340], login: [240, 340], "login-busy": [240, 340], "login-error": [240, 340],
+      anisette: [240, 400], "anisette-error": [240, 400], twofa: [240, 340],
+      "twofa-error": [240, 340], "twofa-need": [240, 340], "twofa-sms": [240, 400],
+      "certs-limit": [240, 340], unsigned: [240, 340], resign: [240, 340],
+      signing: [240, 340], signed: [240, 340], "signed-nodevice": [240, 340],
+      "sign-pick": [240, 340], "signed-pick": [240, 340], "password-rejected": [240, 340],
+      installing: [240, 340], success: [240, 340], error: [240, 340], "sign-error": [240, 340],
+      certs: [360, 420], "certs-offline": [360, 420], settings: [360, 420],
+    };
+
+    const dropdownScreens = new Set(["dropdown", "dropdown-long", "dropdown-scroll"]);
+    function fillScrollList(root) {
+      const list = root.querySelector("#scroll-list");
+      if (!list) return;
+      const rows = [
+        ["phone", "小徐：iPhone · USB", "00008150-000969E03C47401C"],
+        ["pad", "客厅：iPad · Wi‑Fi", "00008120-00066CE114380032"],
+        ["pad", "备用：iPad mini · USB", "00008110-001A2B3C4D5E6F70"],
+        ["phone", "旧机：iPhone SE · USB", "00008030-0011223344556677"],
+      ];
+      for (let i = 5; i <= 22; i++) {
+        const pad = i % 2 === 0;
+        rows.push([
+          pad ? "pad" : "phone",
+          `${pad ? "平板" : "手机"} ${i}：${pad ? "iPad" : "iPhone"} · ${pad ? "Wi‑Fi" : "USB"}`,
+          `00008110-00${String(i).padStart(2, "0")}A2B3C4D5E6F0`,
+        ]);
+      }
+      list.innerHTML = rows.map((row, i) => {
+        const sel = i === 0 ? " sel" : "";
+        const check = i === 0 ? `<span class="check">✓</span>` : "";
+        return `<div class="item${sel}"><span class="dev ${row[0]}"></span><div class="meta"><div class="line1">${row[1]}</div><div class="udid">${row[2]}</div></div>${check}</div>`;
+      }).join("");
+    }
+    function layoutDropdowns(root) {
+      root.querySelectorAll(".win").forEach((win) => {
+        const overlay = win.querySelector(".overlay");
+        if (!overlay) return;
+        const items = [...overlay.querySelectorAll(".item")];
+        overlay.classList.remove("many");
+        overlay.style.maxHeight = "";
+        overlay.style.right = "auto";
+        overlay.style.width = "max-content";
+        win.style.width = "240px";
+        const need = Math.max(240, overlay.offsetWidth + 24);
+        win.style.width = need + "px";
+        overlay.style.width = "";
+        overlay.style.right = "12px";
+        if (items.length > 10) {
+          const cut = items[9];
+          overlay.style.maxHeight = (cut.offsetTop + cut.offsetHeight) + "px";
+          overlay.classList.add("many");
+        }
+        const hang = Math.max(0, overlay.offsetTop + overlay.offsetHeight - win.offsetHeight);
+        win.style.marginBottom = hang ? (hang + 16) + "px" : "0px";
+      });
+    }
+    const grid = document.getElementById("grid");
+    const only = new URLSearchParams(location.search).get("s");
+    if (only) {
+      const size = sizes[only] || [240, 300];
+      document.body.className = dropdownScreens.has(only) ? "single dropdown" : "single";
+      document.body.style.width = size[0] + "px";
+      document.body.style.height = size[1] + "px";
+      document.body.innerHTML = screens[only];
+      fillScrollList(document);
+      layoutDropdowns(document);
+      if (dropdownScreens.has(only)) {
+        const win = document.querySelector(".win");
+        const overlay = document.querySelector(".overlay");
+        const shotW = Math.ceil(win.getBoundingClientRect().width);
+        const shotH = Math.ceil(Math.max(win.getBoundingClientRect().height, overlay.getBoundingClientRect().bottom) + 12);
+        document.body.style.width = shotW + "px";
+        document.body.style.height = shotH + "px";
+        document.body.dataset.shot = shotW + "x" + shotH;
+      }
+    } else {
+      document.body.className = "board";
+      for (const key of Object.keys(screens)) {
+        const fig = document.createElement("figure");
+        fig.innerHTML = screens[key] + `<figcaption>${captions[key]}</figcaption>`;
+        grid.appendChild(fig);
+      }
+      fillScrollList(document);
+      layoutDropdowns(document);
+    }
+  </script>
+</body>
+</html>
