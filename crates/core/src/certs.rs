@@ -23,6 +23,7 @@ use crate::credentials;
 use crate::errors;
 use crate::interact::Interact;
 use crate::login;
+use crate::style::green;
 use crate::vault::VaultStorage;
 /// Same machine name `sign` uses when requesting / matching certificates.
 const MACHINE_NAME: &str = "muxdrome";
@@ -39,10 +40,10 @@ pub async fn revoke(io: Arc<dyn Interact>) -> Result<()> {
 
 async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()> {
     let (path, cfg) = config::load()?;
-    log::info!("config path \x1b[1;32m{}\x1b[0m", path.display());
+    log::info!("config path {}", green(path.display()));
 
     let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
-    log::info!("using apple_id \x1b[1;32m{email}\x1b[0m");
+    log::info!("using apple_id {}", green(&email));
 
     // One vault unlock for password, Anisette, and the development-cert key.
     let password_key = credentials::password_key(&email);
@@ -57,14 +58,14 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
         log::warn!("⚠ {}", errors::NOT_LOGGED_IN);
         return Err(errors::warned(errors::NOT_LOGGED_IN));
     };
-    log::info!("using keychain password for \x1b[1;32m{email}\x1b[0m");
+    log::info!("using keychain password for {}", green(&email));
 
     let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
         bail!("anisette_url is not set; run muxdrome connect first");
     };
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
-    log::info!("anisette_provider \x1b[1;32m{anisette_provider}\x1b[0m");
-    log::info!("using anisette_url \x1b[1;32m{anisette_url}\x1b[0m");
+    log::info!("anisette_provider {}", green(anisette_provider));
+    log::info!("using anisette_url {}", green(&anisette_url));
 
     let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
     {
@@ -101,7 +102,10 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
 
     if certs.is_empty() {
         log::info!(
-            "\x1b[1;32mno iOS development certificates for team {team_name} ({team_id})\x1b[0m"
+            "{}",
+            green(format!(
+                "no iOS development certificates for team {team_name} ({team_id})"
+            ))
         );
         return Ok(());
     }
@@ -134,10 +138,22 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
         "revoking a certificate will immediately invalidate every app signed with it; \
 device registrations on team {team_id} are not affected and you can re-sign afterwards"
     );
-    let selection = io.ask(
-        "Certificate numbers to revoke (comma-separated, e.g. 1,2, or 'all'; Enter to cancel): ",
-    )?;
-    let chosen_indices = parse_revoke_selection(&selection, certs.len())?;
+    let labels: Vec<String> = certs
+        .iter()
+        .enumerate()
+        .map(|(index, cert)| {
+            let name = cert.name.as_deref().unwrap_or("unnamed");
+            let machine = cert.machine_name.as_deref().unwrap_or("-");
+            let serial = cert.serial_number.as_deref().unwrap_or("-");
+            let local = if cert_matches_local(cert, local_public_key.as_deref()) {
+                " [local]"
+            } else {
+                ""
+            };
+            format!("#{} {name} ({machine}, serial {serial}){local}", index + 1)
+        })
+        .collect();
+    let chosen_indices = io.select_certs_to_revoke(&labels)?;
     if chosen_indices.is_empty() {
         log::info!("cancelled; no certificates were revoked");
         return Ok(());
@@ -194,32 +210,6 @@ device registrations on team {team_id} are not affected and you can re-sign afte
         targets.len()
     );
     Ok(())
-}
-
-/// Parse 1-based certificate numbers (`1, 2`), `all`, or empty (cancel) into
-/// deduplicated 0-based indices.
-fn parse_revoke_selection(input: &str, total: usize) -> Result<Vec<usize>> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    if trimmed.eq_ignore_ascii_case("all") {
-        return Ok((0..total).collect());
-    }
-    let mut indices = Vec::new();
-    for token in trimmed.split([',', ' ']).filter(|item| !item.is_empty()) {
-        let number: usize = token
-            .parse()
-            .map_err(|_| anyhow!("invalid certificate number '{token}'; enter 1..={total}"))?;
-        if number == 0 || number > total {
-            bail!("certificate number {number} is out of range (1..={total})");
-        }
-        let idx = number - 1;
-        if !indices.contains(&idx) {
-            indices.push(idx);
-        }
-    }
-    Ok(indices)
 }
 
 fn confirm_revoke(answer: &str) -> bool {
@@ -562,6 +552,7 @@ mod tests {
 
     #[test]
     fn parse_revoke_selection_handles_numbers_all_and_empty() {
+        use crate::interact::parse_revoke_selection;
         assert_eq!(parse_revoke_selection("", 3).unwrap(), Vec::<usize>::new());
         assert_eq!(parse_revoke_selection("all", 3).unwrap(), vec![0, 1, 2]);
         assert_eq!(parse_revoke_selection("2, 1, 2", 3).unwrap(), vec![1, 0]);

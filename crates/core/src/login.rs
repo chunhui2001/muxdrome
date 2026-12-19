@@ -11,6 +11,7 @@ use isideload::dev::teams::{DeveloperTeam, TeamsApi};
 
 use crate::config;
 use crate::interact::Interact;
+use crate::style::green;
 use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -35,10 +36,10 @@ pub fn suggested_anisette_urls() -> &'static [&'static str] {
 
 pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
     let (path, config) = config::load()?;
-    log::info!("config path {}", path.display());
+    log::info!("config path {}", green(path.display()));
 
     let email = resolve_apple_id(&path, &config, io.as_ref())?;
-    log::info!("using apple_id {email}");
+    log::info!("using apple_id {}", green(&email));
     connect_account(&path, &config, &email, io).await
 }
 
@@ -53,7 +54,7 @@ pub async fn connect_account(
     let mut used_keychain_password = crate::credentials::load_password(email)?.is_some();
     // Config key is still `anisette`; log the clearer name used in docs.
     let anisette_provider = config.anisette.unwrap_or(config::Anisette::RemoteV3);
-    log::info!("anisette_provider {anisette_provider}");
+    log::info!("anisette_provider {}", green(anisette_provider));
     let anisette_url = resolve_anisette_url_for_login(
         path,
         config.anisette_url.clone(),
@@ -61,7 +62,7 @@ pub async fn connect_account(
         io.as_ref(),
     )
     .await?;
-    log::info!("using anisette_url {anisette_url}");
+    log::info!("using anisette_url {}", green(&anisette_url));
 
     let mut password = crate::credentials::resolve_password(email, io.as_ref())?;
 
@@ -90,7 +91,10 @@ pub async fn connect_account(
     if let Err(err) = crate::credentials::save_password(email, &password) {
         log::warn!("Apple ID account connect ok but could not save password to keychain: {err}");
     } else if !used_keychain_password {
-        log::info!("saved password to keychain service {KEYCHAIN_SERVICE}");
+        log::info!(
+            "saved password to keychain service {}",
+            green(KEYCHAIN_SERVICE)
+        );
     }
     drop(password);
 
@@ -227,7 +231,7 @@ fn resolve_apple_id(
 
     if current.as_deref() != Some(chosen.as_str()) || !accounts.iter().any(|item| item == &chosen) {
         config::set_current_account(path, &chosen)?;
-        log::info!("updated accounts in {}", path.display());
+        log::info!("updated accounts in {}", green(path.display()));
     }
     Ok(chosen)
 }
@@ -259,20 +263,24 @@ pub fn choose_existing_account(
 
     if current != Some(chosen.as_str()) {
         config::set_current_account(path, &chosen)?;
-        log::info!("updated apple_id to {chosen} in {}", path.display());
+        log::info!(
+            "updated apple_id to {} in {}",
+            green(&chosen),
+            green(path.display())
+        );
     }
     Ok(chosen)
 }
 
 fn log_account_list(current: Option<&str>, accounts: &[String]) {
     match current {
-        Some(email) => log::info!("apple_id {email}"),
+        Some(email) => log::info!("apple_id {}", green(email)),
         None => log::info!("apple_id not set"),
     }
     if accounts.is_empty() {
         log::info!("accounts (none)");
     } else {
-        log::info!("accounts {}", accounts.join(", "));
+        log::info!("accounts {}", green(accounts.join(", ")));
     }
 }
 
@@ -300,7 +308,7 @@ async fn resolve_anisette_url_for_login(
     io: &dyn Interact,
 ) -> Result<String> {
     match configured.as_deref() {
-        Some(current) => log::info!("anisette_url {current}"),
+        Some(current) => log::info!("anisette_url {}", green(current)),
         None => log::info!("anisette_url not set"),
     }
 
@@ -335,7 +343,7 @@ async fn resolve_anisette_url(
             Ok(()) => {
                 if configured.as_deref() != Some(chosen.as_str()) {
                     config::set_anisette_url(path, &chosen)?;
-                    log::info!("updated anisette_url in {}", path.display());
+                    log::info!("updated anisette_url in {}", green(path.display()));
                     log::info!(
                         "switching anisette servers usually needs a fresh device identity; run muxdrome quit if connect fails"
                     );
@@ -362,7 +370,7 @@ fn anisette_client_info_url(base: &str) -> String {
 /// Live check: GET /v3/client_info must return HTTP 2xx JSON with client_info.
 async fn probe_anisette_url(base: &str) -> Result<()> {
     let probe = anisette_client_info_url(base);
-    log::info!("checking anisette_url {probe}");
+    log::info!("checking anisette_url {}", green(&probe));
 
     let client = reqwest::Client::builder()
         .timeout(ANISETTE_PROBE_TIMEOUT)
@@ -393,7 +401,7 @@ async fn probe_anisette_url(base: &str) -> Result<()> {
 
 fn log_team(team: &DeveloperTeam) {
     let name = team.name.as_deref().unwrap_or("unnamed");
-    log::info!("team {name} id {}", team.team_id);
+    log::info!("team {} id {}", green(name), green(&team.team_id));
 }
 
 /// Terminal / GUI 2FA prompt body. Front-ends call this from [`Interact::two_factor`].

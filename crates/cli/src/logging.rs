@@ -15,19 +15,18 @@ const RESET: &str = "\x1b[0m";
 pub fn init() {
     env_logger::Builder::from_env(Env::default().default_filter_or("info"))
         .format(|buf, record| {
-            let line = format!(
-                "{} {:<5} {}::{}:{} {}",
+            let prefix = format!(
+                "{} {:<5} {}::{}:{}",
                 buf.timestamp_millis(),
                 record.level(),
                 record.module_path().unwrap_or("-"),
                 record.file().unwrap_or("-"),
                 record.line().unwrap_or(0),
-                record.args()
             );
             if record.level() == Level::Warn && std::io::stderr().is_terminal() {
-                writeln!(buf, "{YELLOW}{BOLD}{line}{RESET}")
+                writeln!(buf, "{YELLOW}{prefix} {BOLD}{}{RESET}", record.args())
             } else {
-                writeln!(buf, "{line}")
+                writeln!(buf, "{prefix} {}", record.args())
             }
         })
         .init();

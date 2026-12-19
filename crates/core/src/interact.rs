@@ -47,32 +47,19 @@ pub trait Interact: Send + Sync {
     /// the window so a retry is not silent.
     fn report_error(&self, _message: &str) {}
 
+    /// Choose which certificates to revoke (0-based indices into `items`).
+    /// Empty vec means cancel. Default uses a text prompt; CLI overrides with
+    /// an arrow-key selector when attached to a TTY.
+    fn select_certs_to_revoke(&self, items: &[String]) -> Result<Vec<usize>> {
+        let selection = self.ask(
+            "Certificate numbers to revoke (comma-separated, e.g. 1,2, or 'all'; Enter to cancel): ",
+        )?;
+        parse_revoke_selection(&selection, items.len())
+    }
+
     /// Pick or type an Apple ID for `connect`. New emails are allowed.
     fn choose_connect_account(&self, current: Option<&str>, accounts: &[String]) -> Result<String> {
-        if accounts.is_empty() && current.is_none() {
-            let entered = self.ask("Apple ID email: ")?;
-            if entered.is_empty() {
-                bail!("Apple ID email is empty");
-            }
-            return Ok(entered);
-        }
-
-        self.say("Choose Apple ID:");
-        if current.is_some() {
-            self.say("  Enter  keep current");
-        }
-        for (index, email) in accounts.iter().enumerate() {
-            let mark = if current == Some(email.as_str()) {
-                " (current)"
-            } else {
-                ""
-            };
-            self.say(&format!("  {}  {email}{mark}", index + 1));
-        }
-        self.say("  Or type a new email");
-
-        let entered = self.ask("> ")?;
-        parse_connect_account_choice(&entered, current, accounts)
+        text_choose_connect_account(self, current, accounts)
     }
 
     /// Pick an already configured Apple ID for `certs` / `sign`. No new emails.
@@ -81,27 +68,7 @@ pub trait Interact: Send + Sync {
         current: Option<&str>,
         accounts: &[String],
     ) -> Result<String> {
-        self.say("Choose Apple ID:");
-        if current.is_some() {
-            self.say("  Enter  keep current");
-        }
-        for (index, email) in accounts.iter().enumerate() {
-            let mark = if current == Some(email.as_str()) {
-                " (current)"
-            } else {
-                ""
-            };
-            self.say(&format!("  {}  {email}{mark}", index + 1));
-        }
-
-        let entered = self.ask("> ")?;
-        match parse_existing_account_choice(&entered, current, accounts) {
-            Some(email) => Ok(email),
-            None if entered.trim().is_empty() => bail!("no current apple_id; pick a listed number"),
-            None => {
-                bail!("unknown account; pick a listed number (new emails need muxdrome connect)")
-            }
-        }
+        text_choose_existing_account(self, current, accounts)
     }
 
     /// Pick, keep, or type an Anisette remote-v3 URL.
@@ -153,6 +120,64 @@ pub trait Interact: Send + Sync {
     }
 }
 
+/// Numbered text menu for `connect` (Enter keeps current; new emails allowed).
+pub fn text_choose_connect_account<I: Interact + ?Sized>(
+    io: &I,
+    current: Option<&str>,
+    accounts: &[String],
+) -> Result<String> {
+    if accounts.is_empty() && current.is_none() {
+        let entered = io.ask("Apple ID email: ")?;
+        if entered.is_empty() {
+            bail!("Apple ID email is empty");
+        }
+        return Ok(entered);
+    }
+
+    io.say("Choose Apple ID:");
+    if current.is_some() {
+        io.say("  Enter  keep current");
+    }
+    say_accounts(io, current, accounts);
+    io.say("  Or type a new email");
+
+    let entered = io.ask("> ")?;
+    parse_connect_account_choice(&entered, current, accounts)
+}
+
+/// Numbered text menu for `certs` / `sign` (Enter keeps current; no new emails).
+pub fn text_choose_existing_account<I: Interact + ?Sized>(
+    io: &I,
+    current: Option<&str>,
+    accounts: &[String],
+) -> Result<String> {
+    io.say("Choose Apple ID:");
+    if current.is_some() {
+        io.say("  Enter  keep current");
+    }
+    say_accounts(io, current, accounts);
+
+    let entered = io.ask("> ")?;
+    match parse_existing_account_choice(&entered, current, accounts) {
+        Some(email) => Ok(email),
+        None if entered.trim().is_empty() => bail!("no current apple_id; pick a listed number"),
+        None => {
+            bail!("unknown account; pick a listed number (new emails need muxdrome connect)")
+        }
+    }
+}
+
+fn say_accounts<I: Interact + ?Sized>(io: &I, current: Option<&str>, accounts: &[String]) {
+    for (index, email) in accounts.iter().enumerate() {
+        let mark = if current == Some(email.as_str()) {
+            " (current)"
+        } else {
+            ""
+        };
+        io.say(&format!("  {}  {email}{mark}", index + 1));
+    }
+}
+
 /// Parse connect chooser input: empty → current; `1..n` → list entry; otherwise a new email.
 pub fn parse_connect_account_choice(
     entered: &str,
@@ -180,6 +205,32 @@ pub fn parse_connect_account_choice(
         bail!("Apple ID email is empty");
     }
     Ok(chosen)
+}
+
+/// Parse 1-based certificate numbers (`1, 2`), `all`, or empty (cancel) into
+/// deduplicated 0-based indices.
+pub fn parse_revoke_selection(input: &str, total: usize) -> Result<Vec<usize>> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    if trimmed.eq_ignore_ascii_case("all") {
+        return Ok((0..total).collect());
+    }
+    let mut indices = Vec::new();
+    for token in trimmed.split([',', ' ']).filter(|item| !item.is_empty()) {
+        let number: usize = token.parse().map_err(|_| {
+            anyhow::anyhow!("invalid certificate number '{token}'; enter 1..={total}")
+        })?;
+        if number == 0 || number > total {
+            bail!("certificate number {number} is out of range (1..={total})");
+        }
+        let idx = number - 1;
+        if !indices.contains(&idx) {
+            indices.push(idx);
+        }
+    }
+    Ok(indices)
 }
 
 /// Parse chooser input: empty → current; `1..n` → list entry; otherwise exact email match.

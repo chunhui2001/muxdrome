@@ -46,6 +46,18 @@
 - 设置 → 通用 → VPN 与设备管理 → 信任开发者证书。
 - USB 与 Wi‑Fi 安装都依赖有效配对。
 
+### 本机连接设备 vs 团队已登记设备
+
+| 概念 | 查看方式 | 说明 |
+|------|----------|------|
+| 本机连接设备 | `muxdrome devices` | 来自本机 `usbmuxd`，仅包含当前通过 USB 或 Wi‑Fi 连着这台 Mac 的设备，不查 Apple 门户 |
+| 团队已登记设备 | `muxdrome team-devices` | 来自 Apple 开发者门户（`listDevices`），包含该开发团队下登记过的所有设备，无论当前是否连接 |
+
+- 设备登记属于**开发团队级别**，与具体开发证书解耦；`certs --revoke` 撤销证书只删除证书，不会从团队移除已登记设备。
+- **为什么不传 `--udid` 重签后 `devices` 仍显示原设备**：签名时下载的是「团队描述文件」（isideload 调用 `downloadTeamProvisioningProfile`，请求只携带 `teamId` 与 `appIdId`，不传设备列表），返回的 `embedded.mobileprovision` 里的 `ProvisionedDevices` 由 Apple 自动填成该团队当前已登记的全部设备；`codesign summary` 中的 `devices` 行读的就是这个列表。
+- `--udid` 的作用只是把一台尚未登记的新设备先注册到开发团队；不传 `--udid` 时直接沿用团队已有设备列表。
+- 若需让某台设备不再出现在 `devices` 里，需在 Apple 开发者后台将其从团队设备中删除或停用（isideload 目前仅提供 `listDevices` / `addDevice`，muxdrome 暂无删除团队设备的命令）。
+
 ## 签名账号与设备账号（常见误解）
 
 侧载看的是 **签名用的 Apple ID + 设备 UDID 是否在描述文件里**，不是手机上登录的 iCloud 账号。

@@ -26,6 +26,8 @@ struct Cli {
 enum Commands {
     /// List devices connected through usbmuxd
     Devices,
+    /// List devices registered on the Apple developer team (Apple portal)
+    TeamDevices,
     /// Connect an Apple ID account (2FA in the terminal; no sign or install)
     Connect,
     /// Disconnect a chosen Apple ID account (keychain password / cert; optional shared Anisette)
@@ -99,6 +101,7 @@ async fn run() -> Result<()> {
     match cli.command {
         Commands::Doctor => muxdrome_core::doctor().await,
         Commands::Devices => muxdrome_core::devices().await,
+        Commands::TeamDevices => muxdrome_core::team_devices(io).await,
         Commands::Connect => muxdrome_core::connect(io).await,
         Commands::Quit => muxdrome_core::quit(io),
         Commands::Sign {

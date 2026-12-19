@@ -17,6 +17,8 @@ mod overrides;
 mod progress;
 mod refresh;
 mod sign;
+mod style;
+mod team_devices;
 mod vault;
 
 use anyhow::{anyhow, Result};
@@ -40,7 +42,10 @@ pub use errors::{
     NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, PROFILE_MISSING_DEVICE, USBMUXD_UNREACHABLE,
 };
 pub use install::{run as install, NOT_SIGNED};
-pub use interact::{normalize_anisette_url, parse_existing_account_choice, Interact, LogoutChoice};
+pub use interact::{
+    normalize_anisette_url, parse_existing_account_choice, parse_revoke_selection,
+    text_choose_connect_account, text_choose_existing_account, Interact, LogoutChoice,
+};
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;
 pub use login::{
@@ -55,6 +60,7 @@ pub use progress::{
 pub use refresh::{list_apps as list_installed_apps, run as refresh, InstalledApp};
 pub use rootcause::Report;
 pub use sign::{max_certs_prompt, run as sign};
+pub use team_devices::run as team_devices;
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 /// Pinned `isideload` / `idevice` versions reported by `doctor`.

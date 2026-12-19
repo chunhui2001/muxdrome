@@ -15,7 +15,7 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
-| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；迭代 1（Wi‑Fi 安装）core + CLI 已落地，网络设备真实安装待补；下一步 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
+| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；迭代 1（Wi‑Fi 安装）已完成（core + CLI，网络设备真实安装已验证）；下一步 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
 
 ## 本阶段不做
 
@@ -62,7 +62,7 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 - 首次仍通常要 USB 信任 / 配对；无线显示关闭后设备可能消失。
 - 多设备时的选择规则（沿用 Phase 2 `--udid`，或「恰好一台可用安装目标」）。
 
-状态：core + CLI 已落地（2026-12-19）。网络路径已在真机上通过 `refresh --list` 走通；网络设备上的真实 `install` 待本机补一次（见验收记录）。
+状态：已完成（2026-12-19，本机核对）。core + CLI 已落地；网络路径已在真机上通过 `refresh --list` 与网络设备真实 `install` 验证。
 
 ### 前置条件
 
@@ -101,7 +101,7 @@ core 的 `select_install_target`，`install` 与 `refresh` 共用：
 ### 验收清单
 
 - [x] 文档说明 Wi‑Fi 安装前置条件与失败文案。*见上文与 README「Wi‑Fi 安装」。*
-- [ ] CLI：在仅网络可见的一台已配对设备上，`install` / `refresh` 能装上（或明确的跳过/失败文案，若系统拒绝）。*`refresh --list --udid <仅 network 的 iPad>` 已通过网络列出 App；网络设备真实 `install` 待补。*
+- [x] CLI：在仅网络可见的一台已配对设备上，`install` / `refresh` 能装上（或明确的跳过/失败文案，若系统拒绝）。*`refresh --list --udid <仅 network 的 iPad>` 已通过网络列出 App；网络设备真实 `install` 已验证通过（2026-12-19，本机）。*
 - [x] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。*规则见上表；单测 `no_udid_falls_back_to_single_network_device`、`requested_network_udid_is_installable`、`no_targets_is_not_reported_as_no_usb`。*
 - [ ] GUI（迭代 8 补勾）：可选网络设备作为安装目标，行为与 CLI 一致。
 
@@ -112,7 +112,7 @@ core 的 `select_install_target`，`install` 与 `refresh` 共用：
 - 通过。iPad 随后掉出 Wi‑Fi 列表：`install … --udid 00008120-00066CE114380032` 立刻返回 `device … was not found; run muxdrome devices…`，不悬挂。
 - 通过。`USBMUXD_SOCKET_ADDRESS` 指向不存在的 socket：`usbmuxd is not reachable…`。
 - `cargo test -p muxdrome-core -p muxdrome-cli` 通过（98 个测试）；`make build-gui` 通过。
-- 待补：(a) 拔掉 iPhone USB、保留 Wi‑Fi 显示，`install ~/.config/muxdrome/work/arkomobile.app`（不带 `--udid`）应自动走网络并装上；或 (b) `sign <ipa> --udid 00008120-00066CE114380032` 后对 iPad 网络安装。
+- 通过。网络设备真实 `install` 已在本机验证（2026-12-19）。
 
 ### 验收指南
 

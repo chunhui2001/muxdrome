@@ -32,6 +32,7 @@ use crate::interact::Interact;
 use crate::login;
 use crate::overrides::{self, AppOverrides};
 use crate::progress::{ProgressCallback, SignStage, SignStages};
+use crate::style::green;
 use crate::vault::VaultStorage;
 
 pub(crate) const MACHINE_NAME: &str = "muxdrome";
@@ -67,10 +68,10 @@ pub async fn run_with_output(
     };
 
     let (path, cfg) = config::load()?;
-    log::info!("config path {}", path.display());
+    log::info!("config path {}", green(path.display()));
 
     let email = login::choose_existing_account(&path, &cfg, io.as_ref())?;
-    log::info!("using apple_id {email}");
+    log::info!("using apple_id {}", green(&email));
 
     // One keychain vault read (plus one-time legacy migration) for password,
     // Anisette state, and the development-cert private key.
@@ -92,8 +93,8 @@ pub async fn run_with_output(
         bail!("anisette_url is not set; run muxdrome connect first");
     };
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
-    log::info!("anisette_provider {anisette_provider}");
-    log::info!("using anisette_url {anisette_url}");
+    log::info!("anisette_provider {}", green(anisette_provider));
+    log::info!("using anisette_url {}", green(&anisette_url));
 
     let stages = Arc::new(SignStages::new(progress));
     stages.report(SignStage::Connecting);
@@ -123,9 +124,9 @@ pub async fn run_with_output(
             .next()
             .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
         let team_name = team.name.as_deref().unwrap_or("unnamed");
-        log::info!("team {team_name} id {}", team.team_id);
+        log::info!("team {} id {}", green(team_name), green(&team.team_id));
         stages.report(SignStage::RegisteringDevice);
-        log::info!("registering device {udid} on the developer team");
+        log::info!("registering device {} on the developer team", green(udid));
         session
             .ensure_device_registered(&team, "muxdrome-device", udid, None)
             .await
@@ -138,7 +139,7 @@ pub async fn run_with_output(
     let work = config::work_dir()?;
     std::fs::create_dir_all(&work)
         .map_err(|err| anyhow!("failed to create work directory {}: {err}", work.display()))?;
-    log::info!("work directory {}", work.display());
+    log::info!("work directory {}", green(work.display()));
 
     let io_certs = io.clone();
     let mut sideloader =
@@ -155,7 +156,7 @@ pub async fn run_with_output(
             .machine_name(MACHINE_NAME.to_string())
             .build();
 
-    log::info!("signing {}", ipa.display());
+    log::info!("signing {}", green(ipa.display()));
     let input_ipa = ipa.clone();
     let prepared = overrides::prepare_ipa(&ipa, &overrides)?;
     let sign_stages = stages.clone();
@@ -176,13 +177,16 @@ pub async fn run_with_output(
         .map_err(map_sign_error)?;
 
     let dest = place_signed_app(&signed_temp, &work)?;
-    log::info!("signed app {}", dest.display());
-    log::info!("verify with: codesign -dv {}", dest.display());
+    log::info!("signed app {}", green(dest.display()));
+    log::info!(
+        "verify with: {}",
+        green(format!("codesign -dv {}", dest.display()))
+    );
 
     stages.report(SignStage::Packaging);
     let ipa_dest = work.join(signed_ipa_file_name(&input_ipa)?);
     pack_signed_ipa(&dest, &ipa_dest)?;
-    log::info!("signed ipa {}", ipa_dest.display());
+    log::info!("signed ipa {}", green(ipa_dest.display()));
     stages.report(SignStage::Signed);
     log_codesign_summary(&email, &dest, &ipa_dest);
     Ok(ipa_dest)
@@ -462,7 +466,7 @@ async fn password_or_connect(
     io: Arc<dyn Interact>,
 ) -> Result<Option<String>> {
     if let Some(password) = credentials::load_password(email)? {
-        log::info!("using keychain password for {email}");
+        log::info!("using keychain password for {}", green(email));
         return Ok(Some(password));
     }
 
@@ -479,7 +483,7 @@ async fn password_or_connect(
     login::connect_account(path, &cfg, email, io).await?;
     match credentials::load_password(email)? {
         Some(password) => {
-            log::info!("using keychain password for {email}");
+            log::info!("using keychain password for {}", green(email));
             Ok(Some(password))
         }
         None => bail!("Apple ID account connect finished but keychain password is missing"),

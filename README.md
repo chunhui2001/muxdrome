@@ -59,7 +59,8 @@ make release-tag                # 推送当前分支、打 tag、创建 GitHub R
 
 # ARGS 示范
 make run-cli ARGS="--help"
-make run-cli ARGS="devices"
+make run-cli ARGS="devices"                   # 列出当前通过 USB / Wi‑Fi 连在本机 usbmuxd 上的设备
+make run-cli ARGS="team-devices"              # 列出当前 Apple ID 开发团队下已登记的所有设备（含未连接）
 make run-cli ARGS="connect"
 make run-cli ARGS="quit"
 make run-cli ARGS="certs"
@@ -85,6 +86,16 @@ make package-gui GUI_PROVIDER=iced
 ```
 
 关闭 GUI 窗口后进程退出。首页展示与 `muxdrome doctor` 相同的摘要（配置路径、脱敏邮箱、钥匙串会话、usbmuxd、设备数、库版本）。窗口内可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI，GUI 签装从迭代 6 开始。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+
+### 本机连接设备 vs 团队已登记设备
+
+| 命令 | 数据来源 | 内容 |
+|------|----------|------|
+| `muxdrome devices` | 本机 `usbmuxd` | 当前通过 USB 或 Wi‑Fi 连着这台 Mac 的设备（不查 Apple 门户） |
+| `muxdrome team-devices` | Apple 开发者门户 | 当前 Apple ID 开发团队下登记过的所有设备（无论当前是否连接） |
+
+- 设备登记属于**开发团队级别**，不是按证书登记的；`certs --revoke` 撤销证书不会把设备从团队移除。
+- `sign` 下载的团队描述文件会自动包含团队下所有已登记设备，因此不传 `--udid` 时仍会沿用已有设备列表；只有首次登记新设备时才需要传 `--udid`。
 
 ### Wi‑Fi 安装
 
