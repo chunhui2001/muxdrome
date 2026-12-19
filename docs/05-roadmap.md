@@ -6,7 +6,7 @@
 - [x] 背景 / 架构 / 开源 / 限制 / 未签名 IPA 衔接文档
 - [x] Cargo workspace + 空 CLI 脚手架
 
-## Phase 1 — MVP CLI（签 + 装）（当前；完成线未完成）
+## Phase 1 — MVP CLI（签 + 装）（已完成）
 
 验收标准：在一台已信任的 iPhone 上，用免费 Apple ID 安装自有流水线产出的 unsigned IPA，App 能打开到启动页。完成线核对表见 [07-phase1-plan.md](07-phase1-plan.md)。
 
@@ -88,3 +88,4 @@
 | 2026-12-19 | Phase 2 迭代 3：core 进度回调；`sign` 输出阶段，`install` 输出节流百分比（只在成功后到 100%）并以 `install complete` 收尾；重定向到文件仍可见 |
 | 2026-12-19 | Phase 2 迭代 6：证书撤销判定为不需要独立命令；`certs` 保持只读，撤销仍只在 `sign` 满额时询问，无自动撤销 |
 | 2026-12-19 | Phase 2 完成：迭代 1–6 与完成线验收全部通过 |
+| 2026-12-19 | Phase 1 完成：完成线总场景全部通过（免费备用 Apple ID、unsigned IPA、USB 真机签装、主屏图标、冷启动、无密钥） |
