@@ -24,6 +24,7 @@ const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home,
+    Doctor,
     ConfirmDisconnect,
     Login,
     Anisette,
@@ -33,7 +34,7 @@ pub enum Screen {
 impl Screen {
     pub fn height(self, two_factor_methods: bool) -> f32 {
         match self {
-            Self::Home | Self::ConfirmDisconnect => HOME_HEIGHT,
+            Self::Home | Self::Doctor | Self::ConfirmDisconnect => HOME_HEIGHT,
             Self::Anisette => TALL_HEIGHT,
             Self::TwoFactor if two_factor_methods => TALL_HEIGHT,
             _ => FORM_HEIGHT,
@@ -112,6 +113,17 @@ impl GuiApp {
 
     pub fn window_height(&self) -> f32 {
         self.screen.height(self.two_factor_methods)
+    }
+
+    pub fn toggle_doctor_menu(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.screen = if self.screen == Screen::Doctor {
+            Screen::Home
+        } else {
+            Screen::Doctor
+        };
     }
 
     pub fn account_on(&self) -> bool {
@@ -903,6 +915,30 @@ mod tests {
     }
 
     #[test]
+    fn clicking_connected_account_opens_disconnect_confirmation() {
+        let mut app = GuiApp::new();
+        app.finish_refresh(Ok(snapshot(
+            KeychainSession::Present,
+            Some("dev@example.com"),
+        )));
+
+        app.click_on();
+
+        assert_eq!(app.screen, Screen::ConfirmDisconnect);
+    }
+
+    #[test]
+    fn hamburger_toggles_the_doctor_page() {
+        let mut app = GuiApp::new();
+
+        app.toggle_doctor_menu();
+        assert_eq!(app.screen, Screen::Doctor);
+
+        app.toggle_doctor_menu();
+        assert_eq!(app.screen, Screen::Home);
+    }
+
+    #[test]
     fn successful_disconnect_turns_account_off() {
         let mut app = GuiApp::new();
         app.finish_refresh(Ok(snapshot(
@@ -977,6 +1013,7 @@ mod tests {
     #[test]
     fn window_heights_match_the_confirmed_sizes() {
         assert_eq!(Screen::Home.height(false), 300.0);
+        assert_eq!(Screen::Doctor.height(false), 300.0);
         assert_eq!(Screen::ConfirmDisconnect.height(false), 300.0);
         assert_eq!(Screen::Login.height(false), 340.0);
         assert_eq!(Screen::TwoFactor.height(false), 340.0);

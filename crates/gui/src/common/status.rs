@@ -159,6 +159,18 @@ pub fn status_rows(snapshot: &DoctorSnapshot) -> [(&'static str, String); 8] {
     ]
 }
 
+pub fn doctor_rows_text(snapshot: &DoctorSnapshot) -> String {
+    status_rows(snapshot)
+        .into_iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn doctor_report(snapshot: &DoctorSnapshot) -> String {
+    format!("Doctor\n{}", doctor_rows_text(snapshot))
+}
+
 #[allow(dead_code)]
 pub fn config_missing_message(snapshot: &DoctorSnapshot) -> String {
     copy::config_missing_banner(&snapshot.config_path, super::account::CONFIG_MISSING_HINT)
@@ -177,5 +189,25 @@ mod tests {
         assert_eq!(mask_email("a@b.c"), "a***@b.c");
         assert_eq!(mask_email("not-an-email"), "***");
         assert_eq!(mask_email("@example.com"), "***");
+    }
+
+    #[test]
+    fn doctor_report_contains_copyable_masked_status_rows() {
+        let snapshot = DoctorSnapshot {
+            config_path: "/tmp/muxdrome/config.toml".into(),
+            config_present: true,
+            apple_id: Some("dev@example.com".into()),
+            session: KeychainSession::Present,
+            usbmuxd_reachable: true,
+            devices_total: 1,
+            devices_usb: 1,
+            isideload_version: "test",
+            idevice_version: "test",
+        };
+        let report = doctor_report(&snapshot);
+
+        assert!(report.starts_with("Doctor\n"));
+        assert!(report.contains("Apple ID: d***@example.com"));
+        assert!(!report.contains("dev@example.com"));
     }
 }

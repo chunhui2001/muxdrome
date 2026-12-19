@@ -1,13 +1,13 @@
 //! iced provider: compact window, Apple ID connect / quit.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::font::Weight;
 use iced::widget::text::Shaping;
 use iced::widget::{
-    button, canvas, column, container, mouse_area, row, scrollable, stack, svg, text, text_input,
-    Space,
+    button, canvas, column, container, mouse_area, row, scrollable, stack, svg, text, text_editor,
+    text_input, Space,
 };
 use iced::{
     mouse, window, Alignment, Border, Color, Element, Fill, Font, Padding, Point, Radians,
@@ -20,7 +20,9 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::status::{devices_on_worker, snapshot_on_worker};
+use crate::common::status::{
+    devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
+};
 use crate::common::style::*;
 
 mod fonts;
@@ -80,6 +82,9 @@ struct CompactApp {
     anisette: String,
     code: String,
     spin: f32,
+    doctor_content: text_editor::Content,
+    doctor_copied: bool,
+    doctor_copy_feedback_until: Option<Instant>,
 }
 
 impl Default for CompactApp {
@@ -94,6 +99,9 @@ impl Default for CompactApp {
             anisette: String::new(),
             code: String::new(),
             spin: 0.0,
+            doctor_content: text_editor::Content::new(),
+            doctor_copied: false,
+            doctor_copy_feedback_until: None,
         }
     }
 }
@@ -106,6 +114,9 @@ enum Message {
     Tick,
     OpenWizard,
     ClickOn,
+    CopyDoctor(String),
+    DoctorTextAction(text_editor::Action),
+    ToggleDoctorMenu,
     ToggleDeviceDropdown,
     SelectDevice(String),
     CancelDisconnect,
@@ -146,6 +157,9 @@ impl std::fmt::Debug for Message {
             Self::Tick => f.write_str("Tick"),
             Self::OpenWizard => f.write_str("OpenWizard"),
             Self::ClickOn => f.write_str("ClickOn"),
+            Self::CopyDoctor(_) => f.write_str("CopyDoctor"),
+            Self::DoctorTextAction(_) => f.write_str("DoctorTextAction"),
+            Self::ToggleDoctorMenu => f.write_str("ToggleDoctorMenu"),
             Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
             Self::SelectDevice(_) => f.write_str("SelectDevice"),
             Self::CancelDisconnect => f.write_str("CancelDisconnect"),
@@ -247,6 +261,24 @@ impl CompactApp {
         }
     }
 
+    fn sync_doctor_content(&mut self) {
+        let text = self
+            .app
+            .snapshot
+            .as_ref()
+            .map(doctor_rows_text)
+            .unwrap_or_else(|| {
+                if self.app.loading {
+                    "Loading…".into()
+                } else {
+                    copy::LOAD_ERROR.into()
+                }
+            });
+        if self.doctor_content.text() != text {
+            self.doctor_content = text_editor::Content::with_text(&text);
+        }
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
             Message::WindowId(id) => {
@@ -261,6 +293,9 @@ impl CompactApp {
             }
             Message::Loaded(result) => {
                 self.app.finish_refresh(result);
+                if self.app.screen == Screen::Doctor {
+                    self.sync_doctor_content();
+                }
                 Task::none()
             }
             Message::DevicesLoaded(result) => {
@@ -268,6 +303,13 @@ impl CompactApp {
                 Task::none()
             }
             Message::Tick => {
+                if self
+                    .doctor_copy_feedback_until
+                    .is_some_and(|until| Instant::now() >= until)
+                {
+                    self.doctor_copy_feedback_until = None;
+                    self.doctor_copied = false;
+                }
                 let poll = self.app.poll_worker();
                 if poll.prompt_changed {
                     self.sync_drafts();
@@ -293,6 +335,27 @@ impl CompactApp {
                 self.app.click_on();
                 Task::none()
             }
+            Message::CopyDoctor(report) => {
+                self.doctor_copied = true;
+                self.doctor_copy_feedback_until =
+                    Some(Instant::now() + Duration::from_millis(300));
+                iced::clipboard::write(report)
+            }
+            Message::DoctorTextAction(action) => {
+                if !action.is_edit() {
+                    self.doctor_content.perform(action);
+                }
+                Task::none()
+            }
+            Message::ToggleDoctorMenu => {
+                self.doctor_copied = false;
+                self.doctor_copy_feedback_until = None;
+                self.app.toggle_doctor_menu();
+                if self.app.screen == Screen::Doctor {
+                    self.sync_doctor_content();
+                }
+                Task::none()
+            }
             Message::ToggleDeviceDropdown => {
                 if self.app.toggle_device_dropdown() {
                     self.start_device_refresh()
@@ -311,6 +374,9 @@ impl CompactApp {
             Message::Disconnect => self.start_disconnect(),
             Message::DisconnectFinished(result) => {
                 self.app.finish_disconnect(result);
+                if self.app.screen == Screen::Doctor {
+                    self.sync_doctor_content();
+                }
                 Task::none()
             }
             Message::Back => {
@@ -425,6 +491,7 @@ impl CompactApp {
     fn view(&self) -> Element<'_, Message> {
         let body = match self.app.screen {
             Screen::Home => self.home(),
+            Screen::Doctor => self.doctor(),
             Screen::ConfirmDisconnect => self.confirm(),
             Screen::Login => self.login(),
             Screen::Anisette => self.anisette(),
@@ -444,7 +511,7 @@ impl CompactApp {
     fn titlebar(&self) -> Element<'_, Message> {
         let bar = container(
             row![
-                bar_button(copy::MENU),
+                mouse_area(bar_button(copy::MENU)).on_press(Message::ToggleDoctorMenu),
                 label(copy::TITLE, BAR_TITLE_SIZE)
                     .font(weight(Weight::Semibold))
                     .width(Fill)
@@ -654,7 +721,11 @@ impl CompactApp {
             .spacing(FOOTER_GAP)
             .align_y(Alignment::Center),
         )
-        .on_press(Message::OpenWizard);
+        .on_press(if self.app.account_on() {
+            Message::ClickOn
+        } else {
+            Message::OpenWizard
+        });
 
         let home_content = column![toggle, device, drop]
             .spacing(GAP)
@@ -684,6 +755,47 @@ impl CompactApp {
         ]
         .height(Fill)
         .into()
+    }
+
+    fn doctor(&self) -> Element<'_, Message> {
+        let mut rows = column![].spacing(GAP).padding([CONTENT_PAD_Y, CONTENT_PAD_X]);
+        if let Some(snapshot) = &self.app.snapshot {
+            rows = rows.push(
+                row![
+                    label("Doctor", TITLE_SIZE).font(weight(Weight::Bold)),
+                    Space::new().width(Fill),
+                    mouse_area(
+                        container(icon_with_color(
+                            icons::COPY,
+                            SMALL_SIZE,
+                            if self.doctor_copied { SUCCESS } else { MUTED },
+                        ))
+                        .width(24.0)
+                        .height(24.0)
+                        .center_x(24.0)
+                        .center_y(24.0),
+                    )
+                        .on_press(Message::CopyDoctor(doctor_report(snapshot)))
+                        .interaction(mouse::Interaction::Pointer),
+                ]
+                .align_y(Alignment::Center),
+            );
+            rows = rows.push(
+                text_editor(&self.doctor_content)
+                    .height(Fill)
+                    .size(SMALL_SIZE)
+                    .padding(0.0)
+                    .on_action(Message::DoctorTextAction),
+            );
+        } else {
+            rows = rows.push(label("Doctor", TITLE_SIZE).font(weight(Weight::Bold)));
+            rows = rows.push(hint(if self.app.loading {
+                "Loading…"
+            } else {
+                copy::LOAD_ERROR
+            }));
+        }
+        rows.height(Fill).into()
     }
 
     fn confirm(&self) -> Element<'_, Message> {
@@ -1211,11 +1323,15 @@ fn chevron() -> Element<'static, Message> {
 }
 
 fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {
+    icon_with_color(bytes, size, MUTED)
+}
+
+fn icon_with_color(bytes: &'static [u8], size: f32, color: u32) -> Element<'static, Message> {
     svg(svg::Handle::from_memory(bytes))
         .width(size)
         .height(size)
-        .style(|_, _| svg::Style {
-            color: Some(rgb(MUTED)),
+        .style(move |_, _| svg::Style {
+            color: Some(rgb(color)),
         })
         .into()
 }

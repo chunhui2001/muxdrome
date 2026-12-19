@@ -268,6 +268,8 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 | Devices | total / usb 计数 |
 | isideload / idevice | 库版本 |
 
+Doctor 页面文本可选择并复制；灰色复制图标将整段状态报告复制到系统剪贴板，点击后变绿 300 毫秒作为反馈。Apple ID 保持脱敏。
+
 同一菜单进入 **Certificates**、**Settings**。这两页按迭代 9 做，窗口用 360×420。菜单里不出现密码、token、p12。
 
 - 证书页和设置页的 **Back** 沉底。证书页未连接账号时，提示先连接，并提供 **Connect Apple ID**。

@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::{
-    div, px, relative, rgb, size, svg, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
-    Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    div, px, relative, rgb, size, svg, AnyElement, App, AppContext, Bounds, ClickEvent,
+    ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, QuitMode, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     TaskExt, TimedTransformation, TitlebarOptions, Transformation, Window,
     WindowBackgroundAppearance, WindowBounds, WindowOptions,
@@ -16,7 +16,7 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::status::{devices_on_worker, snapshot_on_worker};
+use crate::common::status::{devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker};
 use crate::common::style::*;
 
 pub fn run() -> anyhow::Result<()> {
@@ -69,6 +69,10 @@ struct CompactPage {
     was_waiting_password_retry: bool,
     anisette_input: Entity<InputState>,
     code_input: Entity<InputState>,
+    doctor_input: Entity<TextareaState>,
+    doctor_display_text: String,
+    doctor_copied: bool,
+    doctor_copy_generation: u64,
     synced_login_email: Option<String>,
     synced_anisette_draft: Option<String>,
 }
@@ -93,6 +97,10 @@ impl CompactPage {
                 input.set_placeholder(copy::CODE_PLACEHOLDER, window, cx);
                 input
             }),
+            doctor_input: cx.new(|cx| TextareaState::new(window, cx)),
+            doctor_display_text: String::new(),
+            doctor_copied: false,
+            doctor_copy_generation: 0,
             synced_login_email: None,
             synced_anisette_draft: None,
         };
@@ -125,6 +133,26 @@ impl CompactPage {
             cx.notify();
         }
         self.refresh_devices(cx);
+    }
+
+    fn flash_doctor_copy(&mut self, cx: &mut Context<Self>) {
+        self.doctor_copied = true;
+        self.doctor_copy_generation = self.doctor_copy_generation.wrapping_add(1);
+        let generation = self.doctor_copy_generation;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.doctor_copy_generation == generation {
+                    this.doctor_copied = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -290,6 +318,7 @@ impl Render for CompactPage {
 
         root = match screen {
             Screen::Home => root.child(self.home(cx)),
+            Screen::Doctor => root.child(self.doctor(window, cx)),
             Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
             Screen::Login => root.child(self.login(cx)),
             Screen::Anisette => root.child(self.anisette(cx)),
@@ -323,9 +352,13 @@ impl CompactPage {
                     .text_center()
                     .text_size(px(BAR_ICON_SIZE))
                     .child(copy::MENU)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
-                    }),
+                        this.app.toggle_doctor_menu();
+                        this.doctor_copied = false;
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
@@ -375,7 +408,11 @@ impl CompactPage {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.app.open_connect_wizard();
+                    if this.app.account_on() {
+                        this.app.click_on();
+                    } else {
+                        this.app.open_connect_wizard();
+                    }
                     this.sync_window_size(window);
                     cx.notify();
                 }),
@@ -395,6 +432,75 @@ impl CompactPage {
             .flex_col()
             .child(main)
             .child(footer_bar(Some(entry.into_any_element())))
+    }
+
+    fn doctor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut body = div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .p(px(CONTENT_PAD_X));
+
+        if let Some(snapshot) = &self.app.snapshot {
+            let report = doctor_report(snapshot);
+            let display_text = doctor_rows_text(snapshot);
+            if self.doctor_display_text != display_text {
+                self.doctor_display_text = display_text.clone();
+                self.doctor_input.update(cx, |input, cx| {
+                    input.set_value(display_text, window, cx);
+                });
+            }
+            let header = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(page_title("Doctor"))
+                .child(
+                    div()
+                        .id("doctor-copy")
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(
+                            svg()
+                                .data(icons::COPY)
+                                .w(px(SMALL_SIZE))
+                                .h(px(SMALL_SIZE))
+                                .text_color(rgb(if self.doctor_copied {
+                                    SUCCESS
+                                } else {
+                                    MUTED
+                                })),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
+                            this.flash_doctor_copy(cx);
+                        })),
+                );
+            body = body.child(header).child(
+                Textarea::new(&self.doctor_input)
+                    .h(px(220.))
+                    .readonly(true)
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(px(SMALL_SIZE)),
+            );
+        } else {
+            body = body
+                .child(page_title("Doctor"))
+                .child(hint(if self.app.loading {
+                    "Loading…"
+                } else {
+                    copy::LOAD_ERROR
+                }));
+        }
+        body
     }
 
     fn device_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {

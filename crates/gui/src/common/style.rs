@@ -15,6 +15,7 @@ pub const FOOTER_BG: u32 = 0xe6e6e9;
 pub const FOOTER_LINE: u32 = 0xdddddd;
 pub const DANGER: u32 = 0xb42318;
 pub const LINK: u32 = 0x0a60d0;
+pub const SUCCESS: u32 = 0x248a3d;
 
 pub const FONT_SIZE: f32 = 13.0;
 pub const LINE_HEIGHT: f32 = 1.35;
