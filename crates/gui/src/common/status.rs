@@ -78,6 +78,7 @@ pub fn session_label(session: KeychainSession) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn apple_id_label(snapshot: &DoctorSnapshot) -> String {
     match snapshot.apple_id.as_deref() {
         Some(email) => mask_email(email),
@@ -85,6 +86,7 @@ pub fn apple_id_label(snapshot: &DoctorSnapshot) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn config_file_label(snapshot: &DoctorSnapshot) -> &'static str {
     if snapshot.config_present {
         "present"
@@ -93,6 +95,7 @@ pub fn config_file_label(snapshot: &DoctorSnapshot) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn usbmuxd_label(snapshot: &DoctorSnapshot) -> &'static str {
     if snapshot.usbmuxd_reachable {
         "reachable"
@@ -101,6 +104,7 @@ pub fn usbmuxd_label(snapshot: &DoctorSnapshot) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn devices_label(snapshot: &DoctorSnapshot) -> String {
     format!(
         "total {}  usb {}",
@@ -108,6 +112,7 @@ pub fn devices_label(snapshot: &DoctorSnapshot) -> String {
     )
 }
 
+#[allow(dead_code)]
 pub fn needs_login_banner(snapshot: &DoctorSnapshot) -> bool {
     snapshot.config_present
         && (snapshot.apple_id.is_none()
@@ -117,7 +122,8 @@ pub fn needs_login_banner(snapshot: &DoctorSnapshot) -> bool {
             ))
 }
 
-/// Label / value rows shared by every shell.
+/// Label / value rows shared by every shell. Iteration 9 menu reuses these.
+#[allow(dead_code)]
 pub fn status_rows(snapshot: &DoctorSnapshot) -> [(&'static str, String); 8] {
     [
         ("Config path", snapshot.config_path.display().to_string()),
@@ -131,11 +137,13 @@ pub fn status_rows(snapshot: &DoctorSnapshot) -> [(&'static str, String); 8] {
     ]
 }
 
+#[allow(dead_code)]
 pub fn config_missing_message(snapshot: &DoctorSnapshot) -> String {
     copy::config_missing_banner(&snapshot.config_path, super::account::CONFIG_MISSING_HINT)
 }
 
-pub const LOAD_ERROR: &str = "could not read status";
+#[allow(dead_code)]
+pub const LOAD_ERROR: &str = crate::common::copy::LOAD_ERROR;
 
 #[cfg(test)]
 mod tests {

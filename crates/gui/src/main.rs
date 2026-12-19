@@ -1,7 +1,7 @@
-//! muxdrome GUI entry. Doctor status plus Apple ID connect / quit.
+//! muxdrome GUI entry. Compact window plus Apple ID connect / quit.
 //!
 //! Layout:
-//!   `common/` — toolkit-agnostic status, account, Interact, and window state
+//!   `common/` — toolkit-agnostic compact-window state, account, and Interact
 //!   `provider/gpui/` — gpui-kit window and widgets
 //!   `provider/iced/` — iced window and widgets
 //!
@@ -10,6 +10,7 @@
 //!   cargo build -p muxdrome-gui --no-default-features --features iced
 //! `make build-gui GUI_PROVIDER=gpui|iced` wraps those flags. Default is gpui (gpui-kit).
 
+mod chrome;
 mod common;
 mod provider;
 

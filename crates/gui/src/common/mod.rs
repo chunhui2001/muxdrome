@@ -10,3 +10,6 @@ pub mod copy;
 pub mod interact;
 pub mod logging;
 pub mod status;
+pub mod style;
+
+pub use app::HOME_HEIGHT;

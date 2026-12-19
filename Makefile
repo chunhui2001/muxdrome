@@ -25,8 +25,8 @@
 CARGO       ?= cargo
 
 # gpui = gpui-kit shell (default). iced = iced shell.
-GUI_PROVIDER         ?= gpui
-# GUI_PROVIDER         ?= iced
+# GUI_PROVIDER         ?= gpui
+GUI_PROVIDER         ?= iced
 
 ifeq ($(filter $(GUI_PROVIDER),gpui iced),)
 $(error GUI_PROVIDER must be gpui or iced)

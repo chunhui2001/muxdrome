@@ -11,18 +11,10 @@ use muxdrome_core::{inspect_config, logout_one, DoctorSnapshot, Interact, Keycha
 use super::interact::GuiBridge;
 use super::status::mask_email;
 
-/// Status-page hint after iteration 4: connect and quit live in the window.
-pub const PAGE_HINT: &str =
-    "Status matches muxdrome doctor. Connect an Apple ID account or disconnect the current account in this window. Sign and install still use the CLI.";
-
+#[allow(dead_code)]
 pub const CONFIG_MISSING_HINT: &str =
     "No config file yet. Connect an Apple ID account here; muxdrome will write non-secret fields.";
 
-pub const NEED_LOGIN_HINT: &str =
-    "No keychain session for the current Apple ID account. Connect that Apple ID account in this window.";
-
-pub const CONNECTING: &str = "Connecting Apple ID account…";
-pub const CONNECT_OK: &str = "Apple ID account connected. Keychain session is present.";
 pub const QUIT_OK: &str = "Disconnected the current Apple ID account. Keychain session is missing.";
 pub const QUIT_NONE: &str = "No current Apple ID account to disconnect.";
 pub const CANCELLED: &str = "Apple ID account connect cancelled";
@@ -46,6 +38,32 @@ pub fn can_disconnect(snapshot: &DoctorSnapshot) -> bool {
             snapshot.session,
             KeychainSession::Present | KeychainSession::Unknown
         )
+}
+
+/// ON when the current Apple ID has a keychain session.
+pub fn account_connected(snapshot: &DoctorSnapshot) -> bool {
+    can_disconnect(snapshot)
+}
+
+/// Known Apple IDs from config. Current account first; passwords stay out.
+pub fn known_accounts() -> (Option<String>, Vec<String>) {
+    let Ok(inspected) = inspect_config() else {
+        return (None, Vec::new());
+    };
+    let current = inspected.config.apple_id.filter(|value| !value.is_empty());
+    let mut accounts = Vec::new();
+    if let Some(email) = current.as_ref() {
+        accounts.push(email.clone());
+    }
+    for email in inspected.config.accounts {
+        if email.is_empty() {
+            continue;
+        }
+        if !accounts.iter().any(|item| item == &email) {
+            accounts.push(email);
+        }
+    }
+    (current, accounts)
 }
 
 /// Run `connect` on a worker thread so a blocking Interact wait cannot freeze the window.

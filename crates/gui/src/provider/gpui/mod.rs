@@ -1,26 +1,21 @@
-//! gpui-kit provider: doctor status plus Apple ID connect / quit.
+//! gpui-kit provider: compact window, Apple ID connect / quit.
 
 use std::time::Duration;
 
-use gpui_kit::component::{
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    input::{Input, InputState},
-    text::TextView,
-    ActiveTheme, Disableable as _,
-};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    div, px, size, App, AppContext, Bounds, Context, ElementId, Entity, IntoElement, ParentElement,
-    QuitMode, Render, SharedString, Styled, TaskExt, TitlebarOptions, Window, WindowBounds,
-    WindowOptions,
+    div, px, relative, rgb, size, AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div,
+    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    QuitMode, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, TaskExt,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
-use crate::common::account::{CONNECTING, PAGE_HINT};
-use crate::common::app::GuiApp;
+use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::interact::Prompt;
 use crate::common::status::snapshot_on_worker;
+use crate::common::style::*;
 
 pub fn run() -> anyhow::Result<()> {
     gpui_kit::application()
@@ -28,18 +23,33 @@ pub fn run() -> anyhow::Result<()> {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
-            let bounds = Bounds::centered(None, size(px(680.0), px(760.0)), cx);
+            let bounds = Bounds::centered(
+                None,
+                size(px(WINDOW_WIDTH), px(crate::common::HOME_HEIGHT)),
+                cx,
+            );
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
                         title: Some(copy::TITLE.into()),
-                        ..Default::default()
+                        appears_transparent: true,
+                        traffic_light_position: None,
                     }),
+                    app_owns_titlebar_drag: true,
+                    is_resizable: false,
+                    is_minimizable: false,
+                    window_min_size: Some(size(px(WINDOW_WIDTH), px(crate::common::HOME_HEIGHT))),
+                    window_background: WindowBackgroundAppearance::Transparent,
                     ..Default::default()
                 },
                 cx,
-                move |window, cx: &mut App| cx.new(|cx| StatusPage::new(window, cx)),
+                move |window, cx: &mut App| {
+                    #[cfg(target_os = "macos")]
+                    window.set_native_titlebar_visibility(false);
+                    crate::chrome::apply_corner_radius(window, WINDOW_RADIUS);
+                    cx.new(|cx| CompactPage::new(window, cx))
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);
@@ -47,20 +57,38 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-struct StatusPage {
+struct CompactPage {
     app: GuiApp,
-    prefilled_key: String,
-    text_input: Entity<InputState>,
+    last_height: f32,
+    email_input: Entity<InputState>,
     password_input: Entity<InputState>,
+    anisette_input: Entity<InputState>,
+    code_input: Entity<InputState>,
+    new_email_input: Entity<InputState>,
 }
 
-impl StatusPage {
+impl CompactPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut page = Self {
             app: GuiApp::new(),
-            prefilled_key: String::new(),
-            text_input: cx.new(|cx| InputState::new(window, cx)),
+            last_height: crate::common::HOME_HEIGHT,
+            email_input: cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_placeholder("name@example.com", window, cx);
+                input
+            }),
             password_input: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            anisette_input: cx.new(|cx| InputState::new(window, cx)),
+            code_input: cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_placeholder(copy::CODE_PLACEHOLDER, window, cx);
+                input
+            }),
+            new_email_input: cx.new(|cx| {
+                let mut input = InputState::new(window, cx);
+                input.set_placeholder(copy::APPLE_ID, window, cx);
+                input
+            }),
         };
         page.refresh(cx);
         page.start_prompt_poll(cx);
@@ -87,9 +115,6 @@ impl StatusPage {
 
     fn sync_prompt(&mut self, cx: &mut Context<Self>) {
         let poll = self.app.poll_worker();
-        if poll.prompt_changed {
-            self.prefilled_key.clear();
-        }
         if poll.any() {
             cx.notify();
         }
@@ -100,7 +125,6 @@ impl StatusPage {
             return;
         }
         cx.notify();
-
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -115,13 +139,16 @@ impl StatusPage {
         .detach();
     }
 
-    fn start_connect(&mut self, cx: &mut Context<Self>) {
-        let Some(bridge) = self.app.begin_connect() else {
+    fn start_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let email = self.email_input.read(cx).value().to_string();
+        let password = self.password_input.read(cx).value().to_string();
+        let Some(bridge) = self.app.begin_login(email, password) else {
+            cx.notify();
             return;
         };
-        self.prefilled_key.clear();
+        self.password_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
-
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -129,7 +156,6 @@ impl StatusPage {
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_connect(result);
-                this.prefilled_key.clear();
                 this.refresh(cx);
             })
             .ok();
@@ -142,7 +168,6 @@ impl StatusPage {
             return;
         }
         cx.notify();
-
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -157,432 +182,790 @@ impl StatusPage {
         .detach();
     }
 
-    fn submit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = if self.app.is_password_prompt() {
-            self.password_input.read(cx).value().to_string()
-        } else {
-            self.text_input.read(cx).value().to_string()
-        };
-        self.clear_inputs(window, cx);
-        self.app.submit_text(value);
-        self.prefilled_key.clear();
-        cx.notify();
+    fn sync_window_size(&mut self, window: &mut Window) {
+        let height = self.app.window_height();
+        if (height - self.last_height).abs() > f32::EPSILON {
+            window.resize(size(px(WINDOW_WIDTH), px(height)));
+            self.last_height = height;
+        }
     }
 
-    fn pick(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_inputs(window, cx);
-        self.app.pick(value);
-        self.prefilled_key.clear();
-        cx.notify();
-    }
-
-    fn cancel_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_inputs(window, cx);
-        self.app.cancel_prompt();
-        self.prefilled_key.clear();
-        cx.notify();
-    }
-
-    fn submit_two_factor(
-        &mut self,
-        response: TwoFactorCallbackResponse,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.clear_inputs(window, cx);
-        self.app.submit_two_factor(response);
-        self.prefilled_key.clear();
-        cx.notify();
-    }
-
-    fn clear_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.password_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.text_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-    }
-
-    fn prefill_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(value) = self.app.prompt_prefill() {
-            self.text_input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
-        } else {
-            self.clear_inputs(window, cx);
+    fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.app.screen {
+            Screen::Login => {
+                if self.email_input.read(cx).value().as_ref() != self.app.login_email
+                    && !self.app.busy
+                {
+                    let email = self.app.login_email.clone();
+                    self.email_input
+                        .update(cx, |input, cx| input.set_value(email, window, cx));
+                }
+            }
+            Screen::Anisette => {
+                if self.anisette_input.read(cx).value().as_ref() != self.app.anisette_draft {
+                    let url = self.app.anisette_draft.clone();
+                    self.anisette_input
+                        .update(cx, |input, cx| input.set_value(url, window, cx));
+                }
+            }
+            _ => {}
         }
     }
 }
 
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Escape interface text for TextView HTML and keep consecutive spaces / newlines.
-fn html_plain(text: &str) -> String {
-    let escaped = html_escape(text);
-    let mut out = String::with_capacity(escaped.len());
-    let mut prev_space = false;
-    for c in escaped.chars() {
-        match c {
-            '\n' => {
-                out.push_str("<br>");
-                prev_space = false;
-            }
-            ' ' if prev_space => out.push_str("&nbsp;"),
-            ' ' => {
-                out.push(' ');
-                prev_space = true;
-            }
-            other => {
-                out.push(other);
-                prev_space = false;
-            }
-        }
-    }
-    out
-}
-
-fn copyable_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
-    let text: SharedString = text.into();
-    TextView::html(id, html_plain(text.as_ref()))
-        .selectable(true)
-        .scrollable(false)
-}
-
-fn status_row(
-    index: usize,
-    label: &'static str,
-    value: impl Into<SharedString>,
-    cx: &Context<StatusPage>,
-) -> impl IntoElement {
-    let muted = cx.theme().muted_foreground;
-    div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap_3()
-        .py_1()
-        .child(
-            div()
-                .w(px(148.))
-                .flex_shrink_0()
-                .text_color(muted)
-                .child(copyable_text(("status-label", index), label)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .child(copyable_text(("status-value", index), value)),
-        )
-}
-
-impl Render for StatusPage {
+impl Render for CompactPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.app.prompt.is_some() && self.prefilled_key != self.app.prompt_key() {
-            self.prefill_prompt(window, cx);
-            self.prefilled_key = self.app.prompt_key().to_string();
-        }
+        self.sync_fields(window, cx);
+        self.sync_window_size(window);
 
-        let loading = self.app.loading;
-        let busy = self.app.busy;
-        let error = self.app.error.clone();
-        let notice = self.app.notice.clone();
-        let prompt = self.app.prompt.clone();
-        let rows = self.app.status_rows();
-        let config_missing = self.app.config_missing_banner();
-        let need_login = self.app.need_login_banner();
-        let usbmuxd = self.app.usbmuxd_banner();
-        let can_quit = self.app.can_quit();
-
-        let mut body = div()
+        let screen = self.app.screen;
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(copyable_text("title", copy::TITLE))
-            .child(copyable_text("page-hint", PAGE_HINT));
+            .overflow_hidden()
+            .bg(rgb(BODY))
+            .text_color(rgb(TEXT))
+            .text_size(px(FONT_SIZE))
+            .line_height(relative(LINE_HEIGHT))
+            .child(self.titlebar(cx));
 
-        if loading && rows.is_none() {
-            body = body.child(copyable_text("loading-status", copy::LOADING_STATUS));
-        }
-
-        if let Some(message) = error {
-            body = body.child(
-                Alert::error("status-error", copyable_text("status-error-text", message)).banner(),
-            );
-        }
-        if let Some(message) = notice {
-            body = body.child(
-                Alert::success("status-ok", copyable_text("status-ok-text", message)).banner(),
-            );
-        }
-
-        if let Some(message) = config_missing {
-            body = body.child(
-                Alert::warning(
-                    "config-missing",
-                    copyable_text("config-missing-text", message),
-                )
-                .banner(),
-            );
-        } else if let Some(message) = need_login {
-            body = body.child(
-                Alert::warning("need-login", copyable_text("need-login-text", message)).banner(),
-            );
-        }
-
-        if let Some(message) = usbmuxd {
-            body = body
-                .child(Alert::error("usbmuxd", copyable_text("usbmuxd-text", message)).banner());
-        }
-
-        if let Some(rows) = rows {
-            for (index, (label, value)) in rows.into_iter().enumerate() {
-                body = body.child(status_row(index, label, value, cx));
-            }
-        }
-
-        body = body.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    Button::new("refresh")
-                        .primary()
-                        .label(if loading {
-                            copy::REFRESHING
-                        } else {
-                            copy::REFRESH
-                        })
-                        .disabled(loading || busy)
-                        .loading(loading)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.refresh(cx);
-                        })),
-                )
-                .child(
-                    Button::new("connect")
-                        .label(copy::CONNECT)
-                        .disabled(busy)
-                        .loading(busy && prompt.is_none())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_connect(cx);
-                        })),
-                )
-                .child(
-                    Button::new("disconnect")
-                        .label(copy::DISCONNECT)
-                        .disabled(busy || !can_quit)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_disconnect(cx);
-                        })),
-                ),
-        );
-
-        if let Some(prompt) = prompt {
-            body = body.child(self.prompt_panel(&prompt, cx));
-        } else if busy {
-            body = body.child(copyable_text("connecting", CONNECTING));
-        }
-
-        body
+        root = match screen {
+            Screen::Home => root.child(self.home(cx)),
+            Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
+            Screen::ChooseAccount => root.child(self.choose_account(cx)),
+            Screen::Login => root.child(self.login(cx)),
+            Screen::Anisette => root.child(self.anisette(cx)),
+            Screen::TwoFactor => root.child(self.two_factor(cx)),
+        };
+        root
     }
 }
 
-impl StatusPage {
-    fn prompt_panel(&self, prompt: &Prompt, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panel = div().flex().flex_col().gap_2().pt_2();
-        match prompt {
-            Prompt::ConnectAccount { current, accounts } => {
-                panel = panel.child(copyable_text("choose-apple-id", copy::CHOOSE_APPLE_ID));
-                if let Some(email) = current {
-                    let value = email.clone();
-                    panel = panel.child(
-                        Button::new("keep-account")
-                            .label(copy::keep_current_account(email))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick(value.clone(), window, cx);
-                            })),
-                    );
-                }
-                for (index, email) in accounts.iter().enumerate() {
-                    let value = email.clone();
-                    panel = panel.child(
-                        Button::new(("account", index))
-                            .label(copy::account_choice_label(email, current.as_deref()))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick(value.clone(), window, cx);
-                            })),
-                    );
-                }
-                panel = panel
-                    .child(copyable_text("new-email", copy::NEW_EMAIL))
-                    .child(Input::new(&self.text_input).id("apple-id-email"));
+impl CompactPage {
+    fn titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(BAR_HEIGHT))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(px(BAR_PAD_X))
+            .bg(rgb(CHROME))
+            .text_color(rgb(WHITE))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, _| {
+                    window.start_window_move();
+                }),
+            )
+            .child(
+                div()
+                    .id("menu")
+                    .w(px(BAR_BUTTON_WIDTH))
+                    .text_center()
+                    .text_size(px(BAR_ICON_SIZE))
+                    .child(copy::MENU)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_center()
+                    .text_size(px(BAR_TITLE_SIZE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(copy::TITLE),
+            )
+            .child(
+                div()
+                    .id("close")
+                    .w(px(BAR_BUTTON_WIDTH))
+                    .text_center()
+                    .text_size(px(BAR_ICON_SIZE))
+                    .child(copy::CLOSE)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, window, cx| {
+                            cx.stop_propagation();
+                            window.remove_window();
+                        }),
+                    ),
+            )
+    }
+
+    fn home(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.app.account_on();
+        let device = self.app.device_row_label();
+        let account = self.app.account_footer();
+        let entry = div()
+            .id("account-entry")
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(FOOTER_GAP))
+            .child(emoji(copy::ACCOUNT_ICON, SMALL_SIZE))
+            .child(div().flex_1().child(account))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.app.open_connect_wizard();
+                    cx.notify();
+                }),
+            );
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(
+                content()
+                    .child(self.toggle(on, cx))
+                    .child(device_row(device))
+                    .child(self.drop_area(on, cx)),
+            )
+            .child(footer_bar(Some(entry.into_any_element())))
+    }
+
+    fn toggle(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let knob = div()
+            .flex_none()
+            .size(px(KNOB))
+            .rounded_full()
+            .bg(rgb(if on { CHROME } else { OFF_GRAY }));
+        let label = spaced_label(
+            if on { copy::ON } else { copy::OFF },
+            if on { TEXT } else { OFF_GRAY },
+        );
+        let toggle = div()
+            .id("account-toggle")
+            .flex_none()
+            .h(px(TOGGLE_HEIGHT))
+            .rounded(px(TOGGLE_HEIGHT / 2.))
+            .border(px(TOGGLE_BORDER))
+            .border_color(rgb(PILL_BORDER))
+            .bg(rgb(PILL_BG))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if on {
+                        this.app.click_on();
+                    } else {
+                        this.app.open_connect_wizard();
+                    }
+                    cx.notify();
+                }),
+            );
+        if on {
+            toggle
+                .pl(px(TOGGLE_PAD_FAR))
+                .pr(px(TOGGLE_PAD_NEAR))
+                .child(label)
+                .child(knob)
+        } else {
+            toggle
+                .pl(px(TOGGLE_PAD_NEAR))
+                .pr(px(TOGGLE_PAD_FAR))
+                .child(knob)
+                .child(label)
+        }
+    }
+
+    fn drop_area(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let area = div()
+            .id("drop-area")
+            .flex_1()
+            .min_h(px(0.))
+            .rounded(px(DROP_RADIUS))
+            .border(px(DROP_BORDER_WIDTH))
+            .border_dashed()
+            .border_color(rgb(DROP_BORDER))
+            .bg(rgb(PILL_BG))
+            .p(px(DROP_PAD))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .text_color(rgb(MUTED))
+            .text_center();
+        if on {
+            copy::DROP_IPA
+                .lines()
+                .fold(area, |area, line| area.child(line))
+        } else {
+            area.child(copy::ACCOUNT_DISCONNECTED)
+                .child(copy::CLICK_TO_CONNECT)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.app.open_connect_wizard();
+                        cx.notify();
+                    }),
+                )
+        }
+    }
+
+    fn confirm(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.app.busy;
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(SHEET_GAP))
+            .px(px(SHEET_PAD_X))
+            .pt(px(SHEET_PAD_TOP))
+            .pb(px(SHEET_PAD_BOTTOM))
+            .child(page_title(copy::DISCONNECT_TITLE))
+            .child(hint(copy::DISCONNECT_HINT))
+            .child(
+                div()
+                    .mt_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(GAP))
+                    .child(btn(
+                        "disconnect",
+                        copy::DISCONNECT,
+                        Tone::Primary,
+                        !busy,
+                        cx.listener(|this, _, _, cx| this.start_disconnect(cx)),
+                    ))
+                    .child(btn(
+                        "cancel-disconnect",
+                        copy::CANCEL,
+                        Tone::Secondary,
+                        !busy,
+                        cx.listener(|this, _, _, cx| {
+                            this.app.cancel_disconnect();
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
+    fn choose_account(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut body = form_body();
+        if let Some(error) = self.app.error.clone() {
+            body = body.child(error_text(error));
+        }
+        for (index, email) in self.app.accounts.iter().enumerate() {
+            let value = email.clone();
+            body = body.child(
+                card(("account", index))
+                    .px(px(ACCOUNT_PAD_X))
+                    .py(px(ACCOUNT_PAD_Y))
+                    .child(copy::account_choice_label(
+                        email,
+                        self.app.current_account.as_deref(),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app.pick_account(value.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        form_shell(
+            "account-scroll",
+            copy::CHOOSE_APPLE_ID,
+            body.child(hint(copy::NEW_EMAIL))
+                .child(field_input(&self.new_email_input, "new-apple-id")),
+            back_primary_row(
+                "account-back",
+                copy::CONTINUE,
+                !self.app.busy,
+                cx,
+                |this, _, window, cx| {
+                    let email = this.new_email_input.read(cx).value().to_string();
+                    if this.app.continue_new_email(email) {
+                        this.email_input.update(cx, |input, cx| {
+                            input.set_value(this.app.login_email.clone(), window, cx);
+                        });
+                    }
+                    cx.notify();
+                },
+            ),
+        )
+    }
+
+    fn login(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.app.busy;
+        form_shell(
+            "login-scroll",
+            copy::CONNECT_TITLE,
+            form_body()
+                .child(hint(copy::APPLE_ID))
+                .child(field_input(&self.email_input, "apple-id-email"))
+                .child(hint(copy::PASSWORD))
+                .child(field_input(&self.password_input, "apple-id-password"))
+                .child(if busy {
+                    hint(copy::CONNECTING).into_any_element()
+                } else if let Some(error) = self.app.error.clone() {
+                    error_text(error).into_any_element()
+                } else {
+                    hint(copy::PASSWORD_SAVED).into_any_element()
+                }),
+            bottom_row(
+                btn(
+                    "login-back",
+                    copy::BACK,
+                    Tone::Secondary,
+                    !busy,
+                    cx.listener(|this, _, _, cx| {
+                        this.app.back_from_wizard();
+                        cx.notify();
+                    }),
+                ),
+                btn(
+                    "login-submit",
+                    if busy { copy::CONNECTING } else { copy::LOGIN },
+                    Tone::Primary,
+                    !busy,
+                    cx.listener(|this, _, window, cx| this.start_login(window, cx)),
+                ),
+            ),
+        )
+    }
+
+    fn anisette(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let suggestions = match &self.app.prompt {
+            Some(Prompt::Anisette { suggestions, .. }) => suggestions.clone(),
+            _ => muxdrome_core::suggested_anisette_urls()
+                .iter()
+                .map(|url| (*url).to_string())
+                .collect(),
+        };
+        let mut presets = div().flex().flex_col().gap(px(PRESET_GAP));
+        for (index, url) in suggestions.iter().enumerate() {
+            let value = url.clone();
+            let selected =
+                copy::anisette_host(url) == copy::anisette_host(&self.app.anisette_draft);
+            let mut preset = card(("anisette", index))
+                .px(px(PRESET_PAD_X))
+                .py(px(PRESET_PAD_Y))
+                .text_size(px(SMALL_SIZE))
+                .line_height(relative(PRESET_LINE_HEIGHT))
+                .child(copy::anisette_host(url));
+            if selected {
+                preset = preset
+                    .border_color(rgb(CHROME))
+                    .font_weight(FontWeight(650.));
             }
-            Prompt::ExistingAccount { current, accounts } => {
-                panel = panel.child(copyable_text("choose-existing-id", copy::CHOOSE_APPLE_ID));
-                for (index, email) in accounts.iter().enumerate() {
-                    let value = email.clone();
-                    panel = panel.child(
-                        Button::new(("existing", index))
-                            .label(copy::account_choice_label(email, current.as_deref()))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick(value.clone(), window, cx);
-                            })),
-                    );
-                }
-            }
-            Prompt::Anisette {
-                current,
-                suggestions,
-            } => {
-                panel = panel
-                    .child(copyable_text("anisette-title", copy::ANISETTE_TITLE))
-                    .child(copyable_text("anisette-hint", copy::ANISETTE_HINT));
-                if let Some(url) = current {
-                    let value = url.clone();
-                    panel = panel.child(
-                        Button::new("keep-anisette")
-                            .label(copy::keep_current_anisette(url))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick(value.clone(), window, cx);
-                            })),
-                    );
-                }
-                for (index, url) in suggestions.iter().enumerate() {
-                    let value = url.clone();
-                    panel = panel.child(
-                        Button::new(("anisette", index))
-                            .label(url.clone())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick(value.clone(), window, cx);
-                            })),
-                    );
-                }
-                panel = panel.child(Input::new(&self.text_input).id("anisette-url"));
-            }
-            Prompt::Password { email, retry } => {
-                panel = panel
-                    .child(copyable_text("password-title", copy::password_title(email)))
-                    .child(copyable_text("password-hint", copy::PASSWORD_HINT));
-                if *retry {
-                    panel = panel.child(
-                        Alert::error(
-                            "password-retry",
-                            copyable_text("password-retry-text", copy::PASSWORD_RETRY),
-                        )
-                        .banner(),
-                    );
-                }
-                panel = panel.child(
-                    Input::new(&self.password_input)
-                        .id("apple-id-password")
-                        .mask_toggle(),
-                );
-            }
-            Prompt::TwoFactor { params } => {
-                panel = panel
-                    .child(copyable_text("2fa-title", copy::TWO_FACTOR_TITLE))
-                    .child(copyable_text("2fa-wait", params.wait.clone()));
-                if let Some(error) = &params.error {
-                    panel = panel.child(
-                        Alert::error("2fa-error", copyable_text("2fa-error-text", error.clone()))
-                            .banner(),
-                    );
-                }
-                panel = panel.child(Input::new(&self.text_input).id("two-factor-code"));
-                let mut actions = div().flex().flex_row().gap_2().child(
-                    Button::new("2fa-submit")
-                        .primary()
-                        .label(copy::SUBMIT_CODE)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let code = this.text_input.read(cx).value().to_string();
-                            this.submit_two_factor(
-                                TwoFactorCallbackResponse::SubmitCode(code),
-                                window,
-                                cx,
-                            );
-                        })),
-                );
-                if params.can_resend {
-                    actions =
-                        actions.child(Button::new("2fa-resend").label(copy::RESEND).on_click(
-                            cx.listener(|this, _, window, cx| {
+            presets = presets.child(preset.on_click(cx.listener(move |this, _, window, cx| {
+                this.app.fill_anisette(value.clone());
+                this.anisette_input
+                    .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                cx.notify();
+            })));
+        }
+        let body = form_body()
+            .child(if let Some(error) = self.app.error.clone() {
+                error_text(error).into_any_element()
+            } else {
+                hint(copy::ANISETTE_HINT).into_any_element()
+            })
+            .child(hint(copy::URL))
+            .child(field_input(&self.anisette_input, "anisette-url"))
+            .child(hint(copy::SUGGESTED))
+            .child(presets);
+        form_shell(
+            "anisette-scroll",
+            copy::ANISETTE_TITLE,
+            body,
+            bottom_row(
+                btn(
+                    "anisette-back",
+                    copy::BACK,
+                    Tone::Secondary,
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        this.app.cancel_connect();
+                        cx.notify();
+                    }),
+                ),
+                btn(
+                    "anisette-continue",
+                    copy::CONTINUE,
+                    Tone::Primary,
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        let url = this.anisette_input.read(cx).value().to_string();
+                        this.app.anisette_draft = url;
+                        this.app.submit_anisette();
+                        cx.notify();
+                    }),
+                ),
+            ),
+        )
+    }
+
+    fn submit_two_factor(&mut self, response: TwoFactorCallbackResponse, cx: &mut Context<Self>) {
+        self.app.submit_two_factor(response);
+        cx.notify();
+    }
+
+    fn two_factor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let params = match &self.app.prompt {
+            Some(Prompt::TwoFactor { params }) => Some(params.clone()),
+            _ => None,
+        };
+        let mut body = form_body()
+            .child(hint(self.app.two_factor_wait_text()))
+            .child(hint(copy::CODE))
+            .child(field_input(&self.code_input, "two-factor-code"));
+        if let Some(error) = self.app.error.clone() {
+            body = body.child(error_text(error));
+        }
+        if self.app.show_need_another_way() {
+            body = body.child(
+                div()
+                    .id("need-another-way")
+                    .cursor_pointer()
+                    .text_size(px(LINK_SIZE))
+                    .text_color(rgb(LINK))
+                    .child(copy::NEED_ANOTHER_WAY)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.app.open_two_factor_methods();
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        if self.app.two_factor_methods {
+            body = body.child(hint(copy::SEND_ANOTHER_WAY));
+            if let Some(params) = params.as_ref() {
+                if params.can_send_devices {
+                    body = body.child(
+                        method_card("2fa-devices", copy::SEND_TO_DEVICES).on_click(cx.listener(
+                            |this, _, _, cx| {
                                 this.submit_two_factor(
-                                    TwoFactorCallbackResponse::ResendCode,
-                                    window,
+                                    TwoFactorCallbackResponse::SendToDevices,
+                                    cx,
+                                );
+                            },
+                        )),
+                    );
+                }
+                for (id, number) in &params.numbers {
+                    let sms_id = *id;
+                    body = body.child(
+                        method_card(("sms", *id as usize), copy::sms_label(number)).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.submit_two_factor(
+                                    TwoFactorCallbackResponse::SendSms(sms_id),
                                     cx,
                                 );
                             }),
-                        ));
-                }
-                if params.can_send_devices {
-                    actions = actions.child(
-                        Button::new("2fa-devices")
-                            .label(copy::SEND_TO_DEVICES)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit_two_factor(
-                                    TwoFactorCallbackResponse::SendToDevices,
-                                    window,
-                                    cx,
-                                );
-                            })),
+                        ),
                     );
                 }
-                actions = actions.child(Button::new("2fa-abort").label(copy::CANCEL).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.submit_two_factor(TwoFactorCallbackResponse::Abort, window, cx);
-                    }),
-                ));
-                panel = panel.child(actions);
-                for (id, number) in &params.numbers {
-                    let sms_id = *id;
-                    panel = panel.child(
-                        Button::new(("sms", *id as usize))
-                            .label(copy::sms_label(number))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.submit_two_factor(
-                                    TwoFactorCallbackResponse::SendSms(sms_id),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    );
-                }
-                return panel;
-            }
-            Prompt::Text { prompt } => {
-                panel = panel
-                    .child(copyable_text("generic-prompt-text", prompt.clone()))
-                    .child(Input::new(&self.text_input).id("generic-prompt"));
             }
         }
-
-        panel.child(
+        form_shell(
+            "two-factor-scroll",
+            copy::TWO_FACTOR_TITLE,
+            body,
             div()
                 .flex()
                 .flex_row()
-                .gap_2()
+                .gap(px(ROW_BUTTON_GAP))
+                .text_size(px(ROW_BUTTON_SIZE))
                 .child(
-                    Button::new("prompt-continue")
-                        .primary()
-                        .label(copy::CONTINUE)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.submit_text(window, cx);
-                        })),
+                    btn(
+                        "2fa-submit",
+                        copy::SUBMIT,
+                        Tone::Primary,
+                        true,
+                        cx.listener(|this, _, window, cx| {
+                            let code = this.code_input.read(cx).value().to_string();
+                            this.code_input
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            this.submit_two_factor(TwoFactorCallbackResponse::SubmitCode(code), cx);
+                        }),
+                    )
+                    .flex_1(),
                 )
                 .child(
-                    Button::new("prompt-cancel")
-                        .label(copy::CANCEL)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_prompt(window, cx);
-                        })),
+                    btn(
+                        "2fa-resend",
+                        copy::RESEND,
+                        Tone::Secondary,
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.submit_two_factor(TwoFactorCallbackResponse::ResendCode, cx);
+                        }),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    btn(
+                        "2fa-cancel",
+                        copy::CANCEL,
+                        Tone::Secondary,
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.submit_two_factor(TwoFactorCallbackResponse::Abort, cx);
+                        }),
+                    )
+                    .flex_1(),
                 ),
         )
     }
+}
+
+fn content() -> Div {
+    div()
+        .flex_1()
+        .min_h(px(0.))
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .overflow_hidden()
+        .px(px(CONTENT_PAD_X))
+        .py(px(CONTENT_PAD_Y))
+}
+
+fn footer_bar(account: Option<AnyElement>) -> Div {
+    div()
+        .h(px(FOOTER_HEIGHT))
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .px(px(FOOTER_PAD_X))
+        .gap(px(FOOTER_GAP))
+        .border_t_1()
+        .border_color(rgb(FOOTER_LINE))
+        .bg(rgb(FOOTER_BG))
+        .text_size(px(SMALL_SIZE))
+        .text_color(rgb(MUTED))
+        .child(account.unwrap_or_else(|| div().flex_1().into_any_element()))
+        .child(copy::VERSION)
+}
+
+fn spaced_label(text: &'static str, color: u32) -> Div {
+    text.chars().fold(
+        div()
+            .flex()
+            .flex_row()
+            .text_size(px(TOGGLE_LABEL_SIZE))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(color)),
+        |row, ch| row.child(SharedString::from(ch.to_string())),
+    )
+    .gap(px(TOGGLE_LETTER_SPACING))
+}
+
+// gpui draws Apple Color Emoji larger and wider than WebKit at the same font size.
+const EMOJI_SCALE: f32 = 0.79;
+const EMOJI_ADVANCE: f32 = 1.05;
+
+fn emoji(glyph: &'static str, font_size: f32) -> Div {
+    div()
+        .flex_none()
+        .w(px(font_size * EMOJI_ADVANCE))
+        .flex()
+        .justify_center()
+        .text_size(px(font_size * EMOJI_SCALE))
+        .child(glyph)
+}
+
+fn field_input(state: &Entity<InputState>, id: &'static str) -> Input {
+    Input::new(state)
+        .id(id)
+        .focus_bordered(false)
+        .h(px(CONTROL_HEIGHT))
+        .px(px(FIELD_PAD_X))
+        .rounded(px(CONTROL_RADIUS))
+        .border_color(rgb(LINE))
+        .bg(rgb(CARD))
+        .text_size(px(FONT_SIZE))
+}
+
+fn form_body() -> Div {
+    div().w_full().flex().flex_col().flex_none().gap(px(GAP))
+}
+
+fn form_shell(
+    scroll_id: &'static str,
+    title: &'static str,
+    body: impl IntoElement,
+    actions: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h(px(0.))
+        .flex()
+        .flex_col()
+        .child(
+            content()
+                .child(page_title(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .w_full()
+                        .overflow_hidden()
+                        .child(
+                            form_body()
+                                .id(scroll_id)
+                                .size_full()
+                                .overflow_y_scroll()
+                                .child(body),
+                        ),
+                )
+                .child(div().flex_none().child(actions)),
+        )
+        .child(footer_bar(None))
+}
+
+fn page_title(text: &'static str) -> impl IntoElement {
+    div()
+        .flex_none()
+        .text_size(px(TITLE_SIZE))
+        .font_weight(FontWeight::BOLD)
+        .child(text)
+}
+
+fn hint(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(SMALL_SIZE))
+        .text_color(rgb(MUTED))
+        .child(text.into())
+}
+
+fn error_text(message: String) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(ERROR_SIZE))
+        .text_color(rgb(DANGER))
+        .child(message)
+}
+
+fn device_row(label: &'static str) -> impl IntoElement {
+    div()
+        .flex_none()
+        .h(px(CONTROL_HEIGHT))
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(CARD))
+        .flex()
+        .flex_row()
+        .items_center()
+        .px(px(SELECT_PAD_X))
+        .gap(px(SELECT_GAP))
+        .child(emoji(copy::DEVICE_ICON, FONT_SIZE))
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label),
+        )
+        .child(copy::CHEVRON)
+}
+
+fn card(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .rounded(px(CONTROL_RADIUS))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(CARD))
+}
+
+fn method_card(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    card(id)
+        .px(px(PRESET_PAD_X))
+        .py(px(METHOD_PAD_Y))
+        .text_size(px(SMALL_SIZE))
+        .child(label.into())
+}
+
+#[derive(Clone, Copy)]
+enum Tone {
+    Primary,
+    Secondary,
+}
+
+fn btn(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: Tone,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .h(px(CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(CONTROL_RADIUS))
+        .font_weight(FontWeight(650.))
+        .child(label.into());
+    let base = match tone {
+        Tone::Primary => base.bg(rgb(CHROME)).text_color(rgb(WHITE)),
+        Tone::Secondary => base
+            .bg(rgb(CARD))
+            .text_color(rgb(TEXT))
+            .border_1()
+            .border_color(rgb(LINE)),
+    };
+    if enabled {
+        base.cursor_pointer().on_click(on_click)
+    } else {
+        base.opacity(DISABLED_OPACITY)
+    }
+}
+
+fn bottom_row(back: Stateful<Div>, primary: Stateful<Div>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .gap(px(GAP))
+        .child(back.flex_none().w(px(BACK_BUTTON_WIDTH)))
+        .child(primary.flex_1())
+}
+
+fn back_primary_row(
+    back_id: &'static str,
+    primary: &'static str,
+    enabled: bool,
+    cx: &mut Context<CompactPage>,
+    on_primary: impl Fn(&mut CompactPage, &ClickEvent, &mut Window, &mut Context<CompactPage>)
+        + 'static,
+) -> impl IntoElement {
+    bottom_row(
+        btn(
+            back_id,
+            copy::BACK,
+            Tone::Secondary,
+            enabled,
+            cx.listener(|this, _, _, cx| {
+                this.app.back_from_wizard();
+                cx.notify();
+            }),
+        ),
+        btn(
+            "wizard-primary",
+            primary,
+            Tone::Primary,
+            enabled,
+            cx.listener(on_primary),
+        ),
+    )
 }

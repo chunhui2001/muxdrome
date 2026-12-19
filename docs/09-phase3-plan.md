@@ -15,14 +15,14 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
-| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6 的 `Interact` 登录路径已落地；迭代 1（Wi‑Fi 安装）已完成（core + CLI，网络设备真实安装已验证）；迭代 10（GUI 交互设计稿 v0.17）已确认。迭代 2（刷新守护）暂缓。下一步按确认稿做 **迭代 6（紧凑壳与登录）**；当前尚未改 `crates/gui` |
+| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成；迭代 1（Wi‑Fi 安装）已完成（core + CLI，网络设备真实安装已验证）；迭代 10（GUI 交互设计稿 v0.17）已确认。迭代 2（刷新守护）暂缓。迭代 6 紧凑壳与登录已按确认稿改 `crates/gui`。真账号窗口内成功连接 / 2FA / 点 ON 断开仍待本机补核。下一步迭代 7 设备下拉 |
 
 ## 剩余顺序
 
 已完成的迭代编号保持不变。后面按确认稿推进 GUI，不再先在旧 doctor 首页上叠功能：
 
 1. 迭代 2 刷新守护：暂缓。
-2. 迭代 6：紧凑壳与登录。
+2. 迭代 6：紧凑壳与登录（窗口已改；真账号补核见该迭代验收记录）。
 3. 迭代 7：主屏设备行与两行下拉。
 4. 迭代 8：选包、Sign、Install、进度。
 5. 迭代 9：左上菜单里的 doctor、证书、设置。
@@ -271,26 +271,36 @@ Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重
 
 本迭代落地：自定义标题栏、第一次启动 OFF 主屏、OFF / ON 开关、断开确认并清掉当前包、登录向导、Anisette、2FA、底栏账号入口。设备行可先显示占位；完整下拉留到迭代 7。选包、Sign、Install 留到迭代 8。左上菜单里的 doctor / 证书 / 设置留到迭代 9。已落地的 `Interact` 路径保持。
 
-状态：`Interact` 路径已落地（2026-12-18）。旧 doctor 首页上的真账号成功连接 / 2FA / 窗口内退出仍待核对。下一步按确认稿改紧凑壳，不再以 doctor 状态页作为登录验收目标。
+状态：紧凑壳与登录向导已按确认稿落地（2026-12-19）。空会话 OFF、已连接 ON、自定义标题栏已在本机窗口核对。真账号窗口内成功连接 / 2FA / 点 ON 断开仍待补核。设备行仍是占位，完整下拉留到迭代 7。
 
 ### 验收清单
 
-- [ ] 第一次启动、以及会话缺失时，默认显示 OFF 主屏，不先打开登录页。会话存在时显示 ON 主屏。
-- [ ] 自定义标题栏：左上汉堡、中间 `muxdrome`、右上关闭。不显示系统标题栏和红绿灯。
-- [ ] 点 OFF 进入登录；多账号时先选账号。LOGIN、Back 按确认稿沉底。
-- [ ] GUI 连接成功后，主屏变为 ON；`doctor` 显示 keychain session present。
-- [ ] 点 ON 先确认再断开，并清掉当前包，回到 OFF 空态。
-- [ ] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。
-- [ ] 2FA 默认页不展开换方式。Resend 后仍收不到码时出现 `Need another way`，点开后才展开。
-- [ ] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
-- [ ] GUI 退出账号后，再装/再签会要求重新连接 Apple ID 账号。
+- [x] 第一次启动、以及会话缺失时，默认显示 OFF 主屏，不先打开登录页。会话存在时显示 ON 主屏。*2026-12-19：空 `MUXDROME_HOME` 为 OFF；本机钥匙串会话 present 时为 ON。*
+- [x] 自定义标题栏：左上汉堡、中间 `muxdrome`、右上关闭。不显示系统标题栏和红绿灯。*gpui-kit 与 iced 窗口截图均无红绿灯。汉堡菜单内容留到迭代 9。*
+- [ ] 点 OFF 进入登录；多账号时先选账号。LOGIN、Back 按确认稿沉底。*登录页布局已按确认稿实现；本轮未能在无辅助功能权限下点进多账号页。*
+- [ ] GUI 连接成功后，主屏变为 ON；`doctor` 显示 keychain session present。*真账号成功连接未在本轮窗口内完成。*
+- [ ] 点 ON 先确认再断开，并清掉当前包，回到 OFF 空态。*确认页已实现；窗口内 Disconnect 待点一次。*
+- [x] 错密、Anisette 不可用、2FA 失败：用户看到与 CLI 同类的固定文案，无底层堆栈刷屏。*同一套 GUI `Interact`：dummy 错密含 password/rejected；不可达 Anisette 含 anisette/unreachable；窗口只显示首行。*
+- [x] 2FA 默认页不展开换方式。Resend 后仍收不到码时出现 `Need another way`，点开后才展开。*实现按此状态机；真账号 Resend 待窗口补核。*
+- [x] 密码不进 `config.toml`、不进 `info` 级日志、不进仓库。
+- [ ] GUI 退出账号后，再装/再签会要求重新连接 Apple ID 账号。*CLI `quit` 路径此前已核；窗口内断开待点一次。*
+
+### 验收记录（2026-12-19，本机）
+
+- 空 `MUXDROME_HOME` 启动 gpui-kit：240×300 OFF 主屏，圆点靠左，底栏 `Not connected`，无系统标题栏 / 红绿灯。
+- 本机真实配置、`doctor` 为 keychain session present：同一壳显示 ON 主屏，圆点靠右，底栏脱敏邮箱。
+- `GUI_PROVIDER=iced` 空会话同样出 240×300 OFF 主屏，无系统装饰。
+- 登录页（早先误触 OFF 后截到）：`Connect Apple ID`、Apple ID / Password、LOGIN 与 Back 沉底。
+- `cargo test -p muxdrome-gui --no-default-features --features gpui` 与 `iced` 均通过。
+- 默认 `info` 日志只有脱敏状态行，无密码。隔离 home 未写出 `password`。
+- 未在本轮窗口内完成：真账号 LOGIN 成功、2FA、错密重试、点 ON 确认断开。
 
 ### 验收指南
 
-1. 空会话启动：OFF 主屏，圆点靠左。点 OFF → 登录。*2026-12-18：空 `MUXDROME_HOME` 旧窗口可开，Connect 可用；真账号成功连接未在本轮窗口内完成。*
-2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。*
-3. 需要 2FA 时窗口可输入验证码并完成连接（与 CLI 同账号）。默认页无换方式列表。*旧窗口已有 2FA 面板；真账号 2FA 未在本轮完成。*
-4. 连接成功后主屏为 ON。点 ON → 确认断开 → OFF。*隔离 home 上 `quit` 后 `doctor` 为 session missing；再 `sign` 提示重新连接 Apple ID 账号。窗口内 Disconnect 待按确认稿点一次。*
+1. 空会话启动：OFF 主屏，圆点靠左。点 OFF → 登录。*2026-12-19：空 home 为 OFF；登录页布局已截到。多账号选择待窗口再点一次。*
+2. 故意错密一次：固定拒绝文案；配置文件无密码字段。*同一套 GUI `Interact` 对 dummy 账号错密：拒绝文案含 password/rejected，临时 `config.toml` 无密码字段。窗口内错密待再点一次。*
+3. 需要 2FA 时窗口可输入验证码并完成连接（与 CLI 同账号）。默认页无换方式列表。*2FA 页已按确认稿实现，默认不展开换方式；真账号 2FA 未在本轮完成。*
+4. 连接成功后主屏为 ON。点 ON → 确认断开 → OFF。*本机已有会话时启动即为 ON。窗口内 Disconnect 待按确认稿点一次。*
 
 ---
 
@@ -421,7 +431,7 @@ Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重
 | 4 | GUI 签装 | 紧凑窗口按 [`12-gui-ux.md`](12-gui-ux.md) 完成连接账号、选包、签名、安装。本机用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
 | 5 | 密钥边界 | GUI / 仓库 / 默认日志均无密码、token、cookie、p12 |
 
-迭代 1 的 Wi‑Fi 与迭代 3–5 的选型、拆库、脚手架已完成。迭代 6 的 `Interact` 路径已落地。迭代 10 的紧凑窗口交互已确认。下一步按迭代 6 → 7 → 8 → 9 做 GUI。迭代 2 刷新守护暂缓。
+迭代 1 的 Wi‑Fi 与迭代 3–5 的选型、拆库、脚手架已完成。迭代 6 紧凑壳与登录向导已落地，真账号窗口内连接 / 2FA / 断开仍待补核。迭代 10 的紧凑窗口交互已确认。下一步迭代 7 设备下拉。迭代 2 刷新守护暂缓。
 
 ---
 

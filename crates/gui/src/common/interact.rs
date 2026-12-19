@@ -14,6 +14,7 @@ use muxdrome_core::{
 };
 
 use super::account::{CANCELLED, TWO_FACTOR_BAD, TWO_FACTOR_UNKNOWN};
+use super::copy;
 
 /// One blocking question the window must answer.
 #[derive(Clone)]
@@ -23,7 +24,9 @@ pub enum Prompt {
         accounts: Vec<String>,
     },
     ExistingAccount {
+        #[allow(dead_code)]
         current: Option<String>,
+        #[allow(dead_code)]
         accounts: Vec<String>,
     },
     Anisette {
@@ -169,9 +172,9 @@ impl GuiBridge {
 
     fn two_factor_view(params: &TwoFactorCallbackParams) -> TwoFactorView {
         let error = if params.last_error.is_some() {
-            Some(TWO_FACTOR_BAD.into())
+            Some(copy::TWO_FACTOR_BAD.into())
         } else if params.unknown {
-            Some(TWO_FACTOR_UNKNOWN.into())
+            Some(copy::TWO_FACTOR_UNKNOWN.into())
         } else {
             None
         };

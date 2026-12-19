@@ -1,7 +1,7 @@
 # GUI 设计与用户体验
 
 日期：2026-12-19  
-状态：设计稿 v0.17，已确认。窗口改版按本文；本轮仍只改文档和对照图。  
+状态：设计稿 v0.17，已确认。迭代 6 已按本文改紧凑壳与登录；设备下拉、签装、左上菜单分别在迭代 7–9。  
 范围：正式 GUI 的窗口、信息架构和点击路径。不改 CLI。  
 选型仍以 [10-gui-tech-choice.md](10-gui-tech-choice.md) 为准：默认 **gpui-kit**，构建可选 iced。业务仍只走 `muxdrome-core`。
 
@@ -101,8 +101,13 @@ open docs/assets/gui-ux/mockups.html
 - Anisette、Anisette 不可用、2FA 换方式：**240×400**。
 - 证书、设置：**360×420**。
 - 关闭系统标题栏，改用自定义标题栏：左侧汉堡，中间 `muxdrome`，右侧关闭。不显示 macOS 红绿灯。
+- 窗口四角圆角半径是 `crates/gui/src/common/style.rs` 里的 `WINDOW_RADIUS`，当前为 10，与设计稿 `.win` 一致。改这个数即可同时作用于 gpui 与 iced。macOS 系统标题栏窗口的圆角由系统决定，所以两套壳都用无边框透明窗口，再按该半径裁切内容。
 - 自定义标题栏可拖动窗口。点 `×`、`Cmd+W` 或 `Cmd+Q` 关闭窗口并退出进程。
 - 汉堡和 doctor 菜单画在窗口内部。设备下拉用覆盖层，可以超出窗口高度显示。窗口高度保持不变。有超长项时窗口宽度跟着加宽。收起下拉后宽度回到 240。预览、进度和结果页保持 240 宽。
+- 页内内容超出限定高度时，内容区可以上下滑动，不显示纵向滚动条。底部操作按钮和版本号留在窗口底部。
+- 输入框获得焦点时，不画外边框阴影。
+- 两套壳共用 `crates/gui/src/common/style.rs` 里的颜色、字号和尺寸。数值来自 [assets/gui-ux/mockups.html](assets/gui-ux/mockups.html)：正文 13px、行高 1.35；标题栏高 28、菜单与关闭 14px、标题 12px / 600；开关高 42、边框 1.5px、标签 22px / 700 / 字距 1px；设备行高 32、圆角 8、间距 6；投放区边框 1.5px 虚线、圆角 10；底栏高 26、字号 11。断开确认页是盖住主屏的底栏面板，左右边距 10，按钮沉底。
+- 字体使用系统 SF。iced 在启动时从 `/System/Library/Fonts/SFNS.ttf` 生成静态实例，缓存在 `~/Library/Caches/muxdrome/fonts/`。
 - 界面文案先用英文。CLI 固定错误保留原意；其中的 `run muxdrome …` 换成窗口里的下一步。本文用中文说明操作。
 
 ## 第一次启动
@@ -334,11 +339,10 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 | 迭代 9 左上菜单 | doctor 摘要、Certificates、Settings。证书和设置窗口 360×420；设置页 Anisette 备选项一键填入 |
 | 迭代 10 设计 | 本稿已确认。实现验收并入迭代 6–9 |
 
-窗口实现按本文，顺序见 [`09-phase3-plan.md`](09-phase3-plan.md)。刷新守护暂缓，不挡 GUI。当前仓库窗口仍是 doctor 摘要页，改版尚未开工。
+窗口实现按本文，顺序见 [`09-phase3-plan.md`](09-phase3-plan.md)。刷新守护暂缓，不挡 GUI。迭代 6 起窗口改为紧凑壳：自定义标题栏、OFF / ON、登录 / Anisette / 2FA。设备行仍是占位。
 
 ## 本轮明确不做
 
-- 不改 `crates/gui` 窗口代码
 - 不把 Register / Forgot password 做进登录页
 - 不放 Remember password、Start automatically
 - 不用 ON 表示安装结果或设备在线

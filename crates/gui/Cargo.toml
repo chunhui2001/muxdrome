@@ -3,7 +3,7 @@ name = "muxdrome-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GUI shells for muxdrome (gpui-kit or iced; status, connect, quit)"
+description = "GUI shells for muxdrome (gpui-kit or iced; compact window, connect, quit)"
 rust-version = "1.100"
 
 [[bin]]
@@ -15,13 +15,26 @@ default = ["gpui"]
 # gpui-kit on official gpui 0.3. Needs full Xcode + Metal Toolchain.
 gpui = ["dep:gpui-kit"]
 # iced 0.14. Command Line Tools are enough on macOS.
-iced = ["dep:iced"]
+iced = ["dep:iced", "dep:allsorts"]
 
 [dependencies]
+allsorts = { version = "0.17", optional = true, default-features = false, features = ["flate2_rust"] }
 anyhow.workspace = true
 env_logger.workspace = true
 gpui-kit = { workspace = true, optional = true }
-iced = { workspace = true, optional = true }
+iced = { workspace = true, optional = true, features = ["canvas"] }
 log.workspace = true
 muxdrome-core = { path = "../core" }
+raw-window-handle = "0.6"
 tokio = { workspace = true, features = ["sync", "rt"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSColor",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+    "objc2-quartz-core",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer"] }

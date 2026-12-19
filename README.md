@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 迭代 1–8 已完成；迭代 7 已在 USB 真机上核对签装与冷启动。**完成线未完成**（总场景待单独重跑；仓库无密钥已核对）。细节见 [docs/07-phase1-plan.md](docs/07-phase1-plan.md)。Phase 3 迭代 4：GUI 可连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)。真账号成功连接与 2FA 仍待本机窗口补核。
+> 状态：Phase 1 已完成。Phase 3 迭代 6：GUI 已改为紧凑窗口，可走连接 / 退出 Apple ID 账号（默认 gpui-kit，构建可选 iced），见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)。真账号成功连接、2FA 与窗口内断开仍待本机补核。
 
 ## 文档索引
 
@@ -18,7 +18,7 @@
 | [docs/06-unsigned-ipa-pipeline.md](docs/06-unsigned-ipa-pipeline.md) | 与未签名 IPA 流水线的衔接 |
 | [docs/07-phase1-plan.md](docs/07-phase1-plan.md) | Phase 1 小步迭代与验收 |
 | [docs/08-phase2-plan.md](docs/08-phase2-plan.md) | Phase 2 小步迭代与验收（覆盖 / `--udid` / 进度 / refresh / 脱敏日志） |
-| [docs/09-phase3-plan.md](docs/09-phase3-plan.md) | Phase 3 小步迭代与验收（Wi‑Fi 已完成；下一步紧凑窗口 GUI；刷新守护暂缓） |
+| [docs/09-phase3-plan.md](docs/09-phase3-plan.md) | Phase 3 小步迭代与验收（Wi‑Fi 与迭代 6 紧凑壳已落地；下一步设备下拉；刷新守护暂缓） |
 | [docs/10-gui-tech-choice.md](docs/10-gui-tech-choice.md) | GUI 选型结论（gpui-kit；候选含 egui / iced / Tauri / gpui） |
 | [docs/11-gpui-build-env.md](docs/11-gpui-build-env.md) | GPUI 在 macOS 上的构建环境依赖与安装指导 |
 | [docs/12-gui-ux.md](docs/12-gui-ux.md) | GUI 窗口、交互与设计稿（v0.17 已确认） |
@@ -86,9 +86,9 @@ make run-release-gui GUI_PROVIDER=iced
 make package-gui GUI_PROVIDER=iced
 ```
 
-关闭 GUI 窗口后进程退出。当前窗口仍是 doctor 摘要页，可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+关闭 GUI 窗口后进程退出。当前窗口是紧凑壳：自定义标题栏，会话缺失时 OFF 主屏，会话存在时 ON 主屏。点 OFF 进入登录（多账号先选账号；Apple ID / 掩码密码、Anisette URL、2FA）。点 ON 先确认再断开当前账号（对齐 `quit` 单账号）。密码只进钥匙串。设备下拉、Sign / Install、左上 doctor 菜单分别在迭代 7–9。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
 
-下一版窗口按已确认的 [docs/12-gui-ux.md](docs/12-gui-ux.md) v0.17 改，顺序见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)：先做迭代 6 紧凑壳与登录，再做设备下拉、签装和左上菜单。刷新守护暂缓。第一次启动默认 OFF 主屏；空态主屏 240×300；自定义标题栏左上汉堡、右上关闭；OFF / ON 只连接 / 断开账号，点 ON 先确认并清掉当前包；LOGIN 沉底；恰好一台设备时自动选定；多设备未选时仍可 Sign，Install 必须先选定一台；Sign 带上当前设备 UDID；不能直接装到当前设备时显示 Sign，否则显示 Install；签名显示阶段文案和进行中动画，安装进度用百分比；进行中禁用开关、下拉和换包；Cancel 中止任务并回到当前包预览；钥匙串密码被拒时先提示再登录。Anisette 页可点备选地址一键填入。当前仍不改窗口代码。
+窗口交互以已确认的 [docs/12-gui-ux.md](docs/12-gui-ux.md) v0.17 为准，顺序见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)。刷新守护暂缓。
 
 ### 本机连接设备 vs 团队已登记设备
 
