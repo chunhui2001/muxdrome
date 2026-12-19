@@ -34,12 +34,12 @@
 
 ## Phase 3 — 体验
 
-迭代拆分、每步验收清单和验收指南见 [09-phase3-plan.md](09-phase3-plan.md)。顺序：先 **GUI 选型**，再拆共享库与 GUI，然后 Wi‑Fi，最后可选刷新守护。
+迭代拆分、每步验收清单和验收指南见 [09-phase3-plan.md](09-phase3-plan.md)。顺序：优先做 **Wi‑Fi 安装** 与 **后台 / 定时刷新守护**，再推进 **GUI**（选型、拆库、脚手架与登录代码已落地）。
 
-- [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [10-gui-tech-choice.md](10-gui-tech-choice.md)
-- [ ] 简单 GUI（默认 gpui-kit，构建可选 iced），复用同一库
 - [ ] Wi‑Fi 安装（依赖配对与网络条件）
 - [ ] 后台 / 定时刷新守护（可选 launchd）
+- [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [10-gui-tech-choice.md](10-gui-tech-choice.md)
+- [ ] 简单 GUI（默认 gpui-kit，构建可选 iced），复用同一库
 
 ## Phase 4 — 高级（按需）
 

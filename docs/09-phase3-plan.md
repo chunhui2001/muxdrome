@@ -1,6 +1,6 @@
-# Phase 3 开发计划 — 体验（选型 → GUI → Wi‑Fi → 刷新守护）
+# Phase 3 开发计划 — 体验（选型 / 拆库 → Wi‑Fi → 刷新守护 → GUI）
 
-总验收（来自 [05-roadmap.md](05-roadmap.md)）：在 macOS 上用 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」；同一套核心库驱动；随后支持 **Wi‑Fi 安装**（在已配对前提下）；最后可选 **定时刷新守护**（launchd），到期前重签重装。
+总验收（来自 [05-roadmap.md](05-roadmap.md)）：在已完成 GUI 选型、拆库与基础脚手架的基础上，优先支持 **Wi‑Fi 安装**（在已配对前提下）与可选 **定时刷新守护**（launchd，到期前重签重装）；随后在 macOS 上用 **GUI** 完成与 CLI 等价的「连接 Apple ID 账号 → 选包 → 签/装」，同一套核心库驱动。
 
 路径约定：
 
@@ -14,9 +14,8 @@
 
 | 条件 | 说明 |
 |------|------|
-| Phase 1 完成线 | GUI 主流程验收需要真机签+装；未完成前可先做迭代 1–5（选型、拆库、脚手架、连接 Apple ID 账号、设备列表） |
-| Phase 2 | **不阻塞** GUI 骨架与 USB 签装。`--udid` / 安装进度若已有，GUI 直接复用；没有则 GUI 沿用 Phase 1 规则（恰好一台 USB）。迭代拆分见 [08-phase2-plan.md](08-phase2-plan.md) |
-| `refresh` 命令 | **阻塞**迭代 9（守护）的「真重签」勾选。若 Phase 2 的 `refresh` 尚未落地，迭代 9 只验收 launchd 安装/卸载与空跑心跳，真正重签留待 `refresh` 可用后再补勾 |
+| Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
+| 优先级顺序 | 迭代 1–4（选型、拆库、脚手架、GUI 登录代码）已完成或落地；接下来优先做 **迭代 5（Wi‑Fi 安装）** 与 **迭代 6（刷新守护）**，再继续 **迭代 7–9（GUI 设备列表 / 签装 / 证书与设置）** |
 
 ## 本阶段不做
 
@@ -180,9 +179,57 @@ GUI 内完成与 CLI 等价的连接 Apple ID 账号路径：选账号 / 新邮�
 
 ---
 
-## 迭代 5 — 设备列表（GUI）
+## 迭代 5 — Wi‑Fi 安装
 
-GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd 设备号。提供手动刷新。多 USB 时明确提示「安装需要恰好一台 USB」（与 Phase 1 规则一致；若 Phase 2 已有 `--udid`，本迭代可只展示，选择留到迭代 6）。
+在 **已配对且 usbmuxd 仍能看见该设备（connection = network）** 的前提下，允许安装与刷新目标为网络设备（core + CLI 先落地，后续 GUI 迭代 8 直接复用同一开关）。
+
+须写清限制（文档 + UI 提示）：
+
+- 首次仍通常要 USB 信任 / 配对；无线显示关闭后设备可能消失。
+- 多设备时的选择规则（沿用 Phase 2 `--udid`，或「恰好一台可用安装目标」）。
+
+### 验收清单
+
+- [ ] 文档说明 Wi‑Fi 安装前置条件与失败文案。
+- [ ] CLI：在仅网络可见的一台已配对设备上，`install` / `refresh` 能装上（或明确的跳过/失败文案，若系统拒绝）。
+- [ ] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。
+- [ ] GUI（迭代 8 补勾）：可选网络设备作为安装目标，行为与 CLI 一致。
+
+### 验收指南
+
+1. USB 安装并信任一次 → 打开无线显示 → 拔掉线 → `devices` 见 network。
+2. `muxdrome install <signed.ipa>`（及后续 GUI）对应该设备，确认主屏更新 / 重装成功。
+3. 关闭无线显示后再装：应得到清晰「无可用设备」类文案，而不是悬挂。
+4. 对照错误表：配对失效时仍指向信任 / 配对，而不是原始协议错误。
+
+---
+
+## 迭代 6 — 后台 / 定时刷新守护（可选 launchd）
+
+提供可安装的用户级 launchd agent（或等价）：按间隔调用 core 的 `refresh`（重签已装 / 已知 bundle）。CLI（及后续 GUI）能 **安装 / 卸载** agent，并显示最近一次运行结果（成功 / 固定错误文案）。
+
+Phase 2 的 `muxdrome refresh` 与 core API 已就绪，可直接对接真实重签重装。
+
+### 验收清单
+
+- [ ] 不自动提升权限；用户显式安装 agent。
+- [ ] `status` 能区分：未安装 / 已安装未跑 / 最近成功 / 最近失败（失败为固定文案）。
+- [ ] agent 日志与 GUI/CLI 默认级别均无密钥。
+- [ ] 卸载后 `launchctl` 不再加载该 job。
+- [ ] 到期或手动触发一次：App 被重签重装或给出明确跳过原因。
+
+### 验收指南
+
+1. `daemon install` → `launchctl print`（或 `list`）能看到 job。
+2. 等待一轮或手动 start → 日志有心跳或 refresh 结果。
+3. `daemon uninstall` → job 消失；再 status 为未安装。
+4. 负向：未连接 Apple ID 账号时失败文案指向连接 Apple ID 账号（`connect`），不刷 token。
+
+---
+
+## 迭代 7 — 设备列表（GUI）
+
+GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd 设备号。提供手动刷新。多设备时明确提示安装选择约束（选择留到迭代 8）。
 
 ### 验收清单
 
@@ -194,28 +241,28 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 1. 无设备、一台 USB、（若有）网络设备：GUI 与 CLI 对照。
 2. 人为造成 usbmuxd 不可达（或模拟错误路径）：UI 显示可达性失败文案。
-3. 两台 USB（若可得）：UI 警告安装约束，而不是静默选一台。
+3. 两台设备（若可得）：UI 警告安装约束，而不是静默选一台。
 
 ---
 
-## 迭代 6 — 签名与安装主流程（GUI）
+## 迭代 8 — 签名与安装主流程（GUI）
 
 主界面：选择 `.ipa` → **Sign** 与/或 **Install**。调用 core，与 CLI 同规则：
 
 - 签名产物进 `$MUXDROME_HOME/work/`。
-- 安装要求恰好一台 USB（或 Phase 2 已支持的 UDID 选择）。
-- 无 USB 时：签名可完成，安装跳过并给出与 CLI 同语义的警告（退出码对 CLI；GUI 用非模态状态 / 横幅）。
+- 安装支持选定 UDID（含迭代 5 已支持的网络设备）或恰好一台可用目标。
+- 无可用设备时：签名可完成，安装跳过并给出与 CLI 同语义的警告（退出码对 CLI；GUI 用非模态状态 / 横幅）。
 - 满证：GUI 内询问是否撤销；拒绝则固定「未撤销 / 会使已签 App 失效」文案。
 - 用户可见错误继续走 `errors` 固定文案；细节仅 debug。
 
-进度：若 Phase 2 已有百分比，GUI 显示；否则至少有阶段文案（正在连接 Apple ID 账号 / 门户 / 签名 / 安装）。
+进度：直接复用 Phase 2 core 进度回调（阶段文案 + 百分比）。
 
 ### 验收清单
 
 - [ ] GUI Sign：产物路径可见，可用 `codesign -dv` 抽查。
 - [ ] GUI Install（一台已信任 USB + unsigned IPA）：手机主屏出现图标。
 - [ ] 冷启动能进启动页（与 Phase 1 完成线同标准）。
-- [ ] 无 USB 时 Install：不装设备，work/ 有签名包，UI 说明原因。
+- [ ] 无可用设备时 Install：不装设备，work/ 有签名包，UI 说明原因。
 - [ ] 损坏 IPA / 未配对：固定文案，无密钥泄漏。
 
 ### 验收指南
@@ -227,7 +274,7 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 ---
 
-## 迭代 7 — 证书与设置面板（GUI）
+## 迭代 9 — 证书与设置面板（GUI）
 
 - **证书页**：等价 `muxdrome certs`（team / name / machine / serial / local 匹配），只读表格。
 - **设置页**：只编辑非秘密项（当前账号切换、`anisette_url`、打开配置目录）；密码仍只在连接 Apple ID 账号的流程里出现。
@@ -247,57 +294,6 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 ---
 
-## 迭代 8 — Wi‑Fi 安装
-
-在 **已配对且 usbmuxd 仍能看见该设备（connection = network）** 的前提下，允许安装目标为网络设备（CLI + GUI + core 同一开关）。
-
-须写清限制（文档 + UI 提示）：
-
-- 首次仍通常要 USB 信任 / 配对；无线显示关闭后设备可能消失。
-- 多设备时的选择规则（沿用 Phase 2 `--udid`，或「恰好一台可用安装目标」）。
-
-### 验收清单
-
-- [ ] 文档说明 Wi‑Fi 安装前置条件与失败文案。
-- [ ] CLI：在仅网络可见的一台已配对设备上，`install` 能装上（或明确的跳过/失败文案，若系统拒绝）。
-- [ ] GUI：可选网络设备作为安装目标，行为与 CLI 一致。
-- [ ] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。
-
-### 验收指南
-
-1. USB 安装并信任一次 → 打开无线显示 → 拔掉线 → `devices` 见 network。
-2. `muxdrome install <ipa>`（及 GUI）对应该设备，确认主屏更新 / 重装成功。
-3. 关闭无线显示后再装：应得到清晰「无可用设备」类文案，而不是悬挂。
-4. 对照错误表：配对失效时仍指向信任 / 配对，而不是原始协议错误。
-
----
-
-## 迭代 9 — 后台 / 定时刷新守护（可选 launchd）
-
-提供可安装的用户级 launchd agent（或等价）：按间隔调用 core 的 refresh（重签已装 / 已知 bundle）。GUI 或 CLI 能 **安装 / 卸载** agent，并显示最近一次运行结果（成功 / 固定错误文案）。
-
-依赖：Phase 2 `muxdrome refresh`（或 core 等价 API）。若尚未就绪：
-
-- 本迭代交付：agent plist 模板、`muxdrome daemon install|uninstall|status`、心跳日志。
-- 验收勾「真正重签」项保持未完成，待 refresh 落地后补测。
-
-### 验收清单
-
-- [ ] 不自动提升权限；用户显式安装 agent。
-- [ ] `status` 能区分：未安装 / 已安装未跑 / 最近成功 / 最近失败（失败为固定文案）。
-- [ ] agent 日志与 GUI/CLI 默认级别均无密钥。
-- [ ] 卸载后 `launchctl` 不再加载该 job。
-- [ ] （若 refresh 已可用）到期或手动触发一次：App 被重签重装或给出明确跳过原因。
-
-### 验收指南
-
-1. `daemon install` → `launchctl print`（或 `list`）能看到 job。
-2. 等待一轮或手动 start → 日志有心跳或 refresh 结果。
-3. `daemon uninstall` → job 消失；再 status 为未安装。
-4. 负向：未连接 Apple ID 账号时失败文案指向连接 Apple ID 账号（`connect`），不刷 token。
-
----
-
 ## Phase 3 完成线
 
 全部满足才算 Phase 3 完成：
@@ -306,12 +302,12 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 |---|------|------|
 | 0 | 选型落地 | `10-gui-tech-choice.md` 有唯一推荐；正式 GUI 与之一致 |
 | 1 | 同一 core | CLI 与 GUI 无第二套门户 / 签名实现 |
-| 2 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
-| 3 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |
-| 4 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
-| 5 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+| 2 | Wi‑Fi | 在文档所述前置下，网络设备可安装；失败文案可读 |
+| 3 | 守护（可选） | 若宣称支持 refresh 守护：launchd 可装可卸，且至少一次真实 refresh 成功或明确跳过 |
+| 4 | GUI 签装 | 本机 GUI 用免费 Apple ID 安装自有 unsigned IPA，主屏有图标，冷启动进启动页 |
+| 5 | 密钥边界 | GUI / 守护 / 仓库 / 默认日志均无密码、token、cookie、p12 |
 
-迭代 1–7 构成「选型 + GUI 主线」；8–9 为体验增强。可在 1–7 完成后先标 **GUI 主线完成**，再继续 8–9。
+迭代 5–6 优先交付「Wi‑Fi + 刷新守护」；迭代 7–9 补齐「GUI 主线」。
 
 ---
 
@@ -319,9 +315,9 @@ GUI 展示 `devices` 列表：UDID、连接类型（USB / network）、usbmuxd �
 
 | Phase 2 项 | 对 Phase 3 的影响 |
 |------------|-------------------|
-| `--udid` | 迭代 6/8 的设备选择可直接绑下拉框 |
-| 安装进度 | 迭代 6 进度条有数据源 |
-| `refresh` | 迭代 9 的实质重签 |
+| `--udid` | 迭代 5（Wi‑Fi）与迭代 8（GUI 设备选择）直接复用 |
+| 安装进度 | 迭代 8 GUI 进度条有数据源 |
+| `refresh` | 迭代 6 守护的实质重签 |
 | 脱敏 debug | GUI / 守护同样受益 |
 | 证书撤销命令 | 满额询问可复用；GUI 不必另做管理台 |
 
