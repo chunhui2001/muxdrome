@@ -277,6 +277,24 @@ Phase 1 的 `install` 在 0 台或多于 1 台 USB 时跳过安装。本迭代�
   - 运行只读的 `muxdrome certs`，列表行数即当前已占用的开发证书张数，`local=yes` 表示本机正在复用的那张。
   - 同一个 team 下可同时存在的开发证书签发张数上限查不到：isideload 的开发者接口没有返回配额字段，只有 `sign` 申请新证书且门户返回 7460 时，才能得知已经满额（此时进入满额询问）。
 
+#### 按编号撤销已签发证书（`muxdrome certs --revoke`）与验收指导
+
+后续按实际使用需要补充了 `muxdrome certs --revoke`，先列出当前账号下的所有 iOS 开发证书，再让用户按编号选择要撤销的证书（仍遵守「默认拒绝、无自动撤销、不打私钥/DER」约束）：
+
+- **怎么用**：运行 `muxdrome certs --revoke`，先展示完整带编号（`#`）的证书表格，再提示输入要撤销的编号（逗号分隔如 `1,2`，或输入 `all`，直接回车取消）；选定后再二次确认 `Revoke <N> selected development certificate(s) for <apple_id>? [y/N]`（默认拒绝），确认后逐张调用 `revokeDevelopmentCert`；仅当被撤销的证书包含本机 `local=yes` 那张时，同步清理钥匙串中对应的失效私钥。
+- **撤销的后果**：
+  - 用被撤证书签过的所有 App 会**立即无法启动**（含手机上已安装的 App）；撤销不可逆。
+  - 不影响 Apple 账号本身，也不影响其他未撤销的证书。
+- **撤销后能否重新签发**：
+  - **可以**。撤销会释放证书名额；下次运行 `muxdrome sign` 时，门户里找不到可匹配的旧证，会自动申请新证并完成签名（旧包不会自动恢复，需重新 `sign` 并 `install`）。
+- **撤销后 `codesign summary` 里的 `devices` 还会显示吗**：
+  - **会**。`devices` 读取的是签名包本地的 `embedded.mobileprovision`，不查 Apple 门户，因此旧包仍会显示原 UDID，但包本身已失效；判断包是否仍可用要看 `authority` 对应的证书是否有效，而不是看 `devices`。
+  - 设备登记属于**开发团队级别**，不是按证书登记的；撤销证书不会把设备从团队里移除，重新 `sign` 后新描述文件里仍会包含原已登记的 UDID。
+- **验收要点**：
+  1. `muxdrome certs --revoke` → 选编号时直接回车，或二次确认时输入 `n`/回车 → 打印 cancelled，不调用 Apple 撤销接口，再跑 `muxdrome certs` 证书仍在。
+  2. 选中指定编号（如 `1`）并确认 `y` → 仅撤销对应证书（日志仅含序号与 serial，无 DER / 私钥 / 密码），未选中的证书保留；再跑 `muxdrome certs` 核对列表变化。
+  3. 撤销本机 `local=yes` 证书后重新 `muxdrome sign <ipa>` → 自动申请新证书并签名成功，`codesign summary` 中 `devices` 仍包含团队已登记的 UDID。
+
 ---
 
 ## Phase 2 完成线

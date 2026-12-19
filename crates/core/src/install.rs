@@ -216,6 +216,13 @@ pub fn verify_app_signed(app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Read `ProvisionedDevices` from `<app_dir>/embedded.mobileprovision` when present.
+pub(crate) fn read_provisioned_devices(app_dir: &Path) -> Option<Vec<String>> {
+    let profile_path = app_dir.join("embedded.mobileprovision");
+    let bytes = fs::read(&profile_path).ok()?;
+    parse_provisioned_devices(&bytes)
+}
+
 /// Check `ProvisionedDevices` in `embedded.mobileprovision` when present.
 pub fn verify_profile_includes_device(app_dir: &Path, udid: &str) -> Result<()> {
     let profile_path = app_dir.join("embedded.mobileprovision");

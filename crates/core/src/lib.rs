@@ -21,7 +21,7 @@ mod vault;
 
 use anyhow::{anyhow, Result};
 
-pub use certs::run as certs;
+pub use certs::{revoke as revoke_certs, run as certs};
 pub use config::{
     config_path, config_root, doctor_report, inspect as inspect_config, load, set_anisette_url,
     set_current_account, work_dir, Anisette, Config, InspectedConfig,

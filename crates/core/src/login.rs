@@ -15,6 +15,10 @@ use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Backoff delays when `attempt_login` fails with `ANISETTE_UNAVAILABLE`.
+/// Total attempts = 1 + len (3 attempts: immediate, +2s, +4s).
+const ANISETTE_RETRY_BACKOFFS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4)];
+
 /// Suggested remote-v3 servers (same order as config.example.toml).
 /// Not used automatically; connect always asks the user to keep, pick, or type.
 const SUGGESTED_ANISETTE_URLS: &[&str] = &[
@@ -109,6 +113,18 @@ pub async fn attempt_login(
     password: &str,
     io: Arc<dyn Interact>,
 ) -> Result<AppleAccount, String> {
+    retry_anisette_with_backoff(anisette_url, ANISETTE_RETRY_BACKOFFS, || {
+        attempt_login_once(email, anisette_url, password, io.clone())
+    })
+    .await
+}
+
+async fn attempt_login_once(
+    email: &str,
+    anisette_url: &str,
+    password: &str,
+    io: Arc<dyn Interact>,
+) -> Result<AppleAccount, String> {
     let provider = RemoteV3AnisetteProvider::new(
         anisette_url,
         Box::new(VaultStorage::muxdrome()),
@@ -132,6 +148,62 @@ pub async fn attempt_login(
             log::debug!("connect detail: {detail}");
             classify_login_error(&detail)
         })
+}
+
+async fn retry_anisette_with_backoff<T, F, Fut>(
+    anisette_url: &str,
+    backoffs: &[Duration],
+    mut op: F,
+) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let total = backoffs.len() + 1;
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err) if err == crate::errors::ANISETTE_UNAVAILABLE => {
+                if let Some(&delay) = backoffs.get(attempt - 1) {
+                    log::warn!(
+                        "Anisette unavailable at {anisette_url} (attempt {attempt}/{total}); \
+retrying in {}s",
+                        delay.as_secs()
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(anisette_unavailable_with_alternatives(anisette_url));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Suggested Anisette URLs excluding `current_url` (case-insensitive, ignoring trailing `/`).
+pub fn alternative_anisette_urls(current_url: &str) -> Vec<&'static str> {
+    let current = current_url.trim().trim_end_matches('/');
+    SUGGESTED_ANISETTE_URLS
+        .iter()
+        .copied()
+        .filter(|url| !url.trim_end_matches('/').eq_ignore_ascii_case(current))
+        .collect()
+}
+
+pub fn anisette_unavailable_with_alternatives(current_url: &str) -> String {
+    let alternatives = alternative_anisette_urls(current_url);
+    if alternatives.is_empty() {
+        return crate::errors::ANISETTE_UNAVAILABLE.to_string();
+    }
+    let mut out = String::from(crate::errors::ANISETTE_UNAVAILABLE);
+    out.push_str("\nalternative Anisette URLs (switch via `muxdrome connect` or config.toml):");
+    for url in alternatives {
+        out.push_str("\n  - ");
+        out.push_str(url);
+    }
+    out
 }
 
 pub fn looks_like_password_rejection(message: &str) -> bool {
@@ -576,5 +648,67 @@ GrandSlam error during initial login request
     fn known_accounts_puts_current_first_without_dupes() {
         let accounts = known_accounts(Some("a@ex.com"), &["b@ex.com".into(), "a@ex.com".into()]);
         assert_eq!(accounts, vec!["a@ex.com", "b@ex.com"]);
+    }
+
+    #[test]
+    fn alternative_anisette_urls_excludes_current_url() {
+        let alts = alternative_anisette_urls("https://ani.iloader.app/");
+        assert!(!alts.contains(&"https://ani.iloader.app"));
+        assert!(alts.contains(&"https://mac-ani.jkcoxson.com"));
+        assert_eq!(alts.len(), SUGGESTED_ANISETTE_URLS.len() - 1);
+    }
+
+    #[tokio::test]
+    async fn retry_anisette_succeeds_after_transient_failure() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let result = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
+            calls += 1;
+            let current = calls;
+            async move {
+                if current < 3 {
+                    Err(crate::errors::ANISETTE_UNAVAILABLE.to_string())
+                } else {
+                    Ok("ok")
+                }
+            }
+        })
+        .await;
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(calls, 3);
+    }
+
+    #[tokio::test]
+    async fn retry_anisette_exhausted_lists_alternatives() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let err = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
+            calls += 1;
+            async { Err::<(), String>(crate::errors::ANISETTE_UNAVAILABLE.to_string()) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 3);
+        assert!(
+            err.starts_with(crate::errors::ANISETTE_UNAVAILABLE),
+            "{err}"
+        );
+        assert!(!err.contains("https://ani.iloader.app"), "{err}");
+        assert!(err.contains("https://mac-ani.jkcoxson.com"), "{err}");
+        assert!(err.contains("muxdrome connect"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn retry_anisette_does_not_retry_other_errors() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let err = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
+            calls += 1;
+            async { Err::<(), String>(crate::errors::PASSWORD_REJECTED.to_string()) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(err, crate::errors::PASSWORD_REJECTED);
     }
 }

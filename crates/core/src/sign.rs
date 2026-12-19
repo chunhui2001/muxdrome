@@ -201,6 +201,9 @@ fn log_codesign_summary(apple_id: &str, app: &Path, ipa: &Path) {
     summary.apple_id = Some(apple_id.to_string());
     summary.bundle_id = bundle_id;
     summary.name = name;
+    summary.devices = crate::install::read_provisioned_devices(app)
+        .filter(|list| !list.is_empty())
+        .map(|list| list.join(", "));
     summary.app_path = Some(app.display().to_string());
     summary.ipa_path = Some(ipa.display().to_string());
     if summary.codesign_empty() {
@@ -264,6 +267,7 @@ struct CodesignSummary {
     signed_time: Option<String>,
     format: Option<String>,
     signature_size: Option<String>,
+    devices: Option<String>,
     app_path: Option<String>,
     ipa_path: Option<String>,
 }
@@ -333,6 +337,9 @@ impl CodesignSummary {
         }
         if let Some(value) = &self.signature_size {
             rows.push(("signature_size", value.as_str()));
+        }
+        if let Some(value) = &self.devices {
+            rows.push(("devices", value.as_str()));
         }
         if let Some(value) = &self.app_path {
             rows.push(("app", value.as_str()));
@@ -803,6 +810,7 @@ TeamIdentifier=Y2N8B86PXV
             signed_time: Some("Dec 17, 2026 at 10:55:53".into()),
             format: Some("app bundle with Mach-O thin (arm64)".into()),
             signature_size: Some("4845".into()),
+            devices: Some("00008150-000969E03C47401C".into()),
             app_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile.app".into()),
             ipa_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile-signed.ipa".into()),
         };
@@ -818,6 +826,8 @@ TeamIdentifier=Y2N8B86PXV
             table.contains("iPhone Developer: dev@example.com (ABCD)"),
             "{table}"
         );
+        assert!(table.contains("devices"), "{table}");
+        assert!(table.contains("00008150-000969E03C47401C"), "{table}");
         assert!(
             table.contains("/Users/keesh/.config/muxdrome/work/arkomobile.app"),
             "{table}"

@@ -45,7 +45,11 @@ enum Commands {
         udid: Option<String>,
     },
     /// List development certificates for the connected Apple ID account (no device)
-    Certs,
+    Certs {
+        /// Select development certificates by number and revoke them after confirmation
+        #[arg(long)]
+        revoke: bool,
+    },
     /// Install an already-signed .ipa or .app over USB or Wi-Fi (does not log in to Apple ID)
     Install {
         /// Path to a signed .ipa file or .app directory
@@ -112,7 +116,13 @@ async fn run() -> Result<()> {
             )
             .await
         }
-        Commands::Certs => muxdrome_core::certs(io).await,
+        Commands::Certs { revoke } => {
+            if revoke {
+                muxdrome_core::revoke_certs(io).await
+            } else {
+                muxdrome_core::certs(io).await
+            }
+        }
         Commands::Install { package, udid } => {
             muxdrome_core::install(package, udid, log_progress()).await
         }

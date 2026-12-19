@@ -63,6 +63,7 @@ make run-cli ARGS="devices"
 make run-cli ARGS="connect"
 make run-cli ARGS="quit"
 make run-cli ARGS="certs"
+make run-cli ARGS="certs --revoke"            # 先列出证书，按编号选择并二次确认后撤销（默认拒绝）
 make run-cli ARGS="sign ./app-unsigned.ipa"   # 产物：$MUXDROME_HOME/work/*.app 与 *-signed.ipa（不传 --udid 时沿用账号已登记设备列表）
 make run-cli ARGS="sign ./app-unsigned.ipa --udid 00008120-00066CE114380032"  # 新设备首次签名时登记 UDID 到开发团队
 make run-cli ARGS="sign ./app-unsigned.ipa --name 'Demo' --bundle-id com.example.app"
