@@ -3,19 +3,24 @@
 //! Shells own widgets and redraw. This module owns the state machine and
 //! core calls. It does not import gpui-kit or iced.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use muxdrome_core::{DoctorSnapshot, KeychainSession, ListedDevice, TwoFactorCallbackResponse};
+use muxdrome_core::{
+    DoctorSnapshot, KeychainSession, ListedDevice, SignStage, TwoFactorCallbackResponse,
+};
 
 use super::account::{account_connected, configured_account};
 use super::anisette::spawn_suggested_probes;
 use super::copy::{self, window_error};
 use super::interact::{GuiBridge, Prompt};
 use super::status::log_snapshot;
+use super::style::{CONTENT_PAD_X, GAP};
 
 pub const WINDOW_WIDTH: f32 = 240.0;
 pub const HOME_HEIGHT: f32 = 300.0;
+pub const IPA_PREVIEW_HEIGHT: f32 = 305.0;
 pub const FORM_HEIGHT: f32 = 340.0;
 pub const TALL_HEIGHT: f32 = 400.0;
 const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_secs(2);
@@ -24,6 +29,7 @@ const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home,
+    IpaPreview,
     Doctor,
     ConfirmDisconnect,
     Login,
@@ -35,6 +41,7 @@ impl Screen {
     pub fn height(self, two_factor_methods: bool) -> f32 {
         match self {
             Self::Home | Self::Doctor | Self::ConfirmDisconnect => HOME_HEIGHT,
+            Self::IpaPreview => IPA_PREVIEW_HEIGHT,
             Self::Anisette => TALL_HEIGHT,
             Self::TwoFactor if two_factor_methods => TALL_HEIGHT,
             _ => FORM_HEIGHT,
@@ -46,14 +53,23 @@ impl Screen {
 pub struct GuiApp {
     pub loading: bool,
     pub busy: bool,
+    pub signing: bool,
+    pub sign_progress: Option<SignStage>,
+    sign_progress_rx: Option<Receiver<SignStage>>,
     pub snapshot: Option<DoctorSnapshot>,
     pub device_dropdown_open: bool,
     pub devices: Vec<ListedDevice>,
     pub selected_device: Option<String>,
+    selected_device_details: Option<ListedDevice>,
     pub devices_loading: bool,
     pub device_list_loaded: bool,
     pub device_search_error: Option<String>,
     pub error: Option<String>,
+    pub selected_ipa: Option<PathBuf>,
+    pub ipa_inspection: Option<muxdrome_core::IpaInspection>,
+    pub ipa_loading: bool,
+    pub ipa_error: Option<String>,
+    pub sign_error: Option<String>,
     pub bridge: GuiBridge,
     pub prompt: Option<Prompt>,
     prompt_key: String,
@@ -78,14 +94,23 @@ impl Default for GuiApp {
         Self {
             loading: false,
             busy: false,
+            signing: false,
+            sign_progress: None,
+            sign_progress_rx: None,
             snapshot: None,
             device_dropdown_open: false,
             devices: Vec::new(),
             selected_device: None,
+            selected_device_details: None,
             devices_loading: false,
             device_list_loaded: false,
             device_search_error: None,
             error: None,
+            selected_ipa: None,
+            ipa_inspection: None,
+            ipa_loading: false,
+            ipa_error: None,
+            sign_error: None,
             bridge: GuiBridge::new(),
             prompt: None,
             prompt_key: String::new(),
@@ -112,7 +137,18 @@ impl GuiApp {
     }
 
     pub fn window_height(&self) -> f32 {
-        self.screen.height(self.two_factor_methods)
+        let height = self.screen.height(self.two_factor_methods);
+        if self.screen == Screen::IpaPreview {
+            if let Some(error) = self.sign_error.as_deref() {
+                height
+                    + GAP
+                    + super::signing::sign_error_height(error, WINDOW_WIDTH - CONTENT_PAD_X * 2.0)
+            } else {
+                height
+            }
+        } else {
+            height
+        }
     }
 
     pub fn toggle_doctor_menu(&mut self) {
@@ -120,7 +156,11 @@ impl GuiApp {
             return;
         }
         self.screen = if self.screen == Screen::Doctor {
-            Screen::Home
+            if self.selected_ipa.is_some() {
+                Screen::IpaPreview
+            } else {
+                Screen::Home
+            }
         } else {
             Screen::Doctor
         };
@@ -147,29 +187,28 @@ impl GuiApp {
 
     pub fn device_row_label(&self) -> String {
         if let Some(device) = self.selected_device_info() {
-            return format!("{} · {}", device.name, device.connection);
+            let connection = if self
+                .devices
+                .iter()
+                .any(|listed| self.is_selected_device(&listed.udid))
+            {
+                device.connection
+            } else {
+                copy::DEVICE_UNAVAILABLE
+            };
+            return format!("{} · {connection}", device.name);
         }
         if self.device_search_error.is_some() {
             return copy::USBMUXD_UNREACHABLE.into();
         }
-        if self.device_list_loaded {
-            return if self.devices.is_empty() {
-                copy::NO_DEVICE.into()
-            } else {
-                copy::SELECT_DEVICE.into()
-            };
-        }
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return copy::NO_DEVICE.into();
-        };
-        if !snapshot.usbmuxd_reachable {
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.usbmuxd_reachable)
+        {
             return copy::USBMUXD_UNREACHABLE.into();
         }
-        match snapshot.devices_total {
-            0 => copy::NO_DEVICE.into(),
-            1 => copy::DEVICE_PLACEHOLDER.into(),
-            _ => copy::SELECT_DEVICE.into(),
-        }
+        copy::NO_DEVICE_SELECTED.into()
     }
 
     pub fn device_row_icon(&self) -> &'static str {
@@ -181,20 +220,42 @@ impl GuiApp {
     fn selected_device_info(&self) -> Option<&ListedDevice> {
         self.devices
             .iter()
-            .find(|device| self.selected_device.as_deref() == Some(device.udid.as_str()))
+            .find(|device| self.is_selected_device(&device.udid))
+            .or_else(|| {
+                self.selected_device_details
+                    .as_ref()
+                    .filter(|device| self.is_selected_device(&device.udid))
+            })
+    }
+
+    pub fn is_selected_device(&self, udid: &str) -> bool {
+        self.selected_device
+            .as_deref()
+            .is_some_and(|selected| selected.eq_ignore_ascii_case(udid))
     }
 
     pub fn select_device(&mut self, udid: &str) -> bool {
-        if !self.devices.iter().any(|device| device.udid == udid) {
+        if self.busy {
             return false;
         }
-        self.selected_device = Some(udid.to_string());
+        let Some(device) = self
+            .devices
+            .iter()
+            .find(|device| device.udid.eq_ignore_ascii_case(udid))
+        else {
+            return false;
+        };
+        self.selected_device = Some(device.udid.clone());
+        self.selected_device_details = Some(device.clone());
         self.device_dropdown_open = false;
         self.last_device_search = None;
         true
     }
 
     pub fn toggle_device_dropdown(&mut self) -> bool {
+        if self.busy {
+            return false;
+        }
         if self.device_dropdown_open {
             self.device_dropdown_open = false;
             self.last_device_search = None;
@@ -206,7 +267,9 @@ impl GuiApp {
     }
 
     pub fn begin_device_refresh(&mut self) -> bool {
-        if !self.device_dropdown_open || self.devices_loading {
+        let should_refresh = self.device_dropdown_open
+            || (self.screen == Screen::Home && self.selected_device.is_some());
+        if !should_refresh || self.devices_loading {
             return false;
         }
         let now = Instant::now();
@@ -229,21 +292,22 @@ impl GuiApp {
             Ok(devices) => {
                 self.device_search_error = None;
                 let devices = unique_devices(devices);
-                if self
-                    .selected_device
-                    .as_ref()
-                    .is_some_and(|udid| !devices.iter().any(|device| &device.udid == udid))
-                {
-                    self.selected_device = None;
-                }
-                if devices.len() == 1 {
+                let selected = self.selected_device.as_ref().and_then(|selected| {
+                    devices
+                        .iter()
+                        .find(|device| device.udid.eq_ignore_ascii_case(selected))
+                });
+                if let Some(device) = selected {
+                    self.selected_device = Some(device.udid.clone());
+                    self.selected_device_details = Some(device.clone());
+                } else if devices.len() == 1 {
                     self.selected_device = Some(devices[0].udid.clone());
+                    self.selected_device_details = Some(devices[0].clone());
                 }
                 self.devices = devices;
             }
             Err(error) => {
                 self.devices.clear();
-                self.selected_device = None;
                 self.device_search_error = Some(error);
             }
         }
@@ -333,6 +397,8 @@ impl GuiApp {
         self.pending_password = None;
         self.two_factor_resent = false;
         self.two_factor_methods = false;
+        self.two_factor_resent = false;
+        self.two_factor_methods = false;
         if self.user_cancelled {
             self.user_cancelled = false;
             self.error = None;
@@ -369,7 +435,11 @@ impl GuiApp {
     }
 
     pub fn cancel_disconnect(&mut self) {
-        self.screen = Screen::Home;
+        self.screen = if self.selected_ipa.is_some() {
+            Screen::IpaPreview
+        } else {
+            Screen::Home
+        };
     }
 
     pub fn begin_disconnect(&mut self) -> bool {
@@ -386,6 +456,7 @@ impl GuiApp {
         match result {
             Ok(_) => {
                 self.error = None;
+                self.clear_ipa();
                 if let Some(snapshot) = &mut self.snapshot {
                     snapshot.session = KeychainSession::Missing;
                 }
@@ -399,9 +470,158 @@ impl GuiApp {
         }
     }
 
+    pub fn select_ipa_path(&mut self, path: PathBuf) -> bool {
+        if self.busy {
+            return false;
+        }
+        self.sign_error = None;
+        let is_ipa = path
+            .extension()
+            .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("ipa"));
+        if !is_ipa {
+            self.selected_ipa = None;
+            self.ipa_inspection = None;
+            self.ipa_loading = false;
+            self.ipa_error = Some(copy::ONLY_IPA_FILES.into());
+            return false;
+        }
+
+        self.selected_ipa = Some(path);
+        self.ipa_inspection = None;
+        self.ipa_loading = true;
+        self.ipa_error = None;
+        self.device_dropdown_open = false;
+        self.screen = Screen::IpaPreview;
+        true
+    }
+
+    pub fn finish_ipa_inspection(
+        &mut self,
+        path: &Path,
+        result: Result<muxdrome_core::IpaInspection, String>,
+    ) {
+        if self.selected_ipa.as_deref() != Some(path) {
+            return;
+        }
+
+        self.ipa_loading = false;
+        match result {
+            Ok(inspection) => {
+                self.ipa_inspection = Some(inspection);
+                self.ipa_error = None;
+            }
+            Err(message) => {
+                self.ipa_inspection = None;
+                self.ipa_error = Some(message);
+            }
+        }
+    }
+
+    pub fn can_sign_ipa(&self) -> bool {
+        !self.busy
+            && !self.ipa_loading
+            && self.account_on()
+            && self.selected_ipa.is_some()
+            && self
+                .ipa_inspection
+                .as_ref()
+                .is_some_and(|inspection| !inspection.signed)
+    }
+
+    pub fn begin_sign(
+        &mut self,
+        progress_rx: Receiver<SignStage>,
+    ) -> Option<(PathBuf, Option<String>, GuiBridge)> {
+        if !self.can_sign_ipa() {
+            return None;
+        }
+        let path = self.selected_ipa.clone()?;
+        let email = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.apple_id.clone())?;
+        self.pending_email = Some(email);
+        self.pending_password = None;
+        self.busy = true;
+        self.signing = true;
+        self.sign_progress = None;
+        self.sign_progress_rx = Some(progress_rx);
+        self.user_cancelled = false;
+        self.error = None;
+        self.ipa_error = None;
+        self.sign_error = None;
+        self.device_dropdown_open = false;
+        self.bridge.reset();
+        self.prompt = None;
+        self.prompt_key.clear();
+        Some((path, self.selected_device.clone(), self.bridge.clone()))
+    }
+
+    pub fn finish_sign(&mut self, result: Result<PathBuf, String>) -> Option<PathBuf> {
+        self.busy = false;
+        self.signing = false;
+        self.sign_progress_rx = None;
+        self.sign_progress = None;
+        self.prompt = None;
+        self.prompt_key.clear();
+        self.pending_email = None;
+        self.pending_password = None;
+        if self.user_cancelled {
+            self.user_cancelled = false;
+            self.error = None;
+            self.screen = Screen::IpaPreview;
+            return None;
+        }
+        match result {
+            Ok(path) => {
+                self.error = None;
+                self.ipa_error = None;
+                self.sign_error = None;
+                self.selected_ipa = Some(path.clone());
+                self.ipa_inspection = None;
+                self.ipa_loading = true;
+                self.screen = Screen::IpaPreview;
+                Some(path)
+            }
+            Err(message) => {
+                let message = copy::window_sign_error(&message);
+                log::error!("gui ipa signing failed: {}", message);
+                self.sign_error = Some(message);
+                self.screen = Screen::IpaPreview;
+                None
+            }
+        }
+    }
+
+    pub fn report_ipa_error(&mut self, message: String) {
+        self.sign_error = None;
+        self.ipa_error = Some(message);
+    }
+
+    pub fn clear_ipa(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.selected_ipa = None;
+        self.ipa_inspection = None;
+        self.ipa_loading = false;
+        self.ipa_error = None;
+        self.sign_error = None;
+        self.device_dropdown_open = false;
+        self.screen = Screen::Home;
+    }
+
     /// Poll the connect worker. Auto-answers account / first password prompts.
     pub fn poll_worker(&mut self) -> WorkerPoll {
         let mut poll = WorkerPoll::default();
+        if let Some(rx) = &self.sign_progress_rx {
+            while let Ok(stage) = rx.try_recv() {
+                if self.sign_progress != Some(stage) {
+                    self.sign_progress = Some(stage);
+                    poll.progress_changed = true;
+                }
+            }
+        }
         if self.busy {
             let next = self.bridge.take_prompt();
             if let Some(prompt) = next.as_ref() {
@@ -412,6 +632,11 @@ impl GuiApp {
                     poll.checks_changed = self.poll_anisette_probes();
                     return poll;
                 }
+            }
+            if self.signing && next.is_none() && self.prompt.is_some() {
+                self.clear_prompt();
+                self.screen = Screen::IpaPreview;
+                poll.prompt_changed = true;
             }
             let key = next.as_ref().map(prompt_key).unwrap_or_default();
             if key != self.prompt_key {
@@ -453,6 +678,10 @@ impl GuiApp {
                 } else {
                     false
                 }
+            }
+            Prompt::Text { prompt } if self.signing && prompt.contains("Connect now?") => {
+                self.bridge.submit_text("y".into());
+                true
             }
             _ => false,
         }
@@ -538,6 +767,22 @@ impl GuiApp {
         }
         self.bridge.submit_text(value);
         self.clear_prompt();
+        if self.signing {
+            self.screen = Screen::IpaPreview;
+        }
+    }
+
+    pub fn submit_sign_password(&mut self, password: String) -> bool {
+        if !self.signing || !matches!(self.prompt, Some(Prompt::Password { retry: false, .. })) {
+            return false;
+        }
+        if password.is_empty() {
+            self.error = Some(copy::EMPTY_PASSWORD.into());
+            return false;
+        }
+        self.submit_text(password);
+        self.error = None;
+        true
     }
 
     #[allow(dead_code)]
@@ -566,6 +811,7 @@ impl GuiApp {
     pub fn login_connecting(&self) -> bool {
         self.busy
             && self.screen == Screen::Login
+            && !(self.signing && matches!(self.prompt, Some(Prompt::Password { .. })))
             && !matches!(self.prompt, Some(Prompt::Password { retry: true, .. }))
     }
 
@@ -585,6 +831,9 @@ impl GuiApp {
         self.error = None;
         self.bridge.submit_text(password);
         self.clear_prompt();
+        if self.signing {
+            self.screen = Screen::IpaPreview;
+        }
         true
     }
 
@@ -607,7 +856,10 @@ impl GuiApp {
         self.screen == Screen::Anisette
             && (self.anisette_probe_armed
                 || self.anisette_checks.is_empty()
-                || self.anisette_checks.iter().any(|(_, result)| result.is_none()))
+                || self
+                    .anisette_checks
+                    .iter()
+                    .any(|(_, result)| result.is_none()))
     }
 
     fn poll_anisette_probes(&mut self) -> bool {
@@ -693,6 +945,9 @@ impl GuiApp {
         self.user_cancelled = true;
         self.bridge.cancel();
         self.clear_prompt();
+        if self.signing {
+            self.screen = Screen::IpaPreview;
+        }
     }
 
     pub fn submit_two_factor(&mut self, response: TwoFactorCallbackResponse) {
@@ -711,6 +966,9 @@ impl GuiApp {
         }
         self.bridge.submit_two_factor(response);
         self.clear_prompt();
+        if self.signing {
+            self.screen = Screen::IpaPreview;
+        }
     }
 
     pub fn open_two_factor_methods(&mut self) {
@@ -751,12 +1009,13 @@ pub struct WorkerPoll {
     pub prompt_changed: bool,
     pub error_changed: bool,
     pub checks_changed: bool,
+    pub progress_changed: bool,
 }
 
 impl WorkerPoll {
     #[allow(dead_code)]
     pub fn any(&self) -> bool {
-        self.prompt_changed || self.error_changed || self.checks_changed
+        self.prompt_changed || self.error_changed || self.checks_changed || self.progress_changed
     }
 }
 
@@ -831,7 +1090,196 @@ mod tests {
         assert_eq!(app.screen, Screen::Home);
         assert!(!app.account_on());
         assert_eq!(app.account_footer(), copy::NOT_CONNECTED);
-        assert_eq!(app.device_row_label(), copy::NO_DEVICE);
+        assert_eq!(app.device_row_label(), copy::NO_DEVICE_SELECTED);
+    }
+
+    #[test]
+    fn ipa_selection_accepts_case_insensitive_extension() {
+        let mut app = GuiApp::new();
+        let path = PathBuf::from("/tmp/package.IPA");
+
+        assert!(app.select_ipa_path(path.clone()));
+        assert_eq!(app.selected_ipa.as_ref(), Some(&path));
+        assert_eq!(app.screen, Screen::IpaPreview);
+        assert!(app.ipa_loading);
+        assert_eq!(app.ipa_error, None);
+    }
+
+    #[test]
+    fn stale_ipa_inspection_does_not_replace_new_selection() {
+        let mut app = GuiApp::new();
+        let first = PathBuf::from("/tmp/first.ipa");
+        let second = PathBuf::from("/tmp/second.ipa");
+        app.select_ipa_path(first.clone());
+        app.select_ipa_path(second.clone());
+
+        app.finish_ipa_inspection(
+            &first,
+            Ok(muxdrome_core::IpaInspection {
+                size_bytes: 10,
+                signed: false,
+            }),
+        );
+        assert!(app.ipa_loading);
+        assert_eq!(app.selected_ipa.as_ref(), Some(&second));
+
+        app.finish_ipa_inspection(
+            &second,
+            Ok(muxdrome_core::IpaInspection {
+                size_bytes: 20,
+                signed: true,
+            }),
+        );
+        assert!(!app.ipa_loading);
+        assert_eq!(
+            app.ipa_inspection,
+            Some(muxdrome_core::IpaInspection {
+                size_bytes: 20,
+                signed: true,
+            })
+        );
+    }
+
+    #[test]
+    fn signing_uses_selected_device_and_replaces_ipa_on_success() {
+        let mut app = GuiApp::new();
+        app.snapshot = Some(snapshot(KeychainSession::Present, Some("dev@example.com")));
+        let source = PathBuf::from("/tmp/package.ipa");
+        app.selected_ipa = Some(source.clone());
+        app.ipa_inspection = Some(muxdrome_core::IpaInspection {
+            size_bytes: 10,
+            signed: false,
+        });
+        app.selected_device = Some("device-udid".into());
+
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+        let (path, udid, _) = app.begin_sign(progress_rx).expect("sign should start");
+        assert_eq!(path, source);
+        assert_eq!(udid.as_deref(), Some("device-udid"));
+        assert!(app.busy);
+        assert!(app.signing);
+        assert_eq!(app.sign_error, None);
+
+        progress_tx.send(SignStage::Codesign).unwrap();
+        assert!(app.poll_worker().progress_changed);
+        assert_eq!(app.sign_progress, Some(SignStage::Codesign));
+
+        let signed = PathBuf::from("/tmp/package-signed.ipa");
+        assert_eq!(app.finish_sign(Ok(signed.clone())), Some(signed));
+        assert!(!app.busy);
+        assert!(!app.signing);
+        assert!(app.ipa_loading);
+        assert_eq!(app.sign_error, None);
+        assert!(!app.can_sign_ipa());
+    }
+
+    #[test]
+    fn signing_failure_is_separate_from_ipa_inspection_errors() {
+        let mut app = GuiApp::new();
+        app.snapshot = Some(snapshot(KeychainSession::Present, Some("dev@example.com")));
+        app.selected_ipa = Some(PathBuf::from("/tmp/package.ipa"));
+        app.ipa_inspection = Some(muxdrome_core::IpaInspection {
+            size_bytes: 10,
+            signed: false,
+        });
+        app.begin_sign(std::sync::mpsc::channel().1)
+            .expect("sign should start");
+
+        assert_eq!(app.sign_error, None);
+        assert_eq!(app.ipa_error, None);
+
+        app.finish_sign(Err("Signing failed\ninternal details".into()));
+
+        assert_eq!(
+            app.sign_error.as_deref(),
+            Some("Signing failed\ninternal details")
+        );
+        assert_eq!(app.ipa_error, None);
+
+        assert!(app.select_ipa_path(PathBuf::from("/tmp/next.ipa")));
+        assert_eq!(app.sign_error, None);
+    }
+
+    #[test]
+    fn signing_password_prompt_returns_to_preview_after_submission() {
+        let mut app = GuiApp::new();
+        app.snapshot = Some(snapshot(KeychainSession::Present, Some("dev@example.com")));
+        app.selected_ipa = Some(PathBuf::from("/tmp/package.ipa"));
+        app.ipa_inspection = Some(muxdrome_core::IpaInspection {
+            size_bytes: 10,
+            signed: false,
+        });
+        let (_, _, bridge) = app
+            .begin_sign(std::sync::mpsc::channel().1)
+            .expect("sign should start");
+        let worker = bridge.clone();
+        let handle = std::thread::spawn(move || worker.prompt_password("dev@example.com").unwrap());
+
+        let start = Instant::now();
+        loop {
+            app.poll_worker();
+            if matches!(app.prompt, Some(Prompt::Password { retry: false, .. })) {
+                break;
+            }
+            if start.elapsed() > Duration::from_secs(2) {
+                panic!("sign password prompt did not reach the window");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(!app.login_connecting());
+        assert!(app.submit_sign_password("secret".into()));
+        assert_eq!(app.screen, Screen::IpaPreview);
+        assert_eq!(handle.join().unwrap(), "secret");
+    }
+
+    #[test]
+    fn sign_button_requires_connected_account_and_unsigned_inspection() {
+        let mut app = GuiApp::new();
+        app.selected_ipa = Some(PathBuf::from("/tmp/package.ipa"));
+        app.ipa_inspection = Some(muxdrome_core::IpaInspection {
+            size_bytes: 10,
+            signed: false,
+        });
+        assert!(!app.can_sign_ipa());
+
+        app.snapshot = Some(snapshot(KeychainSession::Present, Some("dev@example.com")));
+        assert!(app.can_sign_ipa());
+        app.busy = true;
+        assert!(!app.can_sign_ipa());
+        app.busy = false;
+        app.ipa_inspection.as_mut().unwrap().signed = true;
+        assert!(!app.can_sign_ipa());
+    }
+
+    #[test]
+    fn clearing_ipa_returns_to_home_and_resets_inspection() {
+        let mut app = GuiApp::new();
+        let path = PathBuf::from("/tmp/package.ipa");
+        app.select_ipa_path(path.clone());
+        app.finish_ipa_inspection(
+            &path,
+            Ok(muxdrome_core::IpaInspection {
+                size_bytes: 10,
+                signed: false,
+            }),
+        );
+
+        app.clear_ipa();
+
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(app.selected_ipa, None);
+        assert_eq!(app.ipa_inspection, None);
+        assert!(!app.ipa_loading);
+    }
+
+    #[test]
+    fn ipa_selection_rejects_other_extensions() {
+        let mut app = GuiApp::new();
+
+        assert!(!app.select_ipa_path(PathBuf::from("/tmp/package.zip")));
+        assert_eq!(app.selected_ipa, None);
+        assert_eq!(app.ipa_error.as_deref(), Some(copy::ONLY_IPA_FILES));
     }
 
     #[test]
@@ -877,6 +1325,47 @@ mod tests {
     }
 
     #[test]
+    fn selected_usb_switches_to_network_link_after_disconnect() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(vec![
+            listed_device("ABC", "USB"),
+            listed_device("other", "network"),
+        ]));
+
+        assert!(app.select_device("ABC"));
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(vec![
+            listed_device("abc", "network"),
+            listed_device("other", "network"),
+        ]));
+
+        assert_eq!(app.selected_device.as_deref(), Some("abc"));
+        assert_eq!(app.device_row_label(), "Test iPad · network");
+    }
+
+    #[test]
+    fn selected_device_survives_temporary_refresh_failure() {
+        let mut app = GuiApp::new();
+        app.toggle_device_dropdown();
+        app.finish_device_refresh(Ok(vec![listed_device("ABC", "USB")]));
+        assert!(app.select_device("ABC"));
+
+        app.finish_device_refresh(Err("temporary device lookup failure".into()));
+
+        assert_eq!(app.selected_device.as_deref(), Some("ABC"));
+        assert_eq!(
+            app.device_row_label(),
+            format!("Test iPad · {}", copy::DEVICE_UNAVAILABLE)
+        );
+
+        app.finish_device_refresh(Ok(vec![listed_device("abc", "network")]));
+        assert_eq!(app.device_row_label(), "Test iPad · network");
+        assert!(app.is_selected_device("ABC"));
+    }
+
+    #[test]
     fn multiple_devices_require_an_explicit_selection() {
         let mut app = GuiApp::new();
         assert!(app.toggle_device_dropdown());
@@ -886,7 +1375,7 @@ mod tests {
             listed_device("two", "network"),
         ]));
         assert_eq!(app.selected_device, None);
-        assert_eq!(app.device_row_label(), copy::SELECT_DEVICE);
+        assert_eq!(app.device_row_label(), copy::NO_DEVICE_SELECTED);
         assert!(app.select_device("two"));
         assert_eq!(app.selected_device.as_deref(), Some("two"));
         assert!(!app.device_dropdown_open);
@@ -1013,12 +1502,28 @@ mod tests {
     #[test]
     fn window_heights_match_the_confirmed_sizes() {
         assert_eq!(Screen::Home.height(false), 300.0);
+        assert_eq!(Screen::IpaPreview.height(false), 305.0);
         assert_eq!(Screen::Doctor.height(false), 300.0);
         assert_eq!(Screen::ConfirmDisconnect.height(false), 300.0);
         assert_eq!(Screen::Login.height(false), 340.0);
         assert_eq!(Screen::TwoFactor.height(false), 340.0);
         assert_eq!(Screen::TwoFactor.height(true), 400.0);
         assert_eq!(Screen::Anisette.height(false), 400.0);
+    }
+
+    #[test]
+    fn sign_error_height_tracks_wrapping_and_disappears_when_cleared() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::IpaPreview;
+        let base_height = Screen::IpaPreview.height(false);
+        assert_eq!(app.window_height(), base_height);
+        app.sign_error = Some("certificate limit reached".into());
+        let short_height = app.window_height();
+        assert!(short_height > base_height);
+        app.sign_error = Some("certificate limit reached ".repeat(20));
+        assert!(app.window_height() > short_height);
+        app.sign_error = None;
+        assert_eq!(app.window_height(), base_height);
     }
 
     #[test]

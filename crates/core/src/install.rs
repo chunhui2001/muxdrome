@@ -5,6 +5,7 @@
 //! `embedded.mobileprovision`), `install` fails and prompts the user to run
 //! `muxdrome sign` first.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,68 @@ const TRUST_HINT: &str = "on the iPhone: Settings → General → VPN & Device M
 /// Returned when `install` is given an unsigned `.ipa` or `.app`.
 pub const NOT_SIGNED: &str =
     "package is not signed; run muxdrome sign <ipa> first, then install the signed .ipa or .app";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IpaInspection {
+    pub size_bytes: u64,
+    pub signed: bool,
+}
+
+/// Read IPA size and signature markers without extracting the archive.
+pub fn inspect_ipa(ipa: &Path) -> Result<IpaInspection> {
+    let file =
+        File::open(ipa).map_err(|err| anyhow!("failed to open IPA {}: {err}", ipa.display()))?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        bail!("{}", errors::INVALID_IPA);
+    }
+
+    let size_bytes = metadata.len();
+    let mut archive = ZipArchive::new(file).map_err(|_| anyhow!("{}", errors::INVALID_IPA))?;
+    let mut apps = HashMap::<String, (bool, bool)>::new();
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|_| anyhow!("{}", errors::INVALID_IPA))?;
+        let entry_name = entry
+            .name()
+            .map_err(|_| anyhow!("{}", errors::INVALID_IPA))?;
+        let Some(payload_entry) = entry_name.strip_prefix("Payload/") else {
+            continue;
+        };
+        let Some((app_name, app_entry)) = payload_entry.split_once('/') else {
+            continue;
+        };
+        let is_app = Path::new(app_name)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"));
+        if !is_app {
+            continue;
+        }
+
+        let markers = apps
+            .entry(format!("Payload/{app_name}"))
+            .or_insert((false, false));
+        if !entry.is_dir() {
+            match app_entry {
+                "_CodeSignature/CodeResources" => markers.0 = true,
+                "embedded.mobileprovision" => markers.1 = true,
+                _ => {}
+            }
+        }
+    }
+
+    let signed = match apps.len() {
+        1 => apps
+            .values()
+            .next()
+            .is_some_and(|(code_resources, profile)| *code_resources && *profile),
+        _ => bail!("{}", errors::INVALID_IPA),
+    };
+
+    Ok(IpaInspection { size_bytes, signed })
+}
 
 /// Prepared `.app` directory ready for `install_app`. Temp extracts are removed on drop.
 struct PreparedApp {
@@ -286,6 +349,9 @@ fn classify_install_error(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::errors::{INSTALL_REJECTED, INVALID_IPA, NOT_PAIRED_OR_TRUSTED};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
 
     #[test]
     fn pairing_errors_point_to_trust() {
@@ -333,6 +399,44 @@ mod tests {
         fs::write(dir.join("_CodeSignature/CodeResources"), b"ok").unwrap();
         fs::write(dir.join("embedded.mobileprovision"), b"ok").unwrap();
         verify_app_signed(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipa_inspection_reports_size_and_signature_state() {
+        let dir = temp_test_dir("inspect-ipa");
+        for (name, signed) in [("unsigned", false), ("signed", true)] {
+            let path = dir.join(format!("{name}.ipa"));
+            let mut archive = ZipWriter::new(File::create(&path).unwrap());
+            archive
+                .add_directory("Payload/Demo.app", SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .start_file("Payload/Demo.app/Demo", SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(b"app").unwrap();
+            if signed {
+                archive
+                    .start_file(
+                        "Payload/Demo.app/_CodeSignature/CodeResources",
+                        SimpleFileOptions::default(),
+                    )
+                    .unwrap();
+                archive.write_all(b"signature").unwrap();
+                archive
+                    .start_file(
+                        "Payload/Demo.app/embedded.mobileprovision",
+                        SimpleFileOptions::default(),
+                    )
+                    .unwrap();
+                archive.write_all(b"profile").unwrap();
+            }
+            archive.finish().unwrap();
+
+            let info = inspect_ipa(&path).unwrap();
+            assert_eq!(info.size_bytes, fs::metadata(&path).unwrap().len());
+            assert_eq!(info.signed, signed);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

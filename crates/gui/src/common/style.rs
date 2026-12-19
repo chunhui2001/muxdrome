@@ -48,11 +48,14 @@ pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const CONTROL_RADIUS: f32 = 8.0;
 pub const SELECT_PAD_X: f32 = 8.0;
 pub const SELECT_GAP: f32 = 6.0;
+pub const DEVICE_OPTION_PAD_X: f32 = 4.0;
+pub const DEVICE_OPTION_ICON_GAP: f32 = 4.0;
 pub const FIELD_PAD_X: f32 = 10.0;
 
 pub const DROP_BORDER_WIDTH: f32 = 1.5;
 pub const DROP_RADIUS: f32 = 10.0;
 pub const DROP_PAD: f32 = 8.0;
+pub const DROP_HOVER_BG: u32 = 0xeaf2ff;
 
 pub const FOOTER_HEIGHT: f32 = 26.0;
 pub const FOOTER_PAD_X: f32 = 10.0;
@@ -75,6 +78,7 @@ pub const SPINNER_SIZE: f32 = 14.0;
 pub const EYE_ICON_SIZE: f32 = 14.0;
 pub const CHEVRON_SIZE: f32 = 12.0;
 pub const PASSWORD_TOGGLE_WIDTH: f32 = 22.0;
+pub const DEVICE_LIST_ICON_SIZE: f32 = 16.0;
 
 pub const SHEET_PAD_X: f32 = 10.0;
 pub const SHEET_PAD_TOP: f32 = 8.0;

@@ -44,7 +44,7 @@ pub use errors::{
     CERT_LIMIT_REFUSED, DEVELOPER_MODE_OFF, INSTALL_REJECTED, INVALID_IPA, NOT_LOGGED_IN,
     NOT_PAIRED_OR_TRUSTED, PASSWORD_REJECTED, PROFILE_MISSING_DEVICE, USBMUXD_UNREACHABLE,
 };
-pub use install::{run as install, NOT_SIGNED};
+pub use install::{inspect_ipa, run as install, IpaInspection, NOT_SIGNED};
 pub use interact::{
     normalize_anisette_url, parse_existing_account_choice, parse_revoke_selection,
     text_choose_connect_account, text_choose_existing_account, Interact, LogoutChoice,
@@ -62,7 +62,7 @@ pub use progress::{
 };
 pub use refresh::{list_apps as list_installed_apps, run as refresh, InstalledApp};
 pub use rootcause::Report;
-pub use sign::{max_certs_prompt, run as sign};
+pub use sign::{max_certs_prompt, run as sign, run_with_output as sign_with_output};
 pub use team_devices::run as team_devices;
 pub use vault::{VaultStorage, KEYCHAIN_SERVICE};
 

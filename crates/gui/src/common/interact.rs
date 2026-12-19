@@ -296,6 +296,16 @@ impl Interact for GuiBridge {
         current: Option<&str>,
         accounts: &[String],
     ) -> Result<String> {
+        if let Some(current) = current.filter(|current| {
+            accounts
+                .iter()
+                .any(|account| account.eq_ignore_ascii_case(current))
+        }) {
+            return Ok(current.to_string());
+        }
+        if let [account] = accounts {
+            return Ok(account.clone());
+        }
         let chosen = self.wait_text(Prompt::ExistingAccount {
             current: current.map(str::to_string),
             accounts: accounts.to_vec(),
@@ -366,6 +376,20 @@ mod tests {
         bridge.submit_text("secret-value".into());
         let password = handle.join().unwrap().unwrap();
         assert_eq!(password, "secret-value");
+    }
+
+    #[test]
+    fn existing_account_prefers_current_without_prompting() {
+        let bridge = GuiBridge::new();
+        let accounts = vec!["other@example.com".into(), "dev@example.com".into()];
+
+        assert_eq!(
+            bridge
+                .choose_existing_account(Some("DEV@example.com"), &accounts)
+                .unwrap(),
+            "DEV@example.com"
+        );
+        assert!(bridge.take_prompt().is_none());
     }
 
     #[test]

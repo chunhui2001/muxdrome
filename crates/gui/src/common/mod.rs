@@ -10,7 +10,9 @@ pub mod app;
 pub mod copy;
 pub mod icons;
 pub mod interact;
+pub mod ipa;
 pub mod logging;
+pub mod signing;
 pub mod status;
 pub mod style;
 

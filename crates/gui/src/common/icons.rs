@@ -7,3 +7,4 @@ pub const EYE_OFF: &[u8] = include_bytes!("../../assets/icons/eye-off.svg");
 pub const CHEVRON_DOWN: &[u8] = include_bytes!("../../assets/icons/chevron-down.svg");
 pub const COPY: &[u8] = include_bytes!("../../assets/icons/copy.svg");
 pub const IPAD: &[u8] = include_bytes!("../../assets/icons/ipad.svg");
+pub const X: &[u8] = include_bytes!("../../assets/icons/x.svg");

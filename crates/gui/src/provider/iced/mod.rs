@@ -1,8 +1,12 @@
 //! iced provider: compact window, Apple ID connect / quit.
 
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use iced::advanced::text as iced_text;
 use iced::font::Weight;
 use iced::widget::text::Shaping;
 use iced::widget::{
@@ -20,6 +24,8 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
+use crate::common::ipa::{format_file_size, inspect_ipa_on_worker};
+use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{
     devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
 };
@@ -36,7 +42,38 @@ struct FontSet {
 static FONTS: OnceLock<FontSet> = OnceLock::new();
 
 fn font_set() -> &'static FontSet {
-    FONTS.get().expect("fonts are loaded before the window opens")
+    FONTS
+        .get()
+        .expect("fonts are loaded before the window opens")
+}
+
+#[cfg(target_os = "macos")]
+fn open_ipa_picker() -> Result<Option<PathBuf>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| "The file picker must be opened on the main thread".to_string())?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(false);
+    panel.setCanChooseFiles(true);
+    panel.setAllowsMultipleSelection(false);
+
+    if panel.runModal() != NSModalResponseOK {
+        return Ok(None);
+    }
+
+    panel
+        .URLs()
+        .firstObject()
+        .and_then(|url| url.to_file_path())
+        .map(Some)
+        .ok_or_else(|| "The file picker returned no file path".to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_ipa_picker() -> Result<Option<PathBuf>, String> {
+    Err(copy::FILE_PICKER_UNAVAILABLE.into())
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -83,8 +120,11 @@ struct CompactApp {
     code: String,
     spin: f32,
     doctor_content: text_editor::Content,
+    sign_error_content: text_editor::Content,
     doctor_copied: bool,
     doctor_copy_feedback_until: Option<Instant>,
+    file_hovered: bool,
+    drop_area_hovered: bool,
 }
 
 impl Default for CompactApp {
@@ -100,8 +140,11 @@ impl Default for CompactApp {
             code: String::new(),
             spin: 0.0,
             doctor_content: text_editor::Content::new(),
+            sign_error_content: text_editor::Content::new(),
             doctor_copied: false,
             doctor_copy_feedback_until: None,
+            file_hovered: false,
+            drop_area_hovered: false,
         }
     }
 }
@@ -114,6 +157,17 @@ enum Message {
     Tick,
     OpenWizard,
     ClickOn,
+    ChooseIpa,
+    ClearIpa,
+    Sign,
+    SignFinished(Result<PathBuf, String>),
+    SignErrorTextAction(text_editor::Action),
+    FileHoverStarted,
+    FileHoverEnded,
+    DropAreaEntered,
+    DropAreaExited,
+    IpaDropped(PathBuf),
+    IpaInspected(PathBuf, Result<muxdrome_core::IpaInspection, String>),
     CopyDoctor(String),
     DoctorTextAction(text_editor::Action),
     ToggleDoctorMenu,
@@ -157,6 +211,17 @@ impl std::fmt::Debug for Message {
             Self::Tick => f.write_str("Tick"),
             Self::OpenWizard => f.write_str("OpenWizard"),
             Self::ClickOn => f.write_str("ClickOn"),
+            Self::ChooseIpa => f.write_str("ChooseIpa"),
+            Self::ClearIpa => f.write_str("ClearIpa"),
+            Self::Sign => f.write_str("Sign"),
+            Self::SignFinished(_) => f.write_str("SignFinished"),
+            Self::SignErrorTextAction(_) => f.write_str("SignErrorTextAction"),
+            Self::FileHoverStarted => f.write_str("FileHoverStarted"),
+            Self::FileHoverEnded => f.write_str("FileHoverEnded"),
+            Self::DropAreaEntered => f.write_str("DropAreaEntered"),
+            Self::DropAreaExited => f.write_str("DropAreaExited"),
+            Self::IpaDropped(_) => f.write_str("IpaDropped"),
+            Self::IpaInspected(_, _) => f.write_str("IpaInspected"),
             Self::CopyDoctor(_) => f.write_str("CopyDoctor"),
             Self::DoctorTextAction(_) => f.write_str("DoctorTextAction"),
             Self::ToggleDoctorMenu => f.write_str("ToggleDoctorMenu"),
@@ -193,7 +258,21 @@ impl CompactApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        ::iced::time::every(Duration::from_millis(50)).map(|_| Message::Tick)
+        Subscription::batch([
+            ::iced::time::every(Duration::from_millis(50)).map(|_| Message::Tick),
+            ::iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::FileDropped(path)) => {
+                    Some(Message::IpaDropped(path))
+                }
+                iced::Event::Window(window::Event::FileHovered(_)) => {
+                    Some(Message::FileHoverStarted)
+                }
+                iced::Event::Window(window::Event::FilesHoveredLeft) => {
+                    Some(Message::FileHoverEnded)
+                }
+                _ => None,
+            }),
+        ])
     }
 
     fn start_refresh(&mut self) -> Task<Message> {
@@ -210,6 +289,15 @@ impl CompactApp {
         Task::perform(devices_on_worker(), Message::DevicesLoaded)
     }
 
+    fn start_ipa_inspection(&mut self, path: PathBuf) -> Task<Message> {
+        if !self.app.select_ipa_path(path.clone()) {
+            return Task::none();
+        }
+        Task::perform(inspect_ipa_on_worker(path.clone()), move |result| {
+            Message::IpaInspected(path, result)
+        })
+    }
+
     fn shake_window(&self) -> Task<Message> {
         match self.window_id {
             Some(id) => window::run(id, |handle| crate::chrome::shake(handle)).discard(),
@@ -222,6 +310,11 @@ impl CompactApp {
             let password = self.password.clone();
             self.app.submit_password_retry(password);
             self.password_visible = false;
+            return Task::none();
+        }
+        if self.app.signing {
+            self.app.submit_sign_password(self.password.clone());
+            self.hide_password();
             return Task::none();
         }
         let Some(bridge) = self
@@ -245,6 +338,17 @@ impl CompactApp {
             return Task::none();
         }
         Task::perform(disconnect_on_worker(), Message::DisconnectFinished)
+    }
+
+    fn start_sign(&mut self) -> Task<Message> {
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let Some((path, udid, bridge)) = self.app.begin_sign(progress_rx) else {
+            return Task::none();
+        };
+        Task::perform(
+            sign_ipa_on_worker(path, udid, bridge, progress_tx),
+            Message::SignFinished,
+        )
     }
 
     fn resize_if_needed(&mut self) -> Task<Message> {
@@ -276,6 +380,13 @@ impl CompactApp {
             });
         if self.doctor_content.text() != text {
             self.doctor_content = text_editor::Content::with_text(&text);
+        }
+    }
+
+    fn sync_sign_error_content(&mut self) {
+        let text = self.app.sign_error.as_deref().unwrap_or_default();
+        if self.sign_error_content.text() != text {
+            self.sign_error_content = text_editor::Content::with_text(text);
         }
     }
 
@@ -335,10 +446,83 @@ impl CompactApp {
                 self.app.click_on();
                 Task::none()
             }
+            Message::ChooseIpa => {
+                if !self.app.busy
+                    && self.app.account_on()
+                    && matches!(self.app.screen, Screen::Home | Screen::IpaPreview)
+                    && !self.app.device_dropdown_open
+                {
+                    match open_ipa_picker() {
+                        Ok(Some(path)) => self.start_ipa_inspection(path),
+                        Ok(None) => Task::none(),
+                        Err(error) => {
+                            self.app.report_ipa_error(error);
+                            Task::none()
+                        }
+                    }
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ClearIpa => {
+                if !self.app.busy && !self.app.device_dropdown_open {
+                    self.app.clear_ipa();
+                }
+                Task::none()
+            }
+            Message::Sign => self.start_sign(),
+            Message::SignFinished(result) => {
+                let path = self.app.finish_sign(result);
+                self.sync_sign_error_content();
+                if let Some(path) = path {
+                    self.start_ipa_inspection(path)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::SignErrorTextAction(action) => {
+                if !action.is_edit() {
+                    self.sign_error_content.perform(action);
+                }
+                Task::none()
+            }
+            Message::FileHoverStarted => {
+                self.file_hovered = true;
+                Task::none()
+            }
+            Message::FileHoverEnded => {
+                self.file_hovered = false;
+                self.drop_area_hovered = false;
+                Task::none()
+            }
+            Message::DropAreaEntered => {
+                self.drop_area_hovered = true;
+                Task::none()
+            }
+            Message::DropAreaExited => {
+                self.drop_area_hovered = false;
+                Task::none()
+            }
+            Message::IpaDropped(path) => {
+                self.file_hovered = false;
+                self.drop_area_hovered = false;
+                if !self.app.busy
+                    && self.app.account_on()
+                    && self.app.screen == Screen::Home
+                    && !self.app.device_dropdown_open
+                {
+                    self.start_ipa_inspection(path)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::IpaInspected(path, result) => {
+                self.app.finish_ipa_inspection(&path, result);
+                Task::none()
+            }
             Message::CopyDoctor(report) => {
                 self.doctor_copied = true;
-                self.doctor_copy_feedback_until =
-                    Some(Instant::now() + Duration::from_millis(300));
+                self.doctor_copy_feedback_until = Some(Instant::now() + Duration::from_millis(300));
                 iced::clipboard::write(report)
             }
             Message::DoctorTextAction(action) => {
@@ -357,14 +541,16 @@ impl CompactApp {
                 Task::none()
             }
             Message::ToggleDeviceDropdown => {
-                if self.app.toggle_device_dropdown() {
+                if !self.app.busy && self.app.toggle_device_dropdown() {
                     self.start_device_refresh()
                 } else {
                     Task::none()
                 }
             }
             Message::SelectDevice(udid) => {
-                self.app.select_device(&udid);
+                if !self.app.busy {
+                    self.app.select_device(&udid);
+                }
                 Task::none()
             }
             Message::CancelDisconnect => {
@@ -491,6 +677,7 @@ impl CompactApp {
     fn view(&self) -> Element<'_, Message> {
         let body = match self.app.screen {
             Screen::Home => self.home(),
+            Screen::IpaPreview => self.home(),
             Screen::Doctor => self.doctor(),
             Screen::ConfirmDisconnect => self.confirm(),
             Screen::Login => self.login(),
@@ -603,13 +790,13 @@ impl CompactApp {
                 let mut options = column![].spacing(2.0);
                 for device in self.app.devices.iter().take(10) {
                     let udid = device.udid.clone();
-                    let selected = self.app.selected_device.as_deref() == Some(&device.udid);
+                    let selected = self.app.is_selected_device(&device.udid);
                     let description =
                         format!("{}：{} · {}", device.name, device.model, device.connection);
                     let mark = if selected { "✓" } else { "" };
                     let option = container(
                         row![
-                            device_icon(device.kind_icon, SMALL_SIZE),
+                            device_icon(device.kind_icon, DEVICE_LIST_ICON_SIZE),
                             column![
                                 label(description, SMALL_SIZE)
                                     .width(Fill)
@@ -623,16 +810,15 @@ impl CompactApp {
                             .width(Fill),
                             label(mark, FONT_SIZE),
                         ]
-                        .spacing(SELECT_GAP)
+                        .spacing(DEVICE_OPTION_ICON_GAP)
                         .align_y(Alignment::Center),
                     )
-                    .padding([6.0, SELECT_PAD_X])
+                    .padding([6.0, DEVICE_OPTION_PAD_X])
                     .width(Fill)
                     .height(46.0)
                     .style(|_| card_style(LINE));
-                    options = options.push(
-                        mouse_area(option).on_press(Message::SelectDevice(udid)),
-                    );
+                    options =
+                        options.push(mouse_area(option).on_press(Message::SelectDevice(udid)));
                 }
                 let height = (self.app.devices.len().min(10) as f32 * 46.0).max(46.0);
                 container(scrollable(options).height(height))
@@ -677,10 +863,10 @@ impl CompactApp {
                         ]
                         .spacing(2.0),
                     ]
-                    .spacing(SELECT_GAP)
+                    .spacing(DEVICE_OPTION_ICON_GAP)
                     .align_y(Alignment::Center),
                 )
-                .padding([SELECT_PAD_X, SELECT_PAD_X + 1.0])
+                .padding([SELECT_PAD_X, SELECT_PAD_X])
                 .width(Fill)
                 .height(68.0)
                 .style(|_| card_style(LINE))
@@ -690,27 +876,50 @@ impl CompactApp {
             Space::new().height(0).into()
         };
 
-        let lines: Vec<&str> = if on {
-            copy::DROP_IPA.lines().collect()
+        let drop: Element<'_, Message> = if self.app.screen == Screen::IpaPreview {
+            self.ipa_file_card()
         } else {
-            vec![copy::ACCOUNT_DISCONNECTED, copy::CLICK_TO_CONNECT]
-        };
-        let drop_text = lines.into_iter().fold(column![], |col, line| {
-            col.push(label(line, FONT_SIZE).color(rgb(MUTED)))
-        });
-        let drop: Element<'_, Message> = stack![
-            canvas(DashedBox).width(Fill).height(Fill),
-            container(drop_text.align_x(Alignment::Center))
-                .padding(DROP_PAD + DROP_BORDER_WIDTH)
-                .center(Fill),
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into();
-        let drop: Element<'_, Message> = if on || self.app.device_dropdown_open {
-            drop
-        } else {
-            mouse_area(drop).on_press(Message::OpenWizard).into()
+            let drop_text = if on {
+                if let Some(error) = self.app.ipa_error.as_deref() {
+                    column![label(error, FONT_SIZE).color(rgb(DANGER))]
+                } else {
+                    copy::DROP_IPA.lines().fold(column![], |col, line| {
+                        col.push(label(line, FONT_SIZE).color(rgb(MUTED)))
+                    })
+                }
+            } else {
+                [copy::ACCOUNT_DISCONNECTED, copy::CLICK_TO_CONNECT]
+                    .into_iter()
+                    .fold(column![], |col, line| {
+                        col.push(label(line, FONT_SIZE).color(rgb(MUTED)))
+                    })
+            };
+            let drop_highlighted =
+                self.file_hovered && self.drop_area_hovered && !self.app.device_dropdown_open;
+            let drop: Element<'_, Message> = stack![
+                canvas(DashedBox {
+                    highlighted: drop_highlighted,
+                })
+                .width(Fill)
+                .height(Fill),
+                container(drop_text.align_x(Alignment::Center))
+                    .padding(DROP_PAD + DROP_BORDER_WIDTH)
+                    .center(Fill),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into();
+            if on && !self.app.device_dropdown_open {
+                mouse_area(drop)
+                    .on_press(Message::ChooseIpa)
+                    .on_enter(Message::DropAreaEntered)
+                    .on_exit(Message::DropAreaExited)
+                    .into()
+            } else if on || self.app.device_dropdown_open {
+                drop
+            } else {
+                mouse_area(drop).on_press(Message::OpenWizard).into()
+            }
         };
 
         let entry = mouse_area(
@@ -727,11 +936,38 @@ impl CompactApp {
             Message::OpenWizard
         });
 
-        let home_content = column![toggle, device, drop]
-            .spacing(GAP)
+        let show_sign_button = self
+            .app
+            .ipa_inspection
+            .as_ref()
+            .is_some_and(|inspection| !inspection.signed);
+        let controls = column![toggle, device, drop].spacing(GAP).width(Fill);
+        let mut preview_content = column![controls].width(Fill).height(Fill);
+        if self.app.sign_error.is_some() {
+            preview_content = preview_content
+                .push(Space::new().height(GAP))
+                .push(self.sign_error());
+        }
+        if show_sign_button {
+            preview_content = preview_content.push(Space::new().height(GAP)).push(
+                btn_regular(
+                    if self.app.signing {
+                        copy::SIGNING
+                    } else {
+                        copy::SIGN
+                    },
+                    Tone::Primary,
+                    self.app.can_sign_ipa().then_some(Message::Sign),
+                )
+                .width(Fill),
+            );
+        }
+        let mut home_content: Element<'_, Message> = container(preview_content)
             .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
-            .height(Fill);
-        let home_content: Element<'_, Message> = if self.app.device_dropdown_open {
+            .width(Fill)
+            .height(Fill)
+            .into();
+        if self.app.device_dropdown_open {
             let overlay = container(device_search)
                 .width(Fill)
                 .height(Fill)
@@ -742,27 +978,151 @@ impl CompactApp {
                     bottom: 0.0,
                     left: CONTENT_PAD_X,
                 });
-            stack![home_content, overlay]
+            home_content = stack![home_content, overlay]
                 .width(Fill)
                 .height(Fill)
+                .into();
+        }
+        column![home_content, footer_bar(Some(entry.into()))]
+            .height(Fill)
+            .into()
+    }
+
+    fn sign_error(&self) -> Element<'_, Message> {
+        text_editor(&self.sign_error_content)
+            .size(SMALL_SIZE)
+            .line_height(LINE_HEIGHT)
+            .padding(0.0)
+            .wrapping(text::Wrapping::Word)
+            .key_binding(|press| {
+                if matches!(press.status, text_editor::Status::Focused { .. })
+                    && press.modifiers.control()
+                    && press.key.to_latin(press.physical_key) == Some('c')
+                {
+                    Some(text_editor::Binding::Copy)
+                } else {
+                    text_editor::Binding::from_key_press(press)
+                }
+            })
+            .style(|_, _| text_editor::Style {
+                background: iced::Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
+                placeholder: rgb(DANGER),
+                value: rgb(DANGER),
+                selection: rgb(0xf5c2c7),
+            })
+            .on_action(Message::SignErrorTextAction)
+            .into()
+    }
+
+    fn ipa_file_card(&self) -> Element<'_, Message> {
+        let file_name = self
+            .app
+            .selected_ipa
+            .as_ref()
+            .and_then(|path| path.file_name().or(Some(path.as_os_str())))
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "IPA file".into());
+        let path = self
+            .app
+            .selected_ipa
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let size = self
+            .app
+            .ipa_inspection
+            .as_ref()
+            .map(|inspection| format_file_size(inspection.size_bytes))
+            .unwrap_or_else(|| "—".into());
+        let metadata = row![
+            label(size, SMALL_SIZE).color(rgb(MUTED)),
+            Space::new().width(Fill),
+        ];
+        let metadata = if let Some(inspection) = &self.app.ipa_inspection {
+            let (status, color) = if inspection.signed {
+                ("Signed", SUCCESS)
+            } else {
+                ("Unsigned", MUTED)
+            };
+            metadata.push(
+                label(status, SMALL_SIZE)
+                    .font(weight(Weight::Semibold))
+                    .color(rgb(color)),
+            )
+        } else {
+            metadata
+        };
+        let inspection_error: Element<'_, Message> = self
+            .app
+            .ipa_error
+            .as_deref()
+            .map(|error| {
+                label(error, SMALL_SIZE)
+                    .color(rgb(DANGER))
+                    .width(Fill)
+                    .into()
+            })
+            .unwrap_or_else(|| Space::new().height(0).into());
+        let clear_icon = container(icon_with_color(icons::X, SMALL_SIZE, MUTED))
+            .width(22.0)
+            .height(22.0)
+            .center_x(22.0)
+            .center_y(22.0);
+        let clear_button: Element<'_, Message> = if self.app.selected_ipa.is_some()
+            && !self.app.device_dropdown_open
+            && !self.app.busy
+        {
+            mouse_area(clear_icon).on_press(Message::ClearIpa).into()
+        } else if self.app.selected_ipa.is_some() {
+            clear_icon.into()
+        } else {
+            Space::new().width(0).into()
+        };
+        let choose_another: Element<'_, Message> = if self.app.device_dropdown_open || self.app.busy
+        {
+            label("Choose another IPA", SMALL_SIZE)
+                .color(rgb(MUTED))
                 .into()
         } else {
-            home_content.into()
+            mouse_area(label("Choose another IPA", SMALL_SIZE).color(rgb(LINK)))
+                .on_press(Message::ChooseIpa)
+                .into()
         };
-        column![
-            home_content,
-            footer_bar(Some(entry.into()))
-        ]
-        .height(Fill)
+
+        container(
+            column![
+                row![
+                    label(file_name, FONT_SIZE)
+                        .font(weight(Weight::Semibold))
+                        .width(Fill)
+                        .wrapping(text::Wrapping::None),
+                    clear_button,
+                ]
+                .align_y(Alignment::Center),
+                label(path, SMALL_SIZE).color(rgb(MUTED)),
+                inspection_error,
+                metadata.width(Fill).align_y(Alignment::Center),
+                choose_another,
+            ]
+            .spacing(2.0)
+            .width(Fill),
+        )
+        .padding(10.0)
+        .width(Fill)
+        .align_y(Alignment::Start)
+        .style(|_| card_style(LINE))
         .into()
     }
 
     fn doctor(&self) -> Element<'_, Message> {
-        let mut rows = column![].spacing(GAP).padding([CONTENT_PAD_Y, CONTENT_PAD_X]);
+        let mut rows = column![]
+            .spacing(GAP)
+            .padding([CONTENT_PAD_Y, CONTENT_PAD_X]);
         if let Some(snapshot) = &self.app.snapshot {
             rows = rows.push(
                 row![
-                    label("Doctor", TITLE_SIZE).font(weight(Weight::Bold)),
+                    label("Info", TITLE_SIZE).font(weight(Weight::Bold)),
                     Space::new().width(Fill),
                     mouse_area(
                         container(icon_with_color(
@@ -775,8 +1135,8 @@ impl CompactApp {
                         .center_x(24.0)
                         .center_y(24.0),
                     )
-                        .on_press(Message::CopyDoctor(doctor_report(snapshot)))
-                        .interaction(mouse::Interaction::Pointer),
+                    .on_press(Message::CopyDoctor(doctor_report(snapshot)))
+                    .interaction(mouse::Interaction::Pointer),
                 ]
                 .align_y(Alignment::Center),
             );
@@ -785,10 +1145,14 @@ impl CompactApp {
                     .height(Fill)
                     .size(SMALL_SIZE)
                     .padding(0.0)
+                    .highlight_with::<InfoHighlighter>((), |_, _| iced_text::highlighter::Format {
+                        color: Some(rgb(MUTED)),
+                        font: None,
+                    })
                     .on_action(Message::DoctorTextAction),
             );
         } else {
-            rows = rows.push(label("Doctor", TITLE_SIZE).font(weight(Weight::Bold)));
+            rows = rows.push(label("Info", TITLE_SIZE).font(weight(Weight::Bold)));
             rows = rows.push(hint(if self.app.loading {
                 "Loading…"
             } else {
@@ -808,8 +1172,12 @@ impl CompactApp {
             .spacing(SHEET_GAP),
             Space::new().height(Fill).width(Fill),
             column![
-                btn(copy::DISCONNECT, Tone::Primary, (!busy).then_some(Message::Disconnect))
-                    .width(Fill),
+                btn(
+                    copy::DISCONNECT,
+                    Tone::Primary,
+                    (!busy).then_some(Message::Disconnect)
+                )
+                .width(Fill),
                 btn(
                     copy::CANCEL,
                     Tone::Secondary,
@@ -832,22 +1200,27 @@ impl CompactApp {
 
     fn login(&self) -> Element<'_, Message> {
         let connecting = self.app.login_connecting();
+        let signing = self.app.signing;
         let status: Element<'_, Message> = if connecting {
             hint(copy::CONNECTING).into()
         } else if let Some(error) = &self.app.error {
             error_text(error).into()
+        } else if signing {
+            hint(copy::SIGN_PASSWORD_HINT).into()
         } else {
             hint(copy::PASSWORD_SAVED).into()
+        };
+        let email = if signing {
+            field_input("name@example.com", &self.email).into()
+        } else {
+            field_input("name@example.com", &self.email)
+                .on_input(Message::EmailChanged)
+                .into()
         };
         form_shell(
             copy::CONNECT_TITLE,
             column![
-                labeled(
-                    copy::APPLE_ID,
-                    field_input("name@example.com", &self.email)
-                        .on_input(Message::EmailChanged)
-                        .into(),
-                ),
+                labeled(copy::APPLE_ID, email),
                 labeled(
                     copy::PASSWORD,
                     password_field(&self.password, self.password_visible).into(),
@@ -866,6 +1239,8 @@ impl CompactApp {
                 btn(
                     if connecting {
                         copy::CONNECTING
+                    } else if signing {
+                        copy::SUBMIT
                     } else {
                         copy::LOGIN
                     },
@@ -891,8 +1266,8 @@ impl CompactApp {
         for url in suggestions {
             let selected =
                 copy::anisette_host(&url) == copy::anisette_host(&self.app.anisette_draft);
-            let mut text = label(copy::anisette_host(&url), SMALL_SIZE)
-                .line_height(PRESET_LINE_HEIGHT);
+            let mut text =
+                label(copy::anisette_host(&url), SMALL_SIZE).line_height(PRESET_LINE_HEIGHT);
             if selected {
                 text = text.font(weight(Weight::Semibold));
             }
@@ -987,7 +1362,14 @@ impl CompactApp {
             body = body.push(labeled(copy::SEND_ANOTHER_WAY, methods.into()));
         }
         let row_btn = |title: &'static str, tone: Tone, action: TwoFactorAction| {
-            btn_sized(title, tone, Some(Message::TwoFactor(action)), ROW_BUTTON_SIZE).width(Fill)
+            btn_sized(
+                title,
+                tone,
+                Some(Message::TwoFactor(action)),
+                ROW_BUTTON_SIZE,
+                font_set().button,
+            )
+            .width(Fill)
         };
         form_shell(
             copy::TWO_FACTOR_TITLE,
@@ -1131,11 +1513,14 @@ fn password_field(value: &str, visible: bool) -> Element<'_, Message> {
             .padding(password_padding()),
         container(
             mouse_area(
-                container(icon(if visible { icons::EYE_OFF } else { icons::EYE }, EYE_ICON_SIZE))
-                    .width(PASSWORD_TOGGLE_WIDTH)
-                    .height(CONTROL_HEIGHT)
-                    .center_x(PASSWORD_TOGGLE_WIDTH)
-                    .center_y(CONTROL_HEIGHT),
+                container(icon(
+                    if visible { icons::EYE_OFF } else { icons::EYE },
+                    EYE_ICON_SIZE
+                ))
+                .width(PASSWORD_TOGGLE_WIDTH)
+                .height(CONTROL_HEIGHT)
+                .center_x(PASSWORD_TOGGLE_WIDTH)
+                .center_y(CONTROL_HEIGHT),
             )
             .on_press(Message::TogglePasswordVisible)
             .interaction(mouse::Interaction::Pointer),
@@ -1206,8 +1591,20 @@ enum Tone {
     Secondary,
 }
 
-fn btn<'a>(title: &'static str, tone: Tone, on_press: Option<Message>) -> button::Button<'a, Message> {
-    btn_sized(title, tone, on_press, FONT_SIZE)
+fn btn<'a>(
+    title: &'static str,
+    tone: Tone,
+    on_press: Option<Message>,
+) -> button::Button<'a, Message> {
+    btn_sized(title, tone, on_press, FONT_SIZE, font_set().button)
+}
+
+fn btn_regular<'a>(
+    title: &'static str,
+    tone: Tone,
+    on_press: Option<Message>,
+) -> button::Button<'a, Message> {
+    btn_sized(title, tone, on_press, FONT_SIZE, font_set().text)
 }
 
 fn btn_sized<'a>(
@@ -1215,10 +1612,11 @@ fn btn_sized<'a>(
     tone: Tone,
     on_press: Option<Message>,
     size: f32,
+    font: Font,
 ) -> button::Button<'a, Message> {
     button(
         label(title, size)
-            .font(font_set().button)
+            .font(font)
             .width(Fill)
             .height(Fill)
             .center(),
@@ -1240,7 +1638,10 @@ fn btn_sized<'a>(
             background: Some(rgb(bg).scale_alpha(alpha).into()),
             text_color: rgb(fg).scale_alpha(alpha),
             border: Border {
-                color: border.map(rgb).unwrap_or(Color::TRANSPARENT).scale_alpha(alpha),
+                color: border
+                    .map(rgb)
+                    .unwrap_or(Color::TRANSPARENT)
+                    .scale_alpha(alpha),
                 width: if border.is_some() { 1.0 } else { 0.0 },
                 radius: CONTROL_RADIUS.into(),
             },
@@ -1336,6 +1737,54 @@ fn icon_with_color(bytes: &'static [u8], size: f32, color: u32) -> Element<'stat
         .into()
 }
 
+struct InfoHighlighter;
+
+impl iced_text::Highlighter for InfoHighlighter {
+    type Settings = ();
+    type Highlight = ();
+    type Iterator<'a>
+        = std::vec::IntoIter<(Range<usize>, Self::Highlight)>
+    where
+        Self: 'a;
+
+    fn new(_: &Self::Settings) -> Self {
+        Self
+    }
+
+    fn update(&mut self, _: &Self::Settings) {}
+
+    fn change_line(&mut self, _: usize) {}
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        line.find(':')
+            .map(|colon| vec![(0..colon + 1, ())])
+            .unwrap_or_default()
+            .into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        usize::MAX
+    }
+}
+
+#[cfg(test)]
+mod info_highlighter_tests {
+    use super::*;
+    use iced_text::Highlighter;
+
+    #[test]
+    fn highlights_only_the_status_name_and_colon() {
+        let mut highlighter = InfoHighlighter;
+        assert_eq!(
+            highlighter
+                .highlight_line("Config path: /tmp/config.toml")
+                .collect::<Vec<_>>(),
+            vec![(0..12, ())]
+        );
+        assert!(highlighter.highlight_line("plain text").next().is_none());
+    }
+}
+
 fn spinner(angle: f32, color: u32, size: f32) -> Element<'static, Message> {
     canvas(Spinner { angle, color })
         .width(size)
@@ -1409,7 +1858,9 @@ fn card_style(border: u32) -> container::Style {
 }
 
 /// Rounded, dashed drop zone; iced containers only draw solid borders.
-struct DashedBox;
+struct DashedBox {
+    highlighted: bool,
+}
 
 impl canvas::Program<Message> for DashedBox {
     type State = ();
@@ -1426,10 +1877,20 @@ impl canvas::Program<Message> for DashedBox {
         let inset = DROP_BORDER_WIDTH / 2.0;
         let path = canvas::Path::rounded_rectangle(
             Point::new(inset, inset),
-            Size::new(bounds.width - DROP_BORDER_WIDTH, bounds.height - DROP_BORDER_WIDTH),
+            Size::new(
+                bounds.width - DROP_BORDER_WIDTH,
+                bounds.height - DROP_BORDER_WIDTH,
+            ),
             (DROP_RADIUS - inset).into(),
         );
-        frame.fill(&path, rgb(PILL_BG));
+        frame.fill(
+            &path,
+            rgb(if self.highlighted {
+                DROP_HOVER_BG
+            } else {
+                PILL_BG
+            }),
+        );
         frame.stroke(
             &path,
             canvas::Stroke {
@@ -1438,7 +1899,11 @@ impl canvas::Program<Message> for DashedBox {
                     segments: &[DROP_BORDER_WIDTH * 2.0, DROP_BORDER_WIDTH],
                     offset: 0,
                 },
-                ..canvas::Stroke::default().with_color(rgb(DROP_BORDER))
+                ..canvas::Stroke::default().with_color(rgb(if self.highlighted {
+                    LINK
+                } else {
+                    DROP_BORDER
+                }))
             },
         );
         vec![frame.into_geometry()]

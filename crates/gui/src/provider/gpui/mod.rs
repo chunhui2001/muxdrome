@@ -1,14 +1,18 @@
 //! gpui-kit provider: compact window, Apple ID connect / quit.
 
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::base::SelectableText;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     div, px, relative, rgb, size, svg, AnyElement, App, AppContext, Bounds, ClickEvent,
-    ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, QuitMode, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    TaskExt, TimedTransformation, TitlebarOptions, Transformation, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    ClipboardItem, Context, Div, ElementId, Entity, ExternalPaths, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, PathPromptOptions, QuitMode,
+    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, TaskExt,
+    TimedTransformation, TitlebarOptions, Transformation, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
@@ -16,7 +20,9 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::status::{devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker};
+use crate::common::ipa::{format_file_size, inspect_ipa_on_worker};
+use crate::common::signing::sign_ipa_on_worker;
+use crate::common::status::{devices_on_worker, doctor_report, snapshot_on_worker, status_rows};
 use crate::common::style::*;
 
 pub fn run() -> anyhow::Result<()> {
@@ -69,16 +75,30 @@ struct CompactPage {
     was_waiting_password_retry: bool,
     anisette_input: Entity<InputState>,
     code_input: Entity<InputState>,
-    doctor_input: Entity<TextareaState>,
-    doctor_display_text: String,
     doctor_copied: bool,
     doctor_copy_generation: u64,
     synced_login_email: Option<String>,
     synced_anisette_draft: Option<String>,
+    _copy_shortcut_subscription: gpui_kit::Subscription,
 }
 
 impl CompactPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let copy_shortcut_subscription = cx.observe_keystrokes(|this, event, window, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if this.app.screen != Screen::IpaPreview
+                || this.app.sign_error.is_none()
+                || !event.keystroke.key.eq_ignore_ascii_case("c")
+                || !(modifiers.control || modifiers.platform)
+            {
+                return;
+            }
+
+            let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+            if !selected.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(selected));
+            }
+        });
         let mut page = Self {
             app: GuiApp::new(),
             last_height: crate::common::HOME_HEIGHT,
@@ -97,12 +117,11 @@ impl CompactPage {
                 input.set_placeholder(copy::CODE_PLACEHOLDER, window, cx);
                 input
             }),
-            doctor_input: cx.new(|cx| TextareaState::new(window, cx)),
-            doctor_display_text: String::new(),
             doctor_copied: false,
             doctor_copy_generation: 0,
             synced_login_email: None,
             synced_anisette_draft: None,
+            _copy_shortcut_subscription: copy_shortcut_subscription,
         };
         page.refresh(cx);
         page.start_prompt_poll(cx);
@@ -193,11 +212,71 @@ impl CompactPage {
         .detach();
     }
 
+    fn choose_ipa(&mut self, cx: &mut Context<Self>) {
+        if self.app.busy {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose an IPA file".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => match paths.as_slice() {
+                        [path] => {
+                            this.select_ipa(path.clone(), cx);
+                        }
+                        [] => this
+                            .app
+                            .report_ipa_error("The file picker returned no file path".into()),
+                        _ => this.app.report_ipa_error(copy::ONE_IPA_AT_A_TIME.into()),
+                    },
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => this.app.report_ipa_error(error.to_string()),
+                    Err(error) => this.app.report_ipa_error(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn select_ipa(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.app.select_ipa_path(path.clone()) {
+            cx.notify();
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = inspect_ipa_on_worker(path.clone()).await;
+            this.update(cx, |this, cx| {
+                this.app.finish_ipa_inspection(&path, result);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn start_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let email = self.email_input.read(cx).value().to_string();
         let password = self.password_input.read(cx).value().to_string();
         if self.app.waiting_password_retry() {
             if self.app.submit_password_retry(password.clone()) {
+                self.mask_password_field(window, cx);
+            } else if password.is_empty() {
+                crate::chrome::shake(window);
+            }
+            cx.notify();
+            return;
+        }
+        if self.app.signing {
+            if self.app.submit_sign_password(password.clone()) {
                 self.mask_password_field(window, cx);
             } else if password.is_empty() {
                 crate::chrome::shake(window);
@@ -242,17 +321,41 @@ impl CompactPage {
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_disconnect(result);
-                    cx.notify();
+                cx.notify();
             })
             .ok();
         })
         .detach();
     }
 
-    fn sync_window_size(&mut self, window: &mut Window) {
+    fn start_sign(&mut self, cx: &mut Context<Self>) {
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let Some((path, udid, bridge)) = self.app.begin_sign(progress_rx) else {
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { sign_ipa_on_worker(path, udid, bridge, progress_tx).await })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(path) = this.app.finish_sign(result) {
+                    this.select_ipa(path, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn sync_window_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let height = self.app.window_height();
         if (height - self.last_height).abs() > f32::EPSILON {
-            window.resize(size(px(WINDOW_WIDTH), px(height)));
+            window.defer(cx, move |window, _| {
+                window.resize(size(px(WINDOW_WIDTH), px(height)));
+            });
             self.last_height = height;
         }
     }
@@ -302,7 +405,7 @@ impl CompactPage {
 impl Render for CompactPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(window, cx);
-        self.sync_window_size(window);
+        self.sync_window_size(window, cx);
 
         let screen = self.app.screen;
         let mut root = div()
@@ -318,7 +421,8 @@ impl Render for CompactPage {
 
         root = match screen {
             Screen::Home => root.child(self.home(cx)),
-            Screen::Doctor => root.child(self.doctor(window, cx)),
+            Screen::IpaPreview => root.child(self.ipa_preview(cx)),
+            Screen::Doctor => root.child(self.doctor(cx)),
             Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
             Screen::Login => root.child(self.login(cx)),
             Screen::Anisette => root.child(self.anisette(cx)),
@@ -353,12 +457,15 @@ impl CompactPage {
                     .text_size(px(BAR_ICON_SIZE))
                     .child(copy::MENU)
                     .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.app.toggle_doctor_menu();
-                        this.doctor_copied = false;
-                        cx.notify();
-                    })),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app.toggle_doctor_menu();
+                            this.doctor_copied = false;
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
                 div()
@@ -387,15 +494,8 @@ impl CompactPage {
 
     fn home(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.app.account_on();
-        let device = self.app.device_row_label();
-        let device_icon = self.app.device_row_icon();
+        let device_row = self.device_selector_row(cx);
         let account = self.app.account_footer();
-        let device_row = device_row(device, device_icon).on_click(cx.listener(|this, _, _, cx| {
-            if this.app.toggle_device_dropdown() {
-                this.refresh_devices(cx);
-            }
-            cx.notify();
-        }));
         let entry = div()
             .id("account-entry")
             .flex_1()
@@ -413,7 +513,7 @@ impl CompactPage {
                     } else {
                         this.app.open_connect_wizard();
                     }
-                    this.sync_window_size(window);
+                    this.sync_window_size(window, cx);
                     cx.notify();
                 }),
             );
@@ -434,7 +534,232 @@ impl CompactPage {
             .child(footer_bar(Some(entry.into_any_element())))
     }
 
-    fn doctor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn device_selector_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        device_row(self.app.device_row_label(), self.app.device_row_icon()).on_click(cx.listener(
+            |this, _, _, cx| {
+                if !this.app.busy && this.app.toggle_device_dropdown() {
+                    this.refresh_devices(cx);
+                }
+                cx.notify();
+            },
+        ))
+    }
+
+    fn ipa_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.app.account_on();
+        let account = self.app.account_footer();
+        let entry = div()
+            .id("account-entry")
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(FOOTER_GAP))
+            .child(emoji(copy::ACCOUNT_ICON, SMALL_SIZE))
+            .child(div().flex_1().child(account))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.app.click_on();
+                    this.sync_window_size(window, cx);
+                    cx.notify();
+                }),
+            );
+        let controls = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(self.toggle(on, cx))
+            .child(self.device_selector_row(cx))
+            .child(self.ipa_file_card(cx));
+        let show_sign_button = self
+            .app
+            .ipa_inspection
+            .as_ref()
+            .is_some_and(|inspection| !inspection.signed);
+        let controls = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(GAP))
+            .child(controls);
+        let mut main = content().relative().child(controls);
+        if let Some(error) = self.app.sign_error.as_deref() {
+            main = main.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .text_size(px(SMALL_SIZE))
+                    .line_height(relative(LINE_HEIGHT))
+                    .text_color(rgb(DANGER))
+                    .child(SelectableText::new("sign-error", error.to_string())),
+            );
+        }
+        if show_sign_button {
+            main = main.child(
+                btn(
+                    "sign-ipa",
+                    if self.app.signing {
+                        copy::SIGNING
+                    } else {
+                        copy::SIGN
+                    },
+                    Tone::Primary,
+                    self.app.can_sign_ipa(),
+                    cx.listener(|this, _, _, cx| this.start_sign(cx)),
+                )
+                .flex_none()
+                .font_weight(FontWeight(400.))
+                .w_full(),
+            );
+        }
+        if self.app.device_dropdown_open {
+            main = main.child(self.device_dropdown(cx));
+        }
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(main)
+            .child(footer_bar(Some(entry.into_any_element())))
+    }
+
+    fn ipa_file_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.app.selected_ipa.as_ref();
+        let file_name = path
+            .and_then(|path| path.file_name().or(Some(path.as_os_str())))
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "IPA file".into());
+        let path_text = path
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let size = self
+            .app
+            .ipa_inspection
+            .as_ref()
+            .map(|inspection| format_file_size(inspection.size_bytes))
+            .unwrap_or_else(|| "—".into());
+        let header = div().flex().flex_row().items_center().gap(px(4.)).child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(file_name),
+        );
+        let header = if self.app.selected_ipa.is_some() {
+            let clear_button = div()
+                .id("clear-ipa")
+                .w(px(20.))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(CONTROL_RADIUS))
+                .child(
+                    svg()
+                        .data(icons::X)
+                        .w(px(SMALL_SIZE))
+                        .h(px(SMALL_SIZE))
+                        .text_color(rgb(MUTED)),
+                );
+            let clear_button = if self.app.device_dropdown_open || self.app.busy {
+                clear_button
+            } else {
+                clear_button
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.app.device_dropdown_open && !this.app.busy {
+                            this.app.clear_ipa();
+                            cx.notify();
+                        }
+                    }))
+            };
+            header.child(clear_button)
+        } else {
+            header
+        };
+        let metadata = div()
+            .mt(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .text_size(px(SMALL_SIZE))
+            .child(div().text_color(rgb(MUTED)).child(size));
+        let metadata = if let Some(inspection) = &self.app.ipa_inspection {
+            let (status, color) = if inspection.signed {
+                ("Signed", SUCCESS)
+            } else {
+                ("Unsigned", MUTED)
+            };
+            metadata.child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(color))
+                    .child(status),
+            )
+        } else {
+            metadata
+        };
+        let card = div()
+            .id("ipa-file-card")
+            .rounded(px(DROP_RADIUS))
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(CARD))
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(rgb(MUTED))
+                    .mt(px(2.))
+                    .child(path_text),
+            )
+            .child(metadata);
+        let card = if let Some(error) = self.app.ipa_error.as_deref() {
+            card.child(
+                div()
+                    .mt(px(6.))
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(rgb(DANGER))
+                    .child(error.to_string()),
+            )
+        } else {
+            card
+        };
+        let choose_another = div()
+            .id("choose-another-ipa")
+            .mt(px(8.))
+            .text_size(px(SMALL_SIZE))
+            .text_color(rgb(if self.app.busy { MUTED } else { LINK }))
+            .child("Choose another IPA");
+        let choose_another = if self.app.device_dropdown_open || self.app.busy {
+            choose_another
+        } else {
+            choose_another
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.app.device_dropdown_open && !this.app.busy {
+                        this.choose_ipa(cx);
+                    }
+                }))
+        };
+        card.child(choose_another)
+    }
+
+    fn doctor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = div()
             .flex_1()
             .min_h(px(0.))
@@ -445,19 +770,12 @@ impl CompactPage {
 
         if let Some(snapshot) = &self.app.snapshot {
             let report = doctor_report(snapshot);
-            let display_text = doctor_rows_text(snapshot);
-            if self.doctor_display_text != display_text {
-                self.doctor_display_text = display_text.clone();
-                self.doctor_input.update(cx, |input, cx| {
-                    input.set_value(display_text, window, cx);
-                });
-            }
             let header = div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(page_title("Doctor"))
+                .child(page_title("Info"))
                 .child(
                     div()
                         .id("doctor-copy")
@@ -472,28 +790,46 @@ impl CompactPage {
                                 .data(icons::COPY)
                                 .w(px(SMALL_SIZE))
                                 .h(px(SMALL_SIZE))
-                                .text_color(rgb(if self.doctor_copied {
-                                    SUCCESS
-                                } else {
-                                    MUTED
-                                })),
+                                .text_color(rgb(if self.doctor_copied { SUCCESS } else { MUTED })),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
                             this.flash_doctor_copy(cx);
                         })),
                 );
-            body = body.child(header).child(
-                Textarea::new(&self.doctor_input)
-                    .h(px(220.))
-                    .readonly(true)
-                    .appearance(false)
-                    .bordered(false)
-                    .text_size(px(SMALL_SIZE)),
+            body = body.child(header);
+            let rows = status_rows(snapshot);
+            let row_count = rows.len();
+            let mut display_text = String::new();
+            let mut highlights = Vec::with_capacity(row_count);
+            for (index, (name, value)) in rows.into_iter().enumerate() {
+                let label_start = display_text.len();
+                display_text.push_str(name);
+                highlights.push((
+                    label_start..display_text.len(),
+                    HighlightStyle {
+                        color: Some(rgb(MUTED).into()),
+                        ..Default::default()
+                    },
+                ));
+                display_text.push_str(": ");
+                display_text.push_str(&value);
+                if index + 1 < row_count {
+                    display_text.push('\n');
+                }
+            }
+            body = body.child(
+                div()
+                    .w_full()
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(rgb(TEXT))
+                    .child(
+                        SelectableText::new("doctor-status", display_text).highlights(highlights),
+                    ),
             );
         } else {
             body = body
-                .child(page_title("Doctor"))
+                .child(page_title("Info"))
                 .child(hint(if self.app.loading {
                     "Loading…"
                 } else {
@@ -504,10 +840,7 @@ impl CompactPage {
     }
 
     fn device_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let unavailable = self
-            .app
-            .device_search_error
-            .is_some()
+        let unavailable = self.app.device_search_error.is_some()
             || self
                 .app
                 .snapshot
@@ -517,9 +850,11 @@ impl CompactPage {
         let mut panel = div()
             .id("device-dropdown")
             .absolute()
-            .top(px(
-                CONTENT_PAD_Y + TOGGLE_HEIGHT + GAP + CONTROL_HEIGHT + GAP,
-            ))
+            .top(px(CONTENT_PAD_Y
+                + TOGGLE_HEIGHT
+                + GAP
+                + CONTROL_HEIGHT
+                + GAP))
             .left(px(CONTENT_PAD_X))
             .right(px(CONTENT_PAD_X))
             .rounded(px(CONTROL_RADIUS))
@@ -534,7 +869,7 @@ impl CompactPage {
         if !self.app.devices.is_empty() {
             for (index, device) in self.app.devices.iter().take(10).enumerate() {
                 let udid = device.udid.clone();
-                let selected = self.app.selected_device.as_deref() == Some(&device.udid);
+                let selected = self.app.is_selected_device(&device.udid);
                 let description =
                     format!("{}：{} · {}", device.name, device.model, device.connection);
                 let row = div()
@@ -542,12 +877,12 @@ impl CompactPage {
                     .flex_none()
                     .h(px(46.))
                     .rounded(px(CONTROL_RADIUS - 2.))
-                    .px(px(SELECT_PAD_X))
+                    .px(px(DEVICE_OPTION_PAD_X))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(SELECT_GAP))
-                    .child(device_icon(device.kind_icon, SMALL_SIZE))
+                    .gap(px(DEVICE_OPTION_ICON_GAP))
+                    .child(device_icon(device.kind_icon, DEVICE_LIST_ICON_SIZE))
                     .child(
                         div()
                             .flex_1()
@@ -598,7 +933,12 @@ impl CompactPage {
         } else {
             copy::DEVICE_SEARCH_HINT.into()
         };
-        panel = panel.h(px(68.)).px(px(SELECT_PAD_X)).flex_row().items_center();
+        panel = panel
+            .h(px(68.))
+            .px(px(SELECT_PAD_X))
+            .flex_row()
+            .items_center()
+            .gap(px(DEVICE_OPTION_ICON_GAP));
         if !unavailable {
             panel = panel.child(preset_spinner("device-search"));
         }
@@ -647,7 +987,7 @@ impl CompactPage {
                     } else {
                         this.app.open_connect_wizard();
                     }
-                    this.sync_window_size(window);
+                    this.sync_window_size(window, cx);
                     cx.notify();
                 }),
             );
@@ -684,9 +1024,43 @@ impl CompactPage {
             .text_color(rgb(MUTED))
             .text_center();
         if on || self.app.device_dropdown_open {
-            copy::DROP_IPA
-                .lines()
-                .fold(area, |area, line| area.child(line))
+            let area = if let Some(error) = self.app.ipa_error.as_deref() {
+                area.child(error.to_string())
+            } else if let Some(path) = self.app.selected_ipa.as_ref() {
+                let file_name = path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                area.child(file_name).child(path.display().to_string())
+            } else {
+                copy::DROP_IPA
+                    .lines()
+                    .fold(area, |area, line| area.child(line))
+            };
+            if on && !self.app.device_dropdown_open {
+                area.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.choose_ipa(cx)),
+                )
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    match paths.paths() {
+                        [path] => {
+                            this.select_ipa(path.clone(), cx);
+                        }
+                        [] => this
+                            .app
+                            .report_ipa_error("The dropped item had no file path".into()),
+                        _ => this.app.report_ipa_error(copy::ONE_IPA_AT_A_TIME.into()),
+                    }
+                    cx.notify();
+                }))
+                .drag_over::<ExternalPaths>(|style, _, _, _| {
+                    style.border_color(rgb(LINK)).bg(rgb(DROP_HOVER_BG))
+                })
+            } else {
+                area
+            }
         } else {
             area.child(copy::ACCOUNT_DISCONNECTED)
                 .child(copy::CLICK_TO_CONNECT)
@@ -694,7 +1068,7 @@ impl CompactPage {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         this.app.open_connect_wizard();
-                        this.sync_window_size(window);
+                        this.sync_window_size(window, cx);
                         cx.notify();
                     }),
                 )
@@ -742,19 +1116,22 @@ impl CompactPage {
 
     fn login(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let connecting = self.app.login_connecting();
+        let signing = self.app.signing;
         form_shell(
             "login-scroll",
             copy::CONNECT_TITLE,
             form_body()
                 .child(labeled(
                     copy::APPLE_ID,
-                    field_input(&self.email_input, "apple-id-email"),
+                    field_input(&self.email_input, "apple-id-email").disabled(signing),
                 ))
                 .child(labeled(copy::PASSWORD, self.password_field(cx)))
                 .child(if connecting {
                     hint(copy::CONNECTING).into_any_element()
                 } else if let Some(error) = self.app.error.clone() {
                     error_text(error).into_any_element()
+                } else if signing {
+                    hint(copy::SIGN_PASSWORD_HINT).into_any_element()
                 } else {
                     hint(copy::PASSWORD_SAVED).into_any_element()
                 }),
@@ -778,6 +1155,8 @@ impl CompactPage {
                     "login-submit",
                     if connecting {
                         copy::CONNECTING
+                    } else if signing {
+                        copy::SUBMIT
                     } else {
                         copy::LOGIN
                     },
@@ -907,16 +1286,15 @@ impl CompactPage {
             let mut methods = div().w_full().flex().flex_col().gap(px(GAP));
             if let Some(params) = params.as_ref() {
                 if params.can_send_devices {
-                    methods = methods.child(
-                        method_card("2fa-devices", copy::SEND_TO_DEVICES).on_click(cx.listener(
-                            |this, _, _, cx| {
+                    methods =
+                        methods.child(method_card("2fa-devices", copy::SEND_TO_DEVICES).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.submit_two_factor(
                                     TwoFactorCallbackResponse::SendToDevices,
                                     cx,
                                 );
-                            },
-                        )),
-                    );
+                            }),
+                        ));
                 }
                 for (id, number) in &params.numbers {
                     let sms_id = *id;
@@ -1017,16 +1395,17 @@ fn footer_bar(account: Option<AnyElement>) -> Div {
 }
 
 fn spaced_label(text: &'static str, color: u32) -> Div {
-    text.chars().fold(
-        div()
-            .flex()
-            .flex_row()
-            .text_size(px(TOGGLE_LABEL_SIZE))
-            .font_weight(FontWeight::BOLD)
-            .text_color(rgb(color)),
-        |row, ch| row.child(SharedString::from(ch.to_string())),
-    )
-    .gap(px(TOGGLE_LETTER_SPACING))
+    text.chars()
+        .fold(
+            div()
+                .flex()
+                .flex_row()
+                .text_size(px(TOGGLE_LABEL_SIZE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(color)),
+            |row, ch| row.child(SharedString::from(ch.to_string())),
+        )
+        .gap(px(TOGGLE_LETTER_SPACING))
 }
 
 // gpui draws Apple Color Emoji larger and wider than WebKit at the same font size.
@@ -1296,12 +1675,13 @@ fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<
     if checking {
         base
     } else {
-        base.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-            let url = this.anisette_input.read(cx).value().to_string();
-            this.app.anisette_draft = url;
-            this.app.submit_anisette();
-            cx.notify();
-        }))
+        base.cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                let url = this.anisette_input.read(cx).value().to_string();
+                this.app.anisette_draft = url;
+                this.app.submit_anisette();
+                cx.notify();
+            }))
     }
 }
 

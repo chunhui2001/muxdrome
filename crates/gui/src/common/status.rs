@@ -168,7 +168,7 @@ pub fn doctor_rows_text(snapshot: &DoctorSnapshot) -> String {
 }
 
 pub fn doctor_report(snapshot: &DoctorSnapshot) -> String {
-    format!("Doctor\n{}", doctor_rows_text(snapshot))
+    format!("Info\n{}", doctor_rows_text(snapshot))
 }
 
 #[allow(dead_code)]
@@ -206,7 +206,7 @@ mod tests {
         };
         let report = doctor_report(&snapshot);
 
-        assert!(report.starts_with("Doctor\n"));
+        assert!(report.starts_with("Info\n"));
         assert!(report.contains("Apple ID: d***@example.com"));
         assert!(!report.contains("dev@example.com"));
     }

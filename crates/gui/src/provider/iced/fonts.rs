@@ -34,11 +34,31 @@ struct Instance {
 }
 
 const INSTANCES: [Instance; 5] = [
-    Instance { family: TEXT_FAMILY, opsz: 17.0, wght: 400.0 },
-    Instance { family: TEXT_FAMILY, opsz: 17.0, wght: 600.0 },
-    Instance { family: TEXT_FAMILY, opsz: 17.0, wght: 700.0 },
-    Instance { family: BUTTON_FAMILY, opsz: 17.0, wght: 650.0 },
-    Instance { family: TOGGLE_FAMILY, opsz: 22.0, wght: 700.0 },
+    Instance {
+        family: TEXT_FAMILY,
+        opsz: 17.0,
+        wght: 400.0,
+    },
+    Instance {
+        family: TEXT_FAMILY,
+        opsz: 17.0,
+        wght: 600.0,
+    },
+    Instance {
+        family: TEXT_FAMILY,
+        opsz: 17.0,
+        wght: 700.0,
+    },
+    Instance {
+        family: BUTTON_FAMILY,
+        opsz: 17.0,
+        wght: 650.0,
+    },
+    Instance {
+        family: TOGGLE_FAMILY,
+        opsz: 22.0,
+        wght: 700.0,
+    },
 ];
 
 pub struct Fonts {
@@ -63,8 +83,14 @@ impl Fonts {
                 Self {
                     data: Vec::new(),
                     text: system,
-                    button: Font { weight: Weight::Semibold, ..system },
-                    toggle: Font { weight: Weight::Bold, ..system },
+                    button: Font {
+                        weight: Weight::Semibold,
+                        ..system
+                    },
+                    toggle: Font {
+                        weight: Weight::Bold,
+                        ..system
+                    },
                 }
             }
         }
@@ -152,7 +178,9 @@ struct Renamed<'a, P> {
 impl<'a, P: FontTableProvider> Renamed<'a, P> {
     fn new(inner: &'a P, family: &str) -> anyhow::Result<Self> {
         let data = inner.read_table_data(tag::NAME).map_err(debug)?;
-        let table = ReadScope::new(&data).read::<NameTable<'_>>().map_err(debug)?;
+        let table = ReadScope::new(&data)
+            .read::<NameTable<'_>>()
+            .map_err(debug)?;
         let mut table = owned::NameTable::try_from(&table).map_err(debug)?;
         table.replace_entries(NameTable::FONT_FAMILY_NAME, family);
         table.replace_entries(NameTable::TYPOGRAPHIC_FAMILY_NAME, family);
@@ -202,7 +230,8 @@ mod tests {
             let name = provider.read_table_data(tag::NAME).expect("name");
             let name = ReadScope::new(&name).read::<NameTable<'_>>().expect("name");
             assert_eq!(
-                name.string_for_id(NameTable::TYPOGRAPHIC_FAMILY_NAME).as_deref(),
+                name.string_for_id(NameTable::TYPOGRAPHIC_FAMILY_NAME)
+                    .as_deref(),
                 Some(instance.family)
             );
         }

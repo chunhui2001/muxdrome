@@ -386,7 +386,10 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("content-type", HeaderValue::from_static("text/x-xml-plist"));
         headers.insert("x-apple-i-md", HeaderValue::from_static("fake-md-material"));
-        headers.insert("x-apple-gs-token", HeaderValue::from_static("fake-gs-token"));
+        headers.insert(
+            "x-apple-gs-token",
+            HeaderValue::from_static("fake-gs-token"),
+        );
         headers.insert("cookie", HeaderValue::from_static("fake-cookie-val"));
 
         let out = format_as_curl_with_sensitive(
@@ -425,4 +428,3 @@ mod tests {
         assert!(out.contains("<plist>fake-body</plist>"));
     }
 }
-

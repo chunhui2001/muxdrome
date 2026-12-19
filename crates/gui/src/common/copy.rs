@@ -4,9 +4,8 @@ pub const TITLE: &str = "muxdrome";
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const OFF: &str = "OFF";
 pub const ON: &str = "ON";
-pub const NO_DEVICE: &str = "No device";
-pub const SELECT_DEVICE: &str = "Select a device";
-pub const DEVICE_PLACEHOLDER: &str = "Device";
+pub const NO_DEVICE_SELECTED: &str = "No Device Selected";
+pub const DEVICE_UNAVAILABLE: &str = "unavailable";
 pub const USBMUXD_UNREACHABLE: &str = "usbmuxd unreachable";
 pub const DEVICE_SEARCHING: &str = "Searching for devices…";
 pub const DEVICE_WAITING: &str = "Waiting for a device to connect";
@@ -16,6 +15,14 @@ pub const DEVICE_SEARCH_ERROR: &str = "usbmuxd is unreachable. Check the connect
 pub const ACCOUNT_DISCONNECTED: &str = "Account disconnected";
 pub const CLICK_TO_CONNECT: &str = "Click to connect Apple ID";
 pub const DROP_IPA: &str = "Drop IPA here\nor click to choose";
+pub const ONLY_IPA_FILES: &str = "Only IPA files are accepted";
+pub const SIGN: &str = "Sign";
+pub const SIGNING: &str = "Signing…";
+pub const SIGN_PASSWORD_HINT: &str = "Enter the Apple ID password to continue signing.";
+#[cfg(feature = "gpui")]
+pub const ONE_IPA_AT_A_TIME: &str = "Choose one IPA file at a time";
+#[cfg(not(target_os = "macos"))]
+pub const FILE_PICKER_UNAVAILABLE: &str = "File selection is unavailable on this platform";
 pub const NOT_CONNECTED: &str = "Not connected";
 pub const CONNECT_TITLE: &str = "Connect Apple ID";
 pub const APPLE_ID: &str = "Apple ID";
@@ -84,7 +91,37 @@ pub fn window_error(message: &str) -> String {
     out
 }
 
+pub fn window_sign_error(message: &str) -> String {
+    let message = message.trim();
+    if message.is_empty() {
+        return "Signing failed; retry".into();
+    }
+
+    let mut out = message.to_string();
+    out = out.replace("; run muxdrome connect again", ". Try again.");
+    out = out.replace("run muxdrome connect first", "connect an Apple ID account");
+    out = out.replace("run muxdrome connect", "connect an Apple ID account");
+    out = out.replace("anisette_url", "URL");
+    if out.eq_ignore_ascii_case("verification code incorrect") {
+        return TWO_FACTOR_BAD.into();
+    }
+    out
+}
+
 #[allow(dead_code)]
 pub fn config_missing_banner(path: &std::path::Path, hint: &str) -> String {
     format!("Config file missing at {}. {hint}", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_sign_error;
+
+    #[test]
+    fn signing_error_keeps_all_lines() {
+        assert_eq!(
+            window_sign_error("Signing failed\nAdditional detail"),
+            "Signing failed\nAdditional detail"
+        );
+    }
 }

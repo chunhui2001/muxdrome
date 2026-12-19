@@ -48,6 +48,7 @@
     .win.form { height: 340px; }
     .win.tall { height: 400px; }
     .win.wide { width: 360px; height: 420px; }
+    .win.sign-error { height: 305px; }
     .bar {
       height: 28px;
       background: var(--chrome);
@@ -173,6 +174,23 @@
     }
     .file .badge { font-weight: 650; color: var(--text); }
     .file .clear { margin-top: 8px; font-size: 11px; color: #0a60d0; }
+    .ipa-status { margin-top: 8px; text-align: right; font-size: 11px; font-weight: 650; color: var(--muted); }
+    .ipa-status.error { color: #b42318; text-align: left; }
+    .sign-error .preview-controls {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: var(--stack-gap);
+    }
+    .sign-error .file { flex: 0 0 auto; }
+    .sign-error .error-text {
+      flex: 0 0 auto;
+      color: #b42318;
+      font-size: 11px;
+      line-height: 1.35;
+      user-select: text;
+    }
+    .sign-error .btn { flex: 0 0 32px; }
     .btn {
       height: 32px;
       border: 0;
@@ -181,6 +199,7 @@
       color: #fff;
       font-weight: 650;
     }
+    .btn.regular { font-weight: 400; }
     .btn.secondary {
       background: #fff;
       color: var(--text);
@@ -426,7 +445,7 @@
 <body>
   <div class="gallery-head" id="head">
     <h1>muxdrome GUI 设计稿 v0.17</h1>
-    <p class="note">第一次启动默认显示 OFF 主屏。空态主屏默认 240×300。自定义标题栏：左上汉堡，中间 muxdrome，右上关闭。OFF / ON 只表示 Apple ID 账号会话；点 ON 先确认再断开。LOGIN 沉底。同一设备的 USB / network 合成一行。恰好一台设备时自动选定。下拉每项有设备类型图标，两行都不换行；有超长项时窗口加宽，收起后回到 240。多设备未选时仍可 Sign，Install 必须先选定一台。Sign 带上当前 UDID。不能直接装到当前设备时显示 Sign。签名显示阶段文案和进行中动画，不写数字百分比；安装进度用百分比。进行中禁用开关、下拉和换包。Cancel 中止任务并回到预览。2FA 在 Resend 后仍收不到码时出现 Need another way。预览、进度、结果和登录相关页 240×340；证书和设置 360×420。</p>
+    <p class="note">第一次启动默认显示 OFF 主屏。空态主屏默认 240×300。自定义标题栏：左上汉堡，中间 muxdrome，右上关闭。OFF / ON 只表示 Apple ID 账号会话；点 ON 先确认再断开。LOGIN 沉底。同一设备的 USB / network 合成一行。恰好一台设备时自动选定。下拉每项有设备类型图标，两行都不换行；有超长项时窗口加宽，收起后回到 240。多设备未选时仍可 Sign，Install 必须先选定一台。Sign 带上当前 UDID。不能直接装到当前设备时显示 Sign。Signed / Unsigned 是 IPA 文件属性，显示在文件卡片内；默认不显示签名错误区域，签名失败时在预览区下方、Sign 上方显示完整错误文案，窗口按错误文本高度动态增加。进行中禁用开关、下拉和换包。Cancel 中止任务并回到预览。2FA 在 Resend 后仍收不到码时出现 Need another way。IPA 预览页 240×305，签名错误时按错误文本高度增加；进度、结果和登录相关页 240×340；证书和设置 360×420。</p>
   </div>
   <div class="grid" id="grid"></div>
   <template id="chrome">
@@ -764,7 +783,7 @@
               <div class="meta"><span>24.6 MB</span><span class="badge">Unsigned</span></div>
               <div class="clear">Choose another IPA</div>
             </div>
-            <button class="btn">Sign</button>
+            <button class="btn regular">Sign</button>
           </div>
           <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
         </div>`,
@@ -781,7 +800,7 @@
               <div class="hint">Current device is not in this profile.</div>
               <div class="clear">Choose another IPA</div>
             </div>
-            <button class="btn">Sign</button>
+            <button class="btn regular">Sign</button>
           </div>
           <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
         </div>`,
@@ -793,10 +812,11 @@
             <div class="select busy"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
             <div class="file">
               <div class="fn">Demo-unsigned.ipa</div>
-              <div class="status">code signing</div>
-              <div class="progress sign"><i></i></div>
+              <div class="path">~/Downloads/Demo-unsigned.ipa</div>
+              <div class="meta"><span>24.6 MB</span><span class="badge">Unsigned</span></div>
+              <div class="clear">Choose another IPA</div>
             </div>
-            <button class="btn" disabled>Signing…</button>
+            <button class="btn regular" disabled>Signing…</button>
             <button class="btn secondary">Cancel</button>
           </div>
           <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
@@ -861,7 +881,7 @@
               <div class="hint">Sign is available. Select a device to install.</div>
               <div class="clear">Choose another IPA</div>
             </div>
-            <button class="btn">Sign</button>
+            <button class="btn regular">Sign</button>
           </div>
           <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
         </div>`,
@@ -939,16 +959,23 @@
           <div class="footer"><span class="grow"></span><span>v0.1.0</span></div>
         </div>`,
       "sign-error": `
-        <div class="win form">
+        <div class="win sign-error">
           ${chrome}
           <div class="content">
-            <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
-            <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
-            <div class="file">
-              <div class="fn">Sign failed</div>
-              <div class="error">Apple free-account App ID limit reached for this week.</div>
+            <div class="preview-controls">
+              <div class="toggle"><div class="label">ON</div><div class="knob"></div></div>
+              <div class="select"><span class="dev phone"></span><span class="name">小徐姐姐 · USB</span><span>▾</span></div>
+              <div class="file">
+                <div class="fn">Demo-unsigned.ipa</div>
+                <div class="path">~/Downloads/Demo-unsigned.ipa</div>
+                <div class="meta"><span>24.6 MB</span><span class="badge">Unsigned</span></div>
+                <div class="clear">Choose another IPA</div>
+              </div>
             </div>
-            <button class="btn">Back to package</button>
+            <div class="error-text">
+              Certificate limit reached: existing certificates were not revoked (revoking would invalidate apps already signed with them)
+            </div>
+            <button class="btn regular">Sign</button>
           </div>
           <div class="footer"><span>👤</span><span class="grow">d***@example.com</span><span>v0.1.0</span></div>
         </div>`,
@@ -1073,10 +1100,10 @@
       accounts: [240, 340], login: [240, 340], "login-busy": [240, 340], "login-error": [240, 340],
       anisette: [240, 400], "anisette-error": [240, 400], twofa: [240, 340],
       "twofa-error": [240, 340], "twofa-need": [240, 340], "twofa-sms": [240, 400],
-      "certs-limit": [240, 340], unsigned: [240, 340], resign: [240, 340],
-      signing: [240, 340], signed: [240, 340], "signed-nodevice": [240, 340],
-      "sign-pick": [240, 340], "signed-pick": [240, 340], "password-rejected": [240, 340],
-      installing: [240, 340], success: [240, 340], error: [240, 340], "sign-error": [240, 340],
+      "certs-limit": [240, 340], unsigned: [240, 305], resign: [240, 305],
+      signing: [240, 305], signed: [240, 305], "signed-nodevice": [240, 305],
+      "sign-pick": [240, 305], "signed-pick": [240, 305], "password-rejected": [240, 340],
+      installing: [240, 340], success: [240, 340], error: [240, 340], "sign-error": [240, 305],
       certs: [360, 420], "certs-offline": [360, 420], settings: [360, 420],
     };
 
@@ -1137,6 +1164,13 @@
       document.body.innerHTML = screens[only];
       fillScrollList(document);
       layoutDropdowns(document);
+      if (only === "sign-error") {
+        const win = document.querySelector(".win.sign-error");
+        const error = document.querySelector(".error-text");
+        const dynamicHeight = size[1] + Math.ceil(error.getBoundingClientRect().height + 8);
+        win.style.height = dynamicHeight + "px";
+        document.body.style.height = dynamicHeight + "px";
+      }
       if (dropdownScreens.has(only)) {
         const win = document.querySelector(".win");
         const overlay = document.querySelector(".overlay");
