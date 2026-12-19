@@ -5,8 +5,10 @@
 //! provider upgrade stays local.
 
 pub mod account;
+pub mod anisette;
 pub mod app;
 pub mod copy;
+pub mod icons;
 pub mod interact;
 pub mod logging;
 pub mod status;

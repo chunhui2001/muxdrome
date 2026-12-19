@@ -37,6 +37,23 @@ pub struct DoctorSnapshot {
 pub async fn snapshot() -> Result<DoctorSnapshot> {
     let inspected = config::inspect()?;
     let session = keychain_session(&inspected.config);
+    snapshot_for_config(inspected, session).await
+}
+
+/// Collect GUI status without probing the keychain.
+///
+/// The GUI can show devices and the configured account without reading a
+/// stored password. `Unknown` indicates that the keychain session was not
+/// checked.
+pub async fn snapshot_without_keychain() -> Result<DoctorSnapshot> {
+    let inspected = config::inspect()?;
+    snapshot_for_config(inspected, KeychainSession::Unknown).await
+}
+
+async fn snapshot_for_config(
+    inspected: config::InspectedConfig,
+    session: KeychainSession,
+) -> Result<DoctorSnapshot> {
     let (usbmuxd_reachable, devices_total, devices_usb) = device_counts().await;
     Ok(DoctorSnapshot {
         config_path: inspected.path,

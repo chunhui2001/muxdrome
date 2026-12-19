@@ -31,6 +31,9 @@ pub const BAR_TITLE_SIZE: f32 = 12.0;
 pub const CONTENT_PAD_X: f32 = 12.0;
 pub const CONTENT_PAD_Y: f32 = 8.0;
 pub const GAP: f32 = 8.0;
+pub const FIELD_LABEL_GAP: f32 = 2.0;
+pub const FIELD_LABEL_PAD_X: f32 = 2.0;
+pub const FIELD_LABEL_LINE_HEIGHT: f32 = 1.15;
 
 pub const TOGGLE_HEIGHT: f32 = 42.0;
 pub const TOGGLE_BORDER: f32 = 1.5;
@@ -66,9 +69,11 @@ pub const PRESET_PAD_X: f32 = 8.0;
 pub const PRESET_PAD_Y: f32 = 5.0;
 pub const PRESET_LINE_HEIGHT: f32 = 1.25;
 pub const METHOD_PAD_Y: f32 = 6.0;
-pub const ACCOUNT_PAD_X: f32 = 10.0;
-pub const ACCOUNT_PAD_Y: f32 = 8.0;
 pub const DISABLED_OPACITY: f32 = 0.45;
+pub const SPINNER_SIZE: f32 = 14.0;
+pub const EYE_ICON_SIZE: f32 = 14.0;
+pub const CHEVRON_SIZE: f32 = 12.0;
+pub const PASSWORD_TOGGLE_WIDTH: f32 = 22.0;
 
 pub const SHEET_PAD_X: f32 = 10.0;
 pub const SHEET_PAD_TOP: f32 = 8.0;

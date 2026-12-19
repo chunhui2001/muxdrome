@@ -1,7 +1,7 @@
 # GUI 设计与用户体验
 
 日期：2026-12-19  
-状态：设计稿 v0.17，已确认。迭代 6 已按本文改紧凑壳与登录；设备下拉、签装、左上菜单分别在迭代 7–9。  
+状态：设计稿 v0.19，已确认。输入框与上方说明文字的间距为 2px，标签相对输入框左边框内缩 2px。Suggested 与下方列表使用同一间距。代码已同步。
 范围：正式 GUI 的窗口、信息架构和点击路径。不改 CLI。  
 选型仍以 [10-gui-tech-choice.md](10-gui-tech-choice.md) 为准：默认 **gpui-kit**，构建可选 iced。业务仍只走 `muxdrome-core`。
 
@@ -30,7 +30,7 @@
 | 9 | 空态主屏默认 240×300，内容页可增高 | 预览、进度、成功、失败、登录、2FA、2FA Need another way、满证、密码被拒提示用 240×340。Anisette 和 2FA 换方式展开用 240×400。证书和设置用 360×420。下拉可以超出窗口高度。有超长下拉项时窗口加宽，收起后回到 240。菜单仍不撑大空态主屏 |
 | 10 | 密码只进钥匙串 | 登录页不放 Remember password。Start automatically 留给后续 launchd 守护 |
 | 11 | 满证按钮沉底 | 满证页的 Revoke selected / Refuse 固定在窗口底部 |
-| 12 | 登录向导 Back 沉底 | 选账号、登录、Anisette 页的 Back 与主按钮同一行，Back 在左 |
+| 12 | 登录向导 Back 沉底 | 登录、Anisette 页的 Back 与主按钮同一行，Back 在左 |
 | 13 | 2FA 三按钮沉底 | 2FA 页的 Submit / Resend / Cancel 固定在窗口底部同一行 |
 | 14 | 补齐缺口状态 | 登录失败、2FA 换方式、无设备、多设备未选、usbmuxd 不可达、签名失败、设置保存与切换账号都有对照图 |
 | 15 | 2FA 换方式只在需要时展开 | 默认 2FA 页只保留 Submit / Resend / Cancel。Resend 后仍收不到码时，出现 `Need another way`；点开后才展开换方式 |
@@ -48,7 +48,6 @@
 | 屏幕 | 图 |
 |------|----|
 | 第一次启动 | ![第一次启动](assets/gui-ux/launch.png) |
-| 选账号 | ![选账号](assets/gui-ux/accounts.png) |
 | 登录 | ![登录](assets/gui-ux/login.png) |
 | 登录中 | ![登录中](assets/gui-ux/login-busy.png) |
 | 登录失败 | ![登录失败](assets/gui-ux/login-error.png) |
@@ -97,7 +96,7 @@ open docs/assets/gui-ux/mockups.html
 ## 窗口
 
 - 第一次启动、空态主屏、OFF、doctor 菜单、断开确认：**240×300**。下拉打开时高度仍是 300；没有超长项时宽度仍是 240，有超长项时加宽到能放下最长一行。收起下拉后，宽度回到 240。
-- 选账号、登录、登录中、登录失败、2FA、2FA 验证码错误、2FA Need another way、满证、预览、进度、成功、失败、密码被拒提示：**240×340**。
+- 登录、登录中、登录失败、2FA、2FA 验证码错误、2FA Need another way、满证、预览、进度、成功、失败、密码被拒提示：**240×340**。
 - Anisette、Anisette 不可用、2FA 换方式：**240×400**。
 - 证书、设置：**360×420**。
 - 关闭系统标题栏，改用自定义标题栏：左侧汉堡，中间 `muxdrome`，右侧关闭。不显示 macOS 红绿灯。
@@ -106,6 +105,7 @@ open docs/assets/gui-ux/mockups.html
 - 汉堡和 doctor 菜单画在窗口内部。设备下拉用覆盖层，可以超出窗口高度显示。窗口高度保持不变。有超长项时窗口宽度跟着加宽。收起下拉后宽度回到 240。预览、进度和结果页保持 240 宽。
 - 页内内容超出限定高度时，内容区可以上下滑动，不显示纵向滚动条。底部操作按钮和版本号留在窗口底部。
 - 输入框获得焦点时，不画外边框阴影。
+- 输入框与上方说明文字的间距是 2px。`Suggested` 与下方备选列表使用同一间距。这些说明文字相对输入框左边框内缩 2px。
 - 两套壳共用 `crates/gui/src/common/style.rs` 里的颜色、字号和尺寸。数值来自 [assets/gui-ux/mockups.html](assets/gui-ux/mockups.html)：正文 13px、行高 1.35；标题栏高 28、菜单与关闭 14px、标题 12px / 600；开关高 42、边框 1.5px、标签 22px / 700 / 字距 1px；设备行高 32、圆角 8、间距 6；投放区边框 1.5px 虚线、圆角 10；底栏高 26、字号 11。断开确认页是盖住主屏的底栏面板，左右边距 10，按钮沉底。
 - 字体使用系统 SF。iced 在启动时从 `/System/Library/Fonts/SFNS.ttf` 生成静态实例，缓存在 `~/Library/Caches/muxdrome/fonts/`。
 - 界面文案先用英文。CLI 固定错误保留原意；其中的 `run muxdrome …` 换成窗口里的下一步。本文用中文说明操作。
@@ -120,7 +120,7 @@ App 第一次启动、以及之后每次启动且钥匙串会话缺失时，默�
 - 还没有设备时，设备行显示 `No device`。若启动时已经插着设备，这一行显示该设备的名字和连接类型。
 - 文件区：`Account disconnected` / `Click to connect Apple ID`。此时不能 Sign / Install。
 - 底栏：`Not connected`。
-- 点 OFF 或底栏账号入口后，才进入登录。多账号时先选账号。
+- 点 OFF 或底栏账号入口后，直接进入登录界面；若配置了当前 Apple ID 则预填该账号。已保存的多账号选择仅在 CLI 中提供。
 
 之后启动时，若钥匙串会话仍在，默认显示 **ON** 主屏。
 
@@ -131,10 +131,7 @@ flowchart TD
   launch[Launch] --> session{KeychainSession}
   session -->|missing| off[HomeOff]
   session -->|present| home[HomeOn]
-  off -->|OFF or account| pick{KnownAccounts}
-  pick -->|many| accounts[ChooseAccount]
-  pick -->|one or none| login[Login]
-  accounts --> login
+  off -->|OFF or account| login[Login]
   login -->|Back| off
   login -->|LOGIN| anisette{NeedAnisette}
   anisette -->|yes| anisettePage[Anisette]
@@ -182,15 +179,15 @@ flowchart TD
 
 OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 
-- 若 `accounts` 里已有多个账号，先列出脱敏邮箱，并提供输入新邮箱。只有一个或没有时，直接进登录页。账号多于窗口高度时，账号列表在页内滚动，窗口仍是 240×340。
-- 登录页字段：Apple ID、密码（掩码），都有可见标签。
-- 选账号、登录、Anisette 三页都不在左上角放 Back。底部一行沉底：左边 **Back**，右边主按钮。
-- 登录页主按钮是 **LOGIN**，位于版本号上方。点击后走现有 `connect` / GUI `Interact`。连接过程中按钮变为 **Connecting…** 并禁用，Back 也禁用。
-- 错密时留在登录页，显示固定文案，可再输入。Anisette 不可用时留在 Anisette 页，显示固定文案，可改 URL 后再 Continue。
-- 登录页或选账号页点 **Back** 回到 OFF。无 Register account，无 Forgot password。Sign 过程中因钥匙串密码被拒而进入的登录页，Back 回到密码被拒提示页；登录成功后回到当前包预览。
+- 点 OFF 或底栏账号入口直接进入登录页。若配置了当前 Apple ID 则预填该账号；可编辑 Apple ID。多账号列表选择仅由 CLI 提供。
+- 登录页字段：Apple ID、密码（掩码），都有可见标签。标签与输入框间距 2px，标签相对输入框左边框内缩 2px。密码框右侧有眼睛图标：掩码时是睁眼，点一下显示明文并换成闭眼，再点回到掩码。离开登录页后恢复掩码。
+- 登录、Anisette 两页都不在左上角放 Back。底部一行沉底：左边 **Back**，右边主按钮。
+- 登录页主按钮是 **LOGIN**，位于版本号上方。点击后走现有 `connect` / GUI `Interact`。未输入密码就点 **LOGIN** 时，窗口轻微左右晃一下，并显示 `Enter the Apple ID password.`。连接过程中按钮变为 **Connecting…** 并禁用，Back 也禁用。
+- 错密时留在登录页，按钮恢复为 **LOGIN**，显示固定文案，可再输入。Anisette 不可用时留在 Anisette 页，显示固定文案，可改 URL 后再 Continue。
+- 登录页点 **Back** 回到 OFF。无 Register account，无 Forgot password。Sign 过程中因钥匙串密码被拒而进入的登录页，Back 回到密码被拒提示页；登录成功后回到当前包预览。
 - 密码成功后写入钥匙串。页面只说明这一点，不放 Remember password。
 - 若配置缺少 Anisette URL，LOGIN 之后进入 Anisette 页，写回 `config.toml` 的非秘密字段。Sign 时若缺少 Anisette URL，也进入这一页；点 **Continue** 后回到当前包预览，再点 Sign。这一路上的 **Back** 回到当前包预览。
-- Anisette 页给出与 CLI 相同的备选地址，点一项就把完整 URL 填进输入框。用户仍可改，再点 **Continue**。备选顺序与 `suggested_anisette_urls()` 一致：
+- Anisette 页给出与 CLI 相同的备选地址，点一项就把完整 URL 填进输入框。用户仍可改，再点 **Continue**。这一页显示时，对全部 Suggested URL 做与 Continue 相同的 `/v3/client_info` 预检。预检进行中，每一项右侧显示旋转加载图标。预检通过的右侧换成 ✅，不通的换成 ❌。点 **Continue** 后，按钮保留 Continue，左侧出现旋转加载图标，探测结束前不可再点。探测失败后图标消失，可改 URL 后再 Continue。备选顺序与 `suggested_anisette_urls()` 一致：
   1. `https://mac-ani.jkcoxson.com`
   2. `https://ani.iloader.app`
   3. `https://ani3.stikstore.app`
@@ -211,7 +208,7 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 标题栏之下，从上到下：
 
 1. 开关。**ON** 表示已连接，圆点靠右贴边；点击后弹出确认，确认后断开当前账号（对齐 `quit` 单账号），清掉当前 IPA，回到 **OFF** 空态。**OFF** 表示未连接，圆点靠左贴边；点击后进入登录。
-2. **当前设备** 一行：设备类型图标 + 名字 + 连接类型（USB / Wi‑Fi / network）+ 下拉箭头。未选设备、无设备、usbmuxd 不可达时用通用设备图标。
+2. **当前设备** 一行：设备类型图标 + 名字 + 连接类型（USB / Wi‑Fi / network）+ 向下箭头。箭头与密码眼睛一样，两套壳共用同一组 SVG。未选设备、无设备、usbmuxd 不可达时用通用设备图标。
 3. **文件区**。ON 时空态：`Drop IPA here or click to choose`。OFF 时：`Account disconnected` / `Click to connect Apple ID`。
 4. 底栏：账号入口、脱敏邮箱或 `Not connected`、版本号。
 
@@ -229,6 +226,7 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 - 没有超长项时，窗口宽度保持 240。有超长项时，窗口加宽，直到最长一行能完整显示。收起下拉后，窗口宽度回到 240。
 - 下拉最多显示 10 个选项。10 项及以下按内容增高，默认不显示纵向滚动条。超过 10 项时只显示 10 项，并出现纵向滚动条。
 - 点选一项后收起。主屏收起态显示类型图标、名字和连接类型，UDID 留在下拉列表里。
+- 该行始终可点击展开或收起。展开后读取与 CLI `devices` 相同的实时设备列表；列表为空时显示旋转加载图标、`Searching for devices…` / `Waiting for a device to connect` 与简短连接提示，每 2 秒重新查询。刷新不会自动收起下拉。`usbmuxd` 不可达时下拉显示错误提示。
 - 无设备时该行显示 `No device`。ON 时 Sign 仍可点，签名产物进 `$MUXDROME_HOME/work/`。已签名包在无设备时不出现 Install，并提示先连接设备。无设备时 Sign 不传 UDID。
 - 恰好一台设备时自动选定，对齐 CLI：恰好一台 USB 就用它；没有 USB 时，恰好一台网络设备也可以。
 - 多设备且尚未选定时，该行显示 `Select a device`。不静默挑一台。未签名或不能确认可装时，仍可点 Sign，且不传 UDID。已签名包在未选定时不出现 Install，并提示先选定一台。选定后 Install 传入该 UDID，对应 CLI `--udid`。
@@ -284,9 +282,9 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 | 第一次启动 App | OFF 主屏。无设备时显示 `No device` |
 | 打开 GUI，会话缺失 | OFF 主屏 |
 | 打开 GUI，会话存在 | ON 主屏 |
-| 点 OFF | 进入登录；多账号时先选账号 |
-| 点底栏账号入口 | 切换或重新连接账号 |
-| 选账号、登录、Anisette 页点底部 Back | 返回上一页。登录或选账号页回到 OFF |
+| 点 OFF | 直接进入登录界面 |
+| 点底栏账号入口 | 重新连接当前账号；登录界面可编辑 Apple ID |
+| 登录、Anisette 页点底部 Back | 返回 OFF |
 | 输入 Apple ID / 密码，点 LOGIN | 连接账号；必要时 Anisette 或 2FA |
 | Anisette 页点备选项 | 把该地址填进 URL 框，仍可再改 |
 | 2FA 点 Cancel | 返回上一页。登录流程回到登录页并保留 Apple ID |
@@ -309,6 +307,7 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 | 确认断开 | 清掉当前包，回到 OFF 空态 |
 | OFF 或登录页 | 不能 Sign / Install |
 | 点设备行 | 展开下拉并刷新；窗口高度仍是 300；下拉可超出窗口；两行不换行；有超长项时窗口加宽；10 项及以下不显示纵向滚动条 |
+| 点设备行 | 展开或收起；无设备时显示搜索 / 等待连接状态 |
 | 下拉中点选 | 更新当前设备，列表收起，窗口宽度回到 240 |
 | 收起下拉 | 列表关闭，窗口宽度回到 240 |
 | 拖入或选择 `.ipa` | 显示文件名、大小和预览状态 |
@@ -333,7 +332,7 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 
 | 后续工作 | 按本稿落地的部分 |
 |----------|------------------|
-| 迭代 6 紧凑壳与登录 | 自定义标题栏、第一次启动 OFF 主屏、OFF / ON、断开确认并清掉当前包、多账号、LOGIN 沉底、Anisette、2FA、底栏账号入口。2FA 换方式只在 Need another way 之后展开 |
+| 迭代 6 紧凑壳与登录 | 自定义标题栏、第一次启动 OFF 主屏、OFF / ON、断开确认并清掉当前包、直接登录、LOGIN 沉底、Anisette、2FA、底栏账号入口。多账号选择仅由 CLI 提供；2FA 换方式只在 Need another way 之后展开 |
 | 迭代 7 设备下拉 | 主屏当前设备 + 下拉；恰好一台时自动选定；同一 UDID 合并；打开时刷新；设备类型图标；两行不换行；最多显示 10 项；下拉可超出窗口；超长项时窗口加宽；收起后回到 240 |
 | 迭代 8 签装 | 拖入 / 选文件、预览状态、未选设备仍可 Sign、Install 先选定一台、Sign 传 UDID、缺 Anisette 先去填写、Install、签名进行中动画、安装百分比、进行中禁用开关下拉和换包、Cancel 中止并回预览、密码被拒先提示、成功与失败 |
 | 迭代 9 左上菜单 | doctor 摘要、Certificates、Settings。证书和设置窗口 360×420；设置页 Anisette 备选项一键填入 |

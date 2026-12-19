@@ -25,8 +25,8 @@
 CARGO       ?= cargo
 
 # gpui = gpui-kit shell (default). iced = iced shell.
-# GUI_PROVIDER         ?= gpui
-GUI_PROVIDER         ?= iced
+GUI_PROVIDER         ?= gpui
+# GUI_PROVIDER         ?= iced
 
 ifeq ($(filter $(GUI_PROVIDER),gpui iced),)
 $(error GUI_PROVIDER must be gpui or iced)
@@ -34,6 +34,7 @@ endif
 
 GUI_CARGO_FLAGS := --no-default-features --features $(GUI_PROVIDER)
 LOG_TAG		?=info,iced_winit=off,iced_wgpu=off,iced_runtime=off,wgpu_core=off,wgpu_hal=off,naga=off
+# LOG_TAG		?=debug,iced_winit=off,iced_wgpu=off,iced_runtime=off,wgpu_core=off,wgpu_hal=off,naga=off
 
 # Strip surrounding quotes with tr octal \042 so this line has no raw " (keeps editor highlighting intact).
 VERSION := $(shell awk '/^version = / { print $$3; exit }' Cargo.toml | tr -d '\042')
@@ -110,13 +111,13 @@ package-cli: ## 发布构建并打包 CLI 二进制
 ## 调试构建并运行 CLI
 # make run-cli ARGS="doctor"
 run-cli:
-	$(CARGO) run -p $(CLI_PACKAGE) -- $(ARGS)
+	MUXDROME_CURL_LOG=1 RUST_LOG=$(LOG_TAG) $(CARGO) run -p $(CLI_PACKAGE) -- $(ARGS)
 
 ## 构建并运行 CLI 的 release 可执行文件
 # make run-release-cli ARGS="doctor"
 run-release-cli:
 	$(CARGO) build --release -p $(CLI_PACKAGE)
-	./$(RELEASE_CLI_BIN) $(ARGS)
+	MUXDROME_CURL_LOG=1 RUST_LOG=$(LOG_TAG) ./$(RELEASE_CLI_BIN) $(ARGS)
 
 ## 调试构建 GUI
 # GUI_PROVIDER=gpui（默认，gpui-kit）：完整 Xcode、Metal Toolchain 与 rustc 1.100+，见 docs/11-gpui-build-env.md
@@ -130,14 +131,14 @@ build-gui:
 # make run-gui
 # make run-gui GUI_PROVIDER=iced
 run-gui:
-	$(CARGO) run -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) -- $(ARGS)
+	MUXDROME_CURL_LOG=1 RUST_LOG=$(LOG_TAG) $(CARGO) run -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) -- $(ARGS)
 
 ## 发布构建并启动 GUI
 # make run-release-gui
 # make run-release-gui GUI_PROVIDER=iced
 run-release-gui:
 	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS)
-	RUST_LOG=$(LOG_TAG) ./$(RELEASE_GUI_BIN) $(ARGS)
+	MUXDROME_CURL_LOG=1 RUST_LOG=$(LOG_TAG) ./$(RELEASE_GUI_BIN) $(ARGS)
 
 ## 发布构建并打包 GUI
 # GUI_PROVIDER=gpui 或 GUI_PROVIDER=iced；归档名带上壳名，避免互相覆盖

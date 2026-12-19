@@ -6,20 +6,21 @@ use std::time::Duration;
 use iced::font::Weight;
 use iced::widget::text::Shaping;
 use iced::widget::{
-    button, canvas, column, container, mouse_area, row, scrollable, stack, text, text_input,
+    button, canvas, column, container, mouse_area, row, scrollable, stack, svg, text, text_input,
     Space,
 };
 use iced::{
-    mouse, window, Alignment, Border, Color, Element, Fill, Font, Padding, Point, Rectangle,
-    Renderer, Settings, Size, Subscription, Task, Theme,
+    mouse, window, Alignment, Border, Color, Element, Fill, Font, Padding, Point, Radians,
+    Rectangle, Renderer, Settings, Size, Subscription, Task, Theme,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
 use crate::common::account::{connect_on_worker, disconnect_on_worker};
 use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
+use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::status::snapshot_on_worker;
+use crate::common::status::{devices_on_worker, snapshot_on_worker};
 use crate::common::style::*;
 
 mod fonts;
@@ -75,9 +76,10 @@ struct CompactApp {
     last_height: f32,
     email: String,
     password: String,
+    password_visible: bool,
     anisette: String,
     code: String,
-    new_email: String,
+    spin: f32,
 }
 
 impl Default for CompactApp {
@@ -88,9 +90,10 @@ impl Default for CompactApp {
             last_height: crate::common::HOME_HEIGHT,
             email: String::new(),
             password: String::new(),
+            password_visible: false,
             anisette: String::new(),
             code: String::new(),
-            new_email: String::new(),
+            spin: 0.0,
         }
     }
 }
@@ -99,18 +102,19 @@ impl Default for CompactApp {
 enum Message {
     WindowId(Option<window::Id>),
     Loaded(Result<muxdrome_core::DoctorSnapshot, String>),
+    DevicesLoaded(Result<Vec<muxdrome_core::ListedDevice>, String>),
     Tick,
     OpenWizard,
     ClickOn,
+    ToggleDeviceDropdown,
+    SelectDevice(String),
     CancelDisconnect,
     Disconnect,
     DisconnectFinished(Result<String, String>),
-    PickAccount(String),
-    NewEmailChanged(String),
-    ContinueNewEmail,
     Back,
     EmailChanged(String),
     PasswordChanged(String),
+    TogglePasswordVisible,
     Login,
     ConnectFinished(Result<(), String>),
     AnisetteChanged(String),
@@ -138,17 +142,18 @@ impl std::fmt::Debug for Message {
             Self::PasswordChanged(_) => f.write_str("PasswordChanged(***)"),
             Self::WindowId(_) => f.write_str("WindowId"),
             Self::Loaded(_) => f.write_str("Loaded"),
+            Self::DevicesLoaded(_) => f.write_str("DevicesLoaded"),
             Self::Tick => f.write_str("Tick"),
             Self::OpenWizard => f.write_str("OpenWizard"),
             Self::ClickOn => f.write_str("ClickOn"),
+            Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
+            Self::SelectDevice(_) => f.write_str("SelectDevice"),
             Self::CancelDisconnect => f.write_str("CancelDisconnect"),
             Self::Disconnect => f.write_str("Disconnect"),
             Self::DisconnectFinished(_) => f.write_str("DisconnectFinished"),
-            Self::PickAccount(_) => f.write_str("PickAccount"),
-            Self::NewEmailChanged(_) => f.write_str("NewEmailChanged"),
-            Self::ContinueNewEmail => f.write_str("ContinueNewEmail"),
             Self::Back => f.write_str("Back"),
             Self::EmailChanged(_) => f.write_str("EmailChanged"),
+            Self::TogglePasswordVisible => f.write_str("TogglePasswordVisible"),
             Self::Login => f.write_str("Login"),
             Self::ConnectFinished(_) => f.write_str("ConnectFinished"),
             Self::AnisetteChanged(_) => f.write_str("AnisetteChanged"),
@@ -184,14 +189,41 @@ impl CompactApp {
         Task::perform(snapshot_on_worker(), Message::Loaded)
     }
 
+    fn start_device_refresh(&mut self) -> Task<Message> {
+        if !self.app.begin_device_refresh() {
+            return Task::none();
+        }
+        Task::perform(devices_on_worker(), Message::DevicesLoaded)
+    }
+
+    fn shake_window(&self) -> Task<Message> {
+        match self.window_id {
+            Some(id) => window::run(id, |handle| crate::chrome::shake(handle)).discard(),
+            None => Task::none(),
+        }
+    }
+
     fn start_login(&mut self) -> Task<Message> {
+        if self.app.waiting_password_retry() {
+            let password = self.password.clone();
+            self.app.submit_password_retry(password);
+            self.password_visible = false;
+            return Task::none();
+        }
         let Some(bridge) = self
             .app
-            .begin_login(self.email.clone(), std::mem::take(&mut self.password))
+            .begin_login(self.email.clone(), self.password.clone())
         else {
+            self.password_visible = false;
             return Task::none();
         };
+        self.password_visible = false;
         Task::perform(connect_on_worker(bridge), Message::ConnectFinished)
+    }
+
+    fn hide_password(&mut self) {
+        self.password.clear();
+        self.password_visible = false;
     }
 
     fn start_disconnect(&mut self) -> Task<Message> {
@@ -231,23 +263,45 @@ impl CompactApp {
                 self.app.finish_refresh(result);
                 Task::none()
             }
+            Message::DevicesLoaded(result) => {
+                self.app.finish_device_refresh(result);
+                Task::none()
+            }
             Message::Tick => {
-                if self.app.busy {
-                    let poll = self.app.poll_worker();
-                    if poll.prompt_changed {
-                        self.sync_drafts();
-                    }
+                let poll = self.app.poll_worker();
+                if poll.prompt_changed {
+                    self.sync_drafts();
+                }
+                if self.app.anisette_checking() || self.app.anisette_probes_pending() {
+                    self.spin = (self.spin + 0.28) % std::f32::consts::TAU;
+                }
+                if self.app.device_dropdown_open {
+                    self.spin = (self.spin + 0.12) % std::f32::consts::TAU;
+                }
+                if self.app.begin_device_refresh() {
+                    return Task::perform(devices_on_worker(), Message::DevicesLoaded);
                 }
                 Task::none()
             }
             Message::OpenWizard => {
                 self.app.open_connect_wizard();
                 self.email = self.app.login_email.clone();
-                self.password.clear();
+                self.hide_password();
                 Task::none()
             }
             Message::ClickOn => {
                 self.app.click_on();
+                Task::none()
+            }
+            Message::ToggleDeviceDropdown => {
+                if self.app.toggle_device_dropdown() {
+                    self.start_device_refresh()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::SelectDevice(udid) => {
+                self.app.select_device(&udid);
                 Task::none()
             }
             Message::CancelDisconnect => {
@@ -257,23 +311,6 @@ impl CompactApp {
             Message::Disconnect => self.start_disconnect(),
             Message::DisconnectFinished(result) => {
                 self.app.finish_disconnect(result);
-                self.start_refresh()
-            }
-            Message::PickAccount(email) => {
-                self.app.pick_account(email.clone());
-                self.email = email;
-                self.password.clear();
-                Task::none()
-            }
-            Message::NewEmailChanged(value) => {
-                self.new_email = value;
-                Task::none()
-            }
-            Message::ContinueNewEmail => {
-                if self.app.continue_new_email(self.new_email.clone()) {
-                    self.email = self.app.login_email.clone();
-                    self.password.clear();
-                }
                 Task::none()
             }
             Message::Back => {
@@ -282,7 +319,7 @@ impl CompactApp {
                 } else {
                     self.app.back_from_wizard();
                 }
-                self.password.clear();
+                self.hide_password();
                 Task::none()
             }
             Message::EmailChanged(value) => {
@@ -290,24 +327,45 @@ impl CompactApp {
                 Task::none()
             }
             Message::PasswordChanged(value) => {
-                self.password = value;
+                if !self.app.login_connecting() {
+                    self.password = value;
+                }
                 Task::none()
             }
-            Message::Login => self.start_login(),
+            Message::TogglePasswordVisible => {
+                if !self.app.login_connecting() {
+                    self.password_visible = !self.password_visible;
+                }
+                Task::none()
+            }
+            Message::Login => {
+                let missing_password = self.password.is_empty();
+                let task = self.start_login();
+                if missing_password {
+                    Task::batch([task, self.shake_window()])
+                } else {
+                    task
+                }
+            }
             Message::ConnectFinished(result) => {
                 self.app.finish_connect(result);
-                self.password.clear();
+                self.hide_password();
                 self.code.clear();
                 self.start_refresh()
             }
             Message::AnisetteChanged(value) => {
-                self.anisette = value;
-                self.app.anisette_draft = self.anisette.clone();
+                if !self.app.anisette_checking() {
+                    self.anisette = value;
+                    self.app.anisette_draft = self.anisette.clone();
+                }
                 Task::none()
             }
             Message::FillAnisette(url) => {
                 self.anisette = url.clone();
-                self.app.fill_anisette(url);
+                self.app.fill_anisette(url.clone());
+                if self.app.anisette_draft != url {
+                    self.anisette = self.app.anisette_draft.clone();
+                }
                 Task::none()
             }
             Message::SubmitAnisette => {
@@ -350,6 +408,9 @@ impl CompactApp {
     }
 
     fn sync_drafts(&mut self) {
+        if self.app.waiting_password_retry() {
+            self.hide_password();
+        }
         if let Some(value) = self.app.prompt_prefill() {
             match self.app.screen {
                 Screen::Anisette => self.anisette = value,
@@ -365,7 +426,6 @@ impl CompactApp {
         let body = match self.app.screen {
             Screen::Home => self.home(),
             Screen::ConfirmDisconnect => self.confirm(),
-            Screen::ChooseAccount => self.choose_account(),
             Screen::Login => self.login(),
             Screen::Anisette => self.anisette(),
             Screen::TwoFactor => self.two_factor(),
@@ -454,11 +514,11 @@ impl CompactApp {
 
         let device = container(
             row![
-                emoji(copy::DEVICE_ICON, FONT_SIZE),
+                device_icon(self.app.device_row_icon(), FONT_SIZE),
                 label(self.app.device_row_label(), FONT_SIZE)
                     .width(Fill)
                     .wrapping(text::Wrapping::None),
-                label(copy::CHEVRON, FONT_SIZE).shaping(Shaping::Advanced),
+                chevron(),
             ]
             .spacing(SELECT_GAP)
             .align_y(Alignment::Center),
@@ -468,6 +528,100 @@ impl CompactApp {
         .height(CONTROL_HEIGHT)
         .align_y(Alignment::Center)
         .style(|_| card_style(LINE));
+        let device: Element<'_, Message> = mouse_area(device)
+            .on_press(Message::ToggleDeviceDropdown)
+            .into();
+        let device_search: Element<'_, Message> = if self.app.device_dropdown_open {
+            if !self.app.devices.is_empty() {
+                let mut options = column![].spacing(2.0);
+                for device in self.app.devices.iter().take(10) {
+                    let udid = device.udid.clone();
+                    let selected = self.app.selected_device.as_deref() == Some(&device.udid);
+                    let description =
+                        format!("{}：{} · {}", device.name, device.model, device.connection);
+                    let mark = if selected { "✓" } else { "" };
+                    let option = container(
+                        row![
+                            device_icon(device.kind_icon, SMALL_SIZE),
+                            column![
+                                label(description, SMALL_SIZE)
+                                    .width(Fill)
+                                    .wrapping(text::Wrapping::None),
+                                label(device.udid.clone(), SMALL_SIZE)
+                                    .color(rgb(MUTED))
+                                    .width(Fill)
+                                    .wrapping(text::Wrapping::None),
+                            ]
+                            .spacing(2.0)
+                            .width(Fill),
+                            label(mark, FONT_SIZE),
+                        ]
+                        .spacing(SELECT_GAP)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6.0, SELECT_PAD_X])
+                    .width(Fill)
+                    .height(46.0)
+                    .style(|_| card_style(LINE));
+                    options = options.push(
+                        mouse_area(option).on_press(Message::SelectDevice(udid)),
+                    );
+                }
+                let height = (self.app.devices.len().min(10) as f32 * 46.0).max(46.0);
+                container(scrollable(options).height(height))
+                    .padding(4.0)
+                    .width(Fill)
+                    .style(|_| card_style(LINE))
+                    .into()
+            } else {
+                let unavailable = self.app.device_search_error.is_some()
+                    || self
+                        .app
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| !snapshot.usbmuxd_reachable);
+                let searching = self.app.devices_loading || !self.app.device_list_loaded;
+                let title = if unavailable {
+                    copy::DEVICE_SEARCH_UNAVAILABLE
+                } else if searching {
+                    copy::DEVICE_SEARCHING
+                } else {
+                    copy::DEVICE_WAITING
+                };
+                let message = if unavailable {
+                    self.app
+                        .device_search_error
+                        .as_deref()
+                        .unwrap_or(copy::DEVICE_SEARCH_ERROR)
+                } else {
+                    copy::DEVICE_SEARCH_HINT
+                };
+                let indicator: Element<'_, Message> = if unavailable {
+                    Space::new().width(SPINNER_SIZE).height(SPINNER_SIZE).into()
+                } else {
+                    spinner(self.spin, MUTED, SPINNER_SIZE)
+                };
+                container(
+                    row![
+                        indicator,
+                        column![
+                            label(title, FONT_SIZE),
+                            label(message, SMALL_SIZE).color(rgb(MUTED)),
+                        ]
+                        .spacing(2.0),
+                    ]
+                    .spacing(SELECT_GAP)
+                    .align_y(Alignment::Center),
+                )
+                .padding([SELECT_PAD_X, SELECT_PAD_X + 1.0])
+                .width(Fill)
+                .height(68.0)
+                .style(|_| card_style(LINE))
+                .into()
+            }
+        } else {
+            Space::new().height(0).into()
+        };
 
         let lines: Vec<&str> = if on {
             copy::DROP_IPA.lines().collect()
@@ -486,7 +640,7 @@ impl CompactApp {
         .width(Fill)
         .height(Fill)
         .into();
-        let drop: Element<'_, Message> = if on {
+        let drop: Element<'_, Message> = if on || self.app.device_dropdown_open {
             drop
         } else {
             mouse_area(drop).on_press(Message::OpenWizard).into()
@@ -502,11 +656,30 @@ impl CompactApp {
         )
         .on_press(Message::OpenWizard);
 
+        let home_content = column![toggle, device, drop]
+            .spacing(GAP)
+            .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
+            .height(Fill);
+        let home_content: Element<'_, Message> = if self.app.device_dropdown_open {
+            let overlay = container(device_search)
+                .width(Fill)
+                .height(Fill)
+                .align_y(Alignment::Start)
+                .padding(Padding {
+                    top: CONTENT_PAD_Y + TOGGLE_HEIGHT + GAP + CONTROL_HEIGHT + GAP,
+                    right: CONTENT_PAD_X,
+                    bottom: 0.0,
+                    left: CONTENT_PAD_X,
+                });
+            stack![home_content, overlay]
+                .width(Fill)
+                .height(Fill)
+                .into()
+        } else {
+            home_content.into()
+        };
         column![
-            column![toggle, device, drop]
-                .spacing(GAP)
-                .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
-                .height(Fill),
+            home_content,
             footer_bar(Some(entry.into()))
         ]
         .height(Fill)
@@ -545,37 +718,9 @@ impl CompactApp {
         .into()
     }
 
-    fn choose_account(&self) -> Element<'_, Message> {
-        let mut list = column![].spacing(GAP);
-        if let Some(error) = &self.app.error {
-            list = list.push(error_text(error));
-        }
-        for email in &self.app.accounts {
-            list = list.push(
-                card_button(
-                    label(
-                        copy::account_choice_label(email, self.app.current_account.as_deref()),
-                        FONT_SIZE,
-                    ),
-                    [ACCOUNT_PAD_Y, ACCOUNT_PAD_X],
-                    false,
-                )
-                .on_press(Message::PickAccount(email.clone())),
-            );
-        }
-        list = list
-            .push(hint(copy::NEW_EMAIL))
-            .push(field_input(copy::APPLE_ID, &self.new_email).on_input(Message::NewEmailChanged));
-        form_shell(
-            copy::CHOOSE_APPLE_ID,
-            list.into(),
-            back_primary(copy::CONTINUE, Message::ContinueNewEmail, !self.app.busy),
-        )
-    }
-
     fn login(&self) -> Element<'_, Message> {
-        let busy = self.app.busy;
-        let status: Element<'_, Message> = if busy {
+        let connecting = self.app.login_connecting();
+        let status: Element<'_, Message> = if connecting {
             hint(copy::CONNECTING).into()
         } else if let Some(error) = &self.app.error {
             error_text(error).into()
@@ -585,23 +730,35 @@ impl CompactApp {
         form_shell(
             copy::CONNECT_TITLE,
             column![
-                hint(copy::APPLE_ID),
-                field_input("name@example.com", &self.email).on_input(Message::EmailChanged),
-                hint(copy::PASSWORD),
-                field_input("", &self.password)
-                    .secure(true)
-                    .on_input(Message::PasswordChanged),
+                labeled(
+                    copy::APPLE_ID,
+                    field_input("name@example.com", &self.email)
+                        .on_input(Message::EmailChanged)
+                        .into(),
+                ),
+                labeled(
+                    copy::PASSWORD,
+                    password_field(&self.password, self.password_visible).into(),
+                ),
                 status,
             ]
             .spacing(GAP)
             .into(),
             row![
-                btn(copy::BACK, Tone::Secondary, (!busy).then_some(Message::Back))
-                    .width(BACK_BUTTON_WIDTH),
                 btn(
-                    if busy { copy::CONNECTING } else { copy::LOGIN },
+                    copy::BACK,
+                    Tone::Secondary,
+                    (!connecting).then_some(Message::Back),
+                )
+                .width(BACK_BUTTON_WIDTH),
+                btn(
+                    if connecting {
+                        copy::CONNECTING
+                    } else {
+                        copy::LOGIN
+                    },
                     Tone::Primary,
-                    (!busy).then_some(Message::Login)
+                    (!connecting).then_some(Message::Login)
                 )
                 .width(Fill),
             ]
@@ -627,10 +784,19 @@ impl CompactApp {
             if selected {
                 text = text.font(weight(Weight::Semibold));
             }
-            presets = presets.push(
-                card_button(text, [PRESET_PAD_Y, PRESET_PAD_X], selected)
-                    .on_press(Message::FillAnisette(url)),
-            );
+            let mark: Element<'_, Message> = match self.app.anisette_check(&url) {
+                Some(true) => emoji(copy::ANISETTE_OK, SMALL_SIZE).into(),
+                Some(false) => emoji(copy::ANISETTE_FAIL, SMALL_SIZE).into(),
+                None => spinner(self.spin, MUTED, SMALL_SIZE),
+            };
+            let content = row![text.width(Fill), mark]
+                .spacing(SELECT_GAP)
+                .align_y(Alignment::Center);
+            let mut preset = preset_button(content.into(), [PRESET_PAD_Y, PRESET_PAD_X], selected);
+            if !self.app.anisette_checking() {
+                preset = preset.on_press(Message::FillAnisette(url));
+            }
+            presets = presets.push(preset);
         }
         let status: Element<'_, Message> = match &self.app.error {
             Some(error) => error_text(error).into(),
@@ -640,14 +806,21 @@ impl CompactApp {
             copy::ANISETTE_TITLE,
             column![
                 status,
-                hint(copy::URL),
-                field_input("https://…", &self.anisette).on_input(Message::AnisetteChanged),
-                hint(copy::SUGGESTED),
-                presets,
+                labeled(
+                    copy::URL,
+                    if self.app.anisette_checking() {
+                        field_input("https://…", &self.anisette).into()
+                    } else {
+                        field_input("https://…", &self.anisette)
+                            .on_input(Message::AnisetteChanged)
+                            .into()
+                    },
+                ),
+                labeled(copy::SUGGESTED, presets.into()),
             ]
             .spacing(GAP)
             .into(),
-            back_primary(copy::CONTINUE, Message::SubmitAnisette, true),
+            anisette_continue(self.app.anisette_checking(), self.spin),
         )
     }
 
@@ -658,8 +831,12 @@ impl CompactApp {
         };
         let mut body = column![
             hint(self.app.two_factor_wait_text()),
-            hint(copy::CODE),
-            field_input(copy::CODE_PLACEHOLDER, &self.code).on_input(Message::CodeChanged),
+            labeled(
+                copy::CODE,
+                field_input(copy::CODE_PLACEHOLDER, &self.code)
+                    .on_input(Message::CodeChanged)
+                    .into(),
+            ),
         ]
         .spacing(GAP);
         if let Some(error) = &self.app.error {
@@ -672,10 +849,10 @@ impl CompactApp {
             );
         }
         if self.app.two_factor_methods {
-            body = body.push(hint(copy::SEND_ANOTHER_WAY));
+            let mut methods = column![].spacing(GAP);
             if let Some(params) = params.as_ref() {
                 if params.can_send_devices {
-                    body = body.push(
+                    methods = methods.push(
                         card_button(
                             label(copy::SEND_TO_DEVICES, SMALL_SIZE),
                             [METHOD_PAD_Y, PRESET_PAD_X],
@@ -685,7 +862,7 @@ impl CompactApp {
                     );
                 }
                 for (id, number) in &params.numbers {
-                    body = body.push(
+                    methods = methods.push(
                         card_button(
                             label(copy::sms_label(number), SMALL_SIZE),
                             [METHOD_PAD_Y, PRESET_PAD_X],
@@ -695,6 +872,7 @@ impl CompactApp {
                     );
                 }
             }
+            body = body.push(labeled(copy::SEND_ANOTHER_WAY, methods.into()));
         }
         let row_btn = |title: &'static str, tone: Tone, action: TwoFactorAction| {
             btn_sized(title, tone, Some(Message::TwoFactor(action)), ROW_BUTTON_SIZE).width(Fill)
@@ -732,8 +910,33 @@ fn emoji<'a>(glyph: &'static str, size: f32) -> text::Text<'a> {
     label(glyph, size).shaping(Shaping::Advanced)
 }
 
+fn device_icon(kind: &'static str, size: f32) -> Element<'static, Message> {
+    if kind == "iPad" {
+        icon(icons::IPAD, size)
+    } else {
+        emoji(kind, size).into()
+    }
+}
+
 fn hint<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
     label(content, SMALL_SIZE).color(rgb(MUTED))
+}
+
+fn field_label(content: &'static str) -> Element<'static, Message> {
+    container(hint(content).line_height(FIELD_LABEL_LINE_HEIGHT))
+        .padding(Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: FIELD_LABEL_PAD_X,
+        })
+        .into()
+}
+
+fn labeled<'a>(content: &'static str, control: Element<'a, Message>) -> Element<'a, Message> {
+    column![field_label(content), control]
+        .spacing(FIELD_LABEL_GAP)
+        .into()
 }
 
 fn error_text<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
@@ -806,6 +1009,44 @@ fn form_shell<'a>(
     ]
     .height(Fill)
     .into()
+}
+
+fn password_field(value: &str, visible: bool) -> Element<'_, Message> {
+    stack![
+        field_input("", value)
+            .secure(!visible)
+            .on_input(Message::PasswordChanged)
+            .padding(password_padding()),
+        container(
+            mouse_area(
+                container(icon(if visible { icons::EYE_OFF } else { icons::EYE }, EYE_ICON_SIZE))
+                    .width(PASSWORD_TOGGLE_WIDTH)
+                    .height(CONTROL_HEIGHT)
+                    .center_x(PASSWORD_TOGGLE_WIDTH)
+                    .center_y(CONTROL_HEIGHT),
+            )
+            .on_press(Message::TogglePasswordVisible)
+            .interaction(mouse::Interaction::Pointer),
+        )
+        .width(Fill)
+        .height(CONTROL_HEIGHT)
+        .align_x(Alignment::End)
+        .padding(Padding {
+            right: 4.0,
+            ..Padding::default()
+        }),
+    ]
+    .into()
+}
+
+fn password_padding() -> Padding {
+    let vertical = (CONTROL_HEIGHT - FONT_SIZE * LINE_HEIGHT) / 2.0;
+    Padding {
+        top: vertical,
+        right: PASSWORD_TOGGLE_WIDTH + 6.0,
+        bottom: vertical,
+        left: FIELD_PAD_X + 1.0,
+    }
 }
 
 fn field_input<'a>(placeholder: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
@@ -901,7 +1142,15 @@ fn card_button<'a>(
     padding: [f32; 2],
     selected: bool,
 ) -> button::Button<'a, Message> {
-    button(content.width(Fill))
+    preset_button(content.width(Fill).into(), padding, selected)
+}
+
+fn preset_button<'a>(
+    content: Element<'a, Message>,
+    padding: [f32; 2],
+    selected: bool,
+) -> button::Button<'a, Message> {
+    button(content)
         .width(Fill)
         .padding([padding[0] + 1.0, padding[1] + 1.0])
         .style(move |_, _| button::Style {
@@ -916,13 +1165,104 @@ fn card_button<'a>(
         })
 }
 
-fn back_primary<'a>(primary: &'static str, message: Message, enabled: bool) -> Element<'a, Message> {
+fn anisette_continue(checking: bool, spin: f32) -> Element<'static, Message> {
+    let primary: Element<'static, Message> = if checking {
+        button(
+            container(
+                row![
+                    spinner(spin, WHITE, SPINNER_SIZE),
+                    label(copy::CONTINUE, FONT_SIZE).font(font_set().button),
+                ]
+                .spacing(SELECT_GAP)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .height(Fill)
+            .center(Fill),
+        )
+        .width(Fill)
+        .height(CONTROL_HEIGHT)
+        .padding(0)
+        .style(|_, _| button::Style {
+            background: Some(rgb(CHROME).into()),
+            text_color: rgb(WHITE),
+            border: Border {
+                radius: CONTROL_RADIUS.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+    } else {
+        btn(copy::CONTINUE, Tone::Primary, Some(Message::SubmitAnisette))
+            .width(Fill)
+            .into()
+    };
     row![
-        btn(copy::BACK, Tone::Secondary, enabled.then_some(Message::Back)).width(BACK_BUTTON_WIDTH),
-        btn(primary, Tone::Primary, enabled.then_some(message)).width(Fill),
+        btn(copy::BACK, Tone::Secondary, Some(Message::Back)).width(BACK_BUTTON_WIDTH),
+        primary,
     ]
     .spacing(GAP)
     .into()
+}
+
+fn chevron() -> Element<'static, Message> {
+    icon(icons::CHEVRON_DOWN, CHEVRON_SIZE)
+}
+
+fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {
+    svg(svg::Handle::from_memory(bytes))
+        .width(size)
+        .height(size)
+        .style(|_, _| svg::Style {
+            color: Some(rgb(MUTED)),
+        })
+        .into()
+}
+
+fn spinner(angle: f32, color: u32, size: f32) -> Element<'static, Message> {
+    canvas(Spinner { angle, color })
+        .width(size)
+        .height(size)
+        .into()
+}
+
+struct Spinner {
+    angle: f32,
+    color: u32,
+}
+
+impl canvas::Program<Message> for Spinner {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let stroke = 1.5;
+        let radius = (bounds.width.min(bounds.height) - stroke) / 2.0;
+        let path = canvas::Path::new(|builder| {
+            builder.arc(canvas::path::Arc {
+                center: Point::new(bounds.width / 2.0, bounds.height / 2.0),
+                radius,
+                start_angle: Radians(self.angle),
+                end_angle: Radians(self.angle + std::f32::consts::TAU * 0.75),
+            });
+        });
+        frame.stroke(
+            &path,
+            canvas::Stroke::default()
+                .with_color(rgb(self.color))
+                .with_width(stroke)
+                .with_line_cap(canvas::LineCap::Round),
+        );
+        vec![frame.into_geometry()]
+    }
 }
 
 fn knob<'a>(on: bool) -> Element<'a, Message> {

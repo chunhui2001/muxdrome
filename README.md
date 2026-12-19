@@ -86,7 +86,7 @@ make run-release-gui GUI_PROVIDER=iced
 make package-gui GUI_PROVIDER=iced
 ```
 
-关闭 GUI 窗口后进程退出。当前窗口是紧凑壳：自定义标题栏，会话缺失时 OFF 主屏，会话存在时 ON 主屏。点 OFF 进入登录（多账号先选账号；Apple ID / 掩码密码、Anisette URL、2FA）。点 ON 先确认再断开当前账号（对齐 `quit` 单账号）。密码只进钥匙串。设备下拉、Sign / Install、左上 doctor 菜单分别在迭代 7–9。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+关闭 GUI 窗口后进程退出。当前窗口是紧凑壳：自定义标题栏，会话缺失时 OFF 主屏，会话存在时 ON 主屏。点 OFF 直接进入登录界面（预填当前配置账号；可编辑 Apple ID / 掩码密码、Anisette URL、2FA）。保存的多账号选择仅在 CLI 中提供。点 ON 先确认再断开当前账号（对齐 `quit` 单账号）。密码只进钥匙串。设备下拉、Sign / Install、左上 doctor 菜单分别在迭代 7–9。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
 
 窗口交互以已确认的 [docs/12-gui-ux.md](docs/12-gui-ux.md) v0.17 为准，顺序见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md)。刷新守护暂缓。
 

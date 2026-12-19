@@ -4,17 +4,19 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    div, px, relative, rgb, size, AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div,
-    ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    QuitMode, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, TaskExt,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    div, px, relative, rgb, size, svg, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
+    Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, QuitMode, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    TaskExt, TimedTransformation, TitlebarOptions, Transformation, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
 use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
+use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::status::snapshot_on_worker;
+use crate::common::status::{devices_on_worker, snapshot_on_worker};
 use crate::common::style::*;
 
 pub fn run() -> anyhow::Result<()> {
@@ -62,9 +64,13 @@ struct CompactPage {
     last_height: f32,
     email_input: Entity<InputState>,
     password_input: Entity<InputState>,
+    password_visible: bool,
+    clear_password_on_render: bool,
+    was_waiting_password_retry: bool,
     anisette_input: Entity<InputState>,
     code_input: Entity<InputState>,
-    new_email_input: Entity<InputState>,
+    synced_login_email: Option<String>,
+    synced_anisette_draft: Option<String>,
 }
 
 impl CompactPage {
@@ -78,17 +84,17 @@ impl CompactPage {
                 input
             }),
             password_input: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            password_visible: false,
+            clear_password_on_render: false,
+            was_waiting_password_retry: false,
             anisette_input: cx.new(|cx| InputState::new(window, cx)),
             code_input: cx.new(|cx| {
                 let mut input = InputState::new(window, cx);
                 input.set_placeholder(copy::CODE_PLACEHOLDER, window, cx);
                 input
             }),
-            new_email_input: cx.new(|cx| {
-                let mut input = InputState::new(window, cx);
-                input.set_placeholder(copy::APPLE_ID, window, cx);
-                input
-            }),
+            synced_login_email: None,
+            synced_anisette_draft: None,
         };
         page.refresh(cx);
         page.start_prompt_poll(cx);
@@ -118,6 +124,7 @@ impl CompactPage {
         if poll.any() {
             cx.notify();
         }
+        self.refresh_devices(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -139,15 +146,46 @@ impl CompactPage {
         .detach();
     }
 
+    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        if !self.app.begin_device_refresh() {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { devices_on_worker().await })
+                .await;
+            this.update(cx, |this, cx| {
+                this.app.finish_device_refresh(result);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn start_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let email = self.email_input.read(cx).value().to_string();
         let password = self.password_input.read(cx).value().to_string();
+        if self.app.waiting_password_retry() {
+            if self.app.submit_password_retry(password.clone()) {
+                self.mask_password_field(window, cx);
+            } else if password.is_empty() {
+                crate::chrome::shake(window);
+            }
+            cx.notify();
+            return;
+        }
+        let missing_password = password.is_empty();
         let Some(bridge) = self.app.begin_login(email, password) else {
+            if missing_password {
+                crate::chrome::shake(window);
+            }
             cx.notify();
             return;
         };
-        self.password_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.mask_password_field(window, cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -156,6 +194,7 @@ impl CompactPage {
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_connect(result);
+                this.clear_password_on_render = true;
                 this.refresh(cx);
             })
             .ok();
@@ -175,7 +214,7 @@ impl CompactPage {
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_disconnect(result);
-                this.refresh(cx);
+                    cx.notify();
             })
             .ok();
         })
@@ -191,24 +230,43 @@ impl CompactPage {
     }
 
     fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clear_password_on_render {
+            self.reset_password_field(window, cx);
+            self.clear_password_on_render = false;
+        }
+        let waiting_password_retry = self.app.waiting_password_retry();
+        if waiting_password_retry && !self.was_waiting_password_retry {
+            self.reset_password_field(window, cx);
+        }
+        self.was_waiting_password_retry = waiting_password_retry;
+
         match self.app.screen {
             Screen::Login => {
-                if self.email_input.read(cx).value().as_ref() != self.app.login_email
-                    && !self.app.busy
+                self.synced_anisette_draft = None;
+                // Push the account email only when the wizard changes it.
+                // Comparing against the live field would wipe each keystroke.
+                if !self.app.login_connecting()
+                    && self.synced_login_email.as_deref() != Some(self.app.login_email.as_str())
                 {
                     let email = self.app.login_email.clone();
                     self.email_input
-                        .update(cx, |input, cx| input.set_value(email, window, cx));
+                        .update(cx, |input, cx| input.set_value(email.clone(), window, cx));
+                    self.synced_login_email = Some(email);
                 }
             }
             Screen::Anisette => {
-                if self.anisette_input.read(cx).value().as_ref() != self.app.anisette_draft {
+                self.synced_login_email = None;
+                if self.synced_anisette_draft.as_deref() != Some(self.app.anisette_draft.as_str()) {
                     let url = self.app.anisette_draft.clone();
                     self.anisette_input
-                        .update(cx, |input, cx| input.set_value(url, window, cx));
+                        .update(cx, |input, cx| input.set_value(url.clone(), window, cx));
+                    self.synced_anisette_draft = Some(url);
                 }
             }
-            _ => {}
+            _ => {
+                self.synced_login_email = None;
+                self.synced_anisette_draft = None;
+            }
         }
     }
 }
@@ -233,7 +291,6 @@ impl Render for CompactPage {
         root = match screen {
             Screen::Home => root.child(self.home(cx)),
             Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
-            Screen::ChooseAccount => root.child(self.choose_account(cx)),
             Screen::Login => root.child(self.login(cx)),
             Screen::Anisette => root.child(self.anisette(cx)),
             Screen::TwoFactor => root.child(self.two_factor(cx)),
@@ -298,7 +355,14 @@ impl CompactPage {
     fn home(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.app.account_on();
         let device = self.app.device_row_label();
+        let device_icon = self.app.device_row_icon();
         let account = self.app.account_footer();
+        let device_row = device_row(device, device_icon).on_click(cx.listener(|this, _, _, cx| {
+            if this.app.toggle_device_dropdown() {
+                this.refresh_devices(cx);
+            }
+            cx.notify();
+        }));
         let entry = div()
             .id("account-entry")
             .flex_1()
@@ -310,23 +374,141 @@ impl CompactPage {
             .child(div().flex_1().child(account))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.app.open_connect_wizard();
+                    this.sync_window_size(window);
                     cx.notify();
                 }),
             );
+        let mut main = content()
+            .relative()
+            .child(self.toggle(on, cx))
+            .child(device_row)
+            .child(self.drop_area(on, cx));
+        if self.app.device_dropdown_open {
+            main = main.child(self.device_dropdown(cx));
+        }
         div()
             .flex_1()
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .child(
-                content()
-                    .child(self.toggle(on, cx))
-                    .child(device_row(device))
-                    .child(self.drop_area(on, cx)),
-            )
+            .child(main)
             .child(footer_bar(Some(entry.into_any_element())))
+    }
+
+    fn device_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let unavailable = self
+            .app
+            .device_search_error
+            .is_some()
+            || self
+                .app
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.usbmuxd_reachable);
+        let searching = self.app.devices_loading || !self.app.device_list_loaded;
+        let mut panel = div()
+            .id("device-dropdown")
+            .absolute()
+            .top(px(
+                CONTENT_PAD_Y + TOGGLE_HEIGHT + GAP + CONTROL_HEIGHT + GAP,
+            ))
+            .left(px(CONTENT_PAD_X))
+            .right(px(CONTENT_PAD_X))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(CARD))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+
+        if !self.app.devices.is_empty() {
+            for (index, device) in self.app.devices.iter().take(10).enumerate() {
+                let udid = device.udid.clone();
+                let selected = self.app.selected_device.as_deref() == Some(&device.udid);
+                let description =
+                    format!("{}：{} · {}", device.name, device.model, device.connection);
+                let row = div()
+                    .id(("device-option", index))
+                    .flex_none()
+                    .h(px(46.))
+                    .rounded(px(CONTROL_RADIUS - 2.))
+                    .px(px(SELECT_PAD_X))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SELECT_GAP))
+                    .child(device_icon(device.kind_icon, SMALL_SIZE))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(SMALL_SIZE))
+                                    .child(description),
+                            )
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(SMALL_SIZE))
+                                    .text_color(rgb(MUTED))
+                                    .child(device.udid.clone()),
+                            ),
+                    )
+                    .child(if selected { hint("✓") } else { hint("") })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app.select_device(&udid);
+                        cx.notify();
+                    }));
+                panel = panel.child(row);
+            }
+            return panel;
+        }
+        let title = if unavailable {
+            copy::DEVICE_SEARCH_UNAVAILABLE
+        } else if searching {
+            copy::DEVICE_SEARCHING
+        } else {
+            copy::DEVICE_WAITING
+        };
+        let message = if unavailable {
+            self.app
+                .device_search_error
+                .clone()
+                .unwrap_or_else(|| copy::DEVICE_SEARCH_ERROR.into())
+        } else {
+            copy::DEVICE_SEARCH_HINT.into()
+        };
+        panel = panel.h(px(68.)).px(px(SELECT_PAD_X)).flex_row().items_center();
+        if !unavailable {
+            panel = panel.child(preset_spinner("device-search"));
+        }
+        panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(hint(title))
+                .child(
+                    div()
+                        .text_size(px(SMALL_SIZE))
+                        .text_color(rgb(MUTED))
+                        .child(message),
+                ),
+        )
     }
 
     fn toggle(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -353,12 +535,13 @@ impl CompactPage {
             .justify_between()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     if on {
                         this.app.click_on();
                     } else {
                         this.app.open_connect_wizard();
                     }
+                    this.sync_window_size(window);
                     cx.notify();
                 }),
             );
@@ -394,7 +577,7 @@ impl CompactPage {
             .justify_center()
             .text_color(rgb(MUTED))
             .text_center();
-        if on {
+        if on || self.app.device_dropdown_open {
             copy::DROP_IPA
                 .lines()
                 .fold(area, |area, line| area.child(line))
@@ -403,8 +586,9 @@ impl CompactPage {
                 .child(copy::CLICK_TO_CONNECT)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.app.open_connect_wizard();
+                        this.sync_window_size(window);
                         cx.notify();
                     }),
                 )
@@ -450,61 +634,18 @@ impl CompactPage {
             )
     }
 
-    fn choose_account(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = form_body();
-        if let Some(error) = self.app.error.clone() {
-            body = body.child(error_text(error));
-        }
-        for (index, email) in self.app.accounts.iter().enumerate() {
-            let value = email.clone();
-            body = body.child(
-                card(("account", index))
-                    .px(px(ACCOUNT_PAD_X))
-                    .py(px(ACCOUNT_PAD_Y))
-                    .child(copy::account_choice_label(
-                        email,
-                        self.app.current_account.as_deref(),
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app.pick_account(value.clone());
-                        cx.notify();
-                    })),
-            );
-        }
-        form_shell(
-            "account-scroll",
-            copy::CHOOSE_APPLE_ID,
-            body.child(hint(copy::NEW_EMAIL))
-                .child(field_input(&self.new_email_input, "new-apple-id")),
-            back_primary_row(
-                "account-back",
-                copy::CONTINUE,
-                !self.app.busy,
-                cx,
-                |this, _, window, cx| {
-                    let email = this.new_email_input.read(cx).value().to_string();
-                    if this.app.continue_new_email(email) {
-                        this.email_input.update(cx, |input, cx| {
-                            input.set_value(this.app.login_email.clone(), window, cx);
-                        });
-                    }
-                    cx.notify();
-                },
-            ),
-        )
-    }
-
     fn login(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.app.busy;
+        let connecting = self.app.login_connecting();
         form_shell(
             "login-scroll",
             copy::CONNECT_TITLE,
             form_body()
-                .child(hint(copy::APPLE_ID))
-                .child(field_input(&self.email_input, "apple-id-email"))
-                .child(hint(copy::PASSWORD))
-                .child(field_input(&self.password_input, "apple-id-password"))
-                .child(if busy {
+                .child(labeled(
+                    copy::APPLE_ID,
+                    field_input(&self.email_input, "apple-id-email"),
+                ))
+                .child(labeled(copy::PASSWORD, self.password_field(cx)))
+                .child(if connecting {
                     hint(copy::CONNECTING).into_any_element()
                 } else if let Some(error) = self.app.error.clone() {
                     error_text(error).into_any_element()
@@ -516,17 +657,26 @@ impl CompactPage {
                     "login-back",
                     copy::BACK,
                     Tone::Secondary,
-                    !busy,
-                    cx.listener(|this, _, _, cx| {
-                        this.app.back_from_wizard();
+                    !connecting,
+                    cx.listener(|this, _, window, cx| {
+                        if this.app.busy {
+                            this.app.cancel_connect();
+                        } else {
+                            this.app.back_from_wizard();
+                        }
+                        this.reset_password_field(window, cx);
                         cx.notify();
                     }),
                 ),
                 btn(
                     "login-submit",
-                    if busy { copy::CONNECTING } else { copy::LOGIN },
+                    if connecting {
+                        copy::CONNECTING
+                    } else {
+                        copy::LOGIN
+                    },
                     Tone::Primary,
-                    !busy,
+                    !connecting,
                     cx.listener(|this, _, window, cx| this.start_login(window, cx)),
                 ),
             ),
@@ -551,18 +701,34 @@ impl CompactPage {
                 .py(px(PRESET_PAD_Y))
                 .text_size(px(SMALL_SIZE))
                 .line_height(relative(PRESET_LINE_HEIGHT))
-                .child(copy::anisette_host(url));
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(SELECT_GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(copy::anisette_host(url)),
+                )
+                .child(anisette_mark(url, self.app.anisette_check(url)));
             if selected {
                 preset = preset
                     .border_color(rgb(CHROME))
                     .font_weight(FontWeight(650.));
             }
-            presets = presets.child(preset.on_click(cx.listener(move |this, _, window, cx| {
-                this.app.fill_anisette(value.clone());
-                this.anisette_input
-                    .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
-                cx.notify();
-            })));
+            let checking = self.app.anisette_checking();
+            presets = presets.child(if checking {
+                preset
+            } else {
+                preset.on_click(cx.listener(move |this, _, window, cx| {
+                    this.app.fill_anisette(value.clone());
+                    this.anisette_input
+                        .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                    cx.notify();
+                }))
+            });
         }
         let body = form_body()
             .child(if let Some(error) = self.app.error.clone() {
@@ -570,10 +736,11 @@ impl CompactPage {
             } else {
                 hint(copy::ANISETTE_HINT).into_any_element()
             })
-            .child(hint(copy::URL))
-            .child(field_input(&self.anisette_input, "anisette-url"))
-            .child(hint(copy::SUGGESTED))
-            .child(presets);
+            .child(labeled(
+                copy::URL,
+                field_input(&self.anisette_input, "anisette-url"),
+            ))
+            .child(labeled(copy::SUGGESTED, presets));
         form_shell(
             "anisette-scroll",
             copy::ANISETTE_TITLE,
@@ -589,18 +756,7 @@ impl CompactPage {
                         cx.notify();
                     }),
                 ),
-                btn(
-                    "anisette-continue",
-                    copy::CONTINUE,
-                    Tone::Primary,
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        let url = this.anisette_input.read(cx).value().to_string();
-                        this.app.anisette_draft = url;
-                        this.app.submit_anisette();
-                        cx.notify();
-                    }),
-                ),
+                anisette_continue(self.app.anisette_checking(), cx),
             ),
         )
     }
@@ -617,8 +773,10 @@ impl CompactPage {
         };
         let mut body = form_body()
             .child(hint(self.app.two_factor_wait_text()))
-            .child(hint(copy::CODE))
-            .child(field_input(&self.code_input, "two-factor-code"));
+            .child(labeled(
+                copy::CODE,
+                field_input(&self.code_input, "two-factor-code"),
+            ));
         if let Some(error) = self.app.error.clone() {
             body = body.child(error_text(error));
         }
@@ -640,10 +798,10 @@ impl CompactPage {
             );
         }
         if self.app.two_factor_methods {
-            body = body.child(hint(copy::SEND_ANOTHER_WAY));
+            let mut methods = div().w_full().flex().flex_col().gap(px(GAP));
             if let Some(params) = params.as_ref() {
                 if params.can_send_devices {
-                    body = body.child(
+                    methods = methods.child(
                         method_card("2fa-devices", copy::SEND_TO_DEVICES).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.submit_two_factor(
@@ -656,7 +814,7 @@ impl CompactPage {
                 }
                 for (id, number) in &params.numbers {
                     let sms_id = *id;
-                    body = body.child(
+                    methods = methods.child(
                         method_card(("sms", *id as usize), copy::sms_label(number)).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.submit_two_factor(
@@ -668,6 +826,7 @@ impl CompactPage {
                     );
                 }
             }
+            body = body.child(labeled(copy::SEND_ANOTHER_WAY, methods));
         }
         form_shell(
             "two-factor-scroll",
@@ -768,6 +927,28 @@ fn spaced_label(text: &'static str, color: u32) -> Div {
 const EMOJI_SCALE: f32 = 0.79;
 const EMOJI_ADVANCE: f32 = 1.05;
 
+fn anisette_mark(url: &str, result: Option<bool>) -> AnyElement {
+    match result {
+        Some(true) => emoji(copy::ANISETTE_OK, SMALL_SIZE).into_any_element(),
+        Some(false) => emoji(copy::ANISETTE_FAIL, SMALL_SIZE).into_any_element(),
+        None => preset_spinner(url).into_any_element(),
+    }
+}
+
+fn preset_spinner(url: &str) -> impl IntoElement {
+    svg()
+        .path("icons/loader-circle.svg")
+        .w(px(SMALL_SIZE))
+        .h(px(SMALL_SIZE))
+        .flex_none()
+        .text_color(rgb(MUTED))
+        .with_timed_transformation(TimedTransformation::rotation(
+            Duration::from_millis(800),
+            Transformation::default(),
+        ))
+        .id(SharedString::from(format!("anisette-spin-{url}")))
+}
+
 fn emoji(glyph: &'static str, font_size: f32) -> Div {
     div()
         .flex_none()
@@ -776,6 +957,71 @@ fn emoji(glyph: &'static str, font_size: f32) -> Div {
         .justify_center()
         .text_size(px(font_size * EMOJI_SCALE))
         .child(glyph)
+}
+
+fn device_icon(kind: &'static str, size: f32) -> AnyElement {
+    if kind == "iPad" {
+        svg()
+            .data(icons::IPAD)
+            .w(px(size))
+            .h(px(size))
+            .flex_none()
+            .text_color(rgb(MUTED))
+            .into_any_element()
+    } else {
+        emoji(kind, size).into_any_element()
+    }
+}
+
+impl CompactPage {
+    fn password_field(&self, cx: &mut Context<Self>) -> Input {
+        let visible = self.password_visible;
+        field_input(&self.password_input, "apple-id-password")
+            .disabled(self.app.login_connecting())
+            .suffix(
+                div()
+                    .id("password-visibility")
+                    .w(px(PASSWORD_TOGGLE_WIDTH))
+                    .h(px(CONTROL_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.app.login_connecting() {
+                            return;
+                        }
+                        this.password_visible = !this.password_visible;
+                        let masked = !this.password_visible;
+                        this.password_input.update(cx, |input, cx| {
+                            input.set_masked(masked, window, cx);
+                        });
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .data(if visible { icons::EYE_OFF } else { icons::EYE })
+                            .w(px(EYE_ICON_SIZE))
+                            .h(px(EYE_ICON_SIZE))
+                            .flex_none()
+                            .text_color(rgb(MUTED)),
+                    ),
+            )
+    }
+
+    fn reset_password_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password_visible = false;
+        self.password_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_masked(true, window, cx);
+        });
+    }
+
+    fn mask_password_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password_visible = false;
+        self.password_input
+            .update(cx, |input, cx| input.set_masked(true, window, cx));
+    }
 }
 
 fn field_input(state: &Entity<InputState>, id: &'static str) -> Input {
@@ -843,6 +1089,23 @@ fn hint(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+fn field_label(text: impl Into<SharedString>) -> Div {
+    hint(text)
+        .pl(px(FIELD_LABEL_PAD_X))
+        .line_height(relative(FIELD_LABEL_LINE_HEIGHT))
+}
+
+fn labeled(text: impl Into<SharedString>, control: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(FIELD_LABEL_GAP))
+        .child(field_label(text))
+        .child(control)
+}
+
 fn error_text(message: String) -> Div {
     div()
         .flex_none()
@@ -851,8 +1114,9 @@ fn error_text(message: String) -> Div {
         .child(message)
 }
 
-fn device_row(label: &'static str) -> impl IntoElement {
+fn device_row(label: String, icon: &'static str) -> Stateful<Div> {
     div()
+        .id("device-dropdown-trigger")
         .flex_none()
         .h(px(CONTROL_HEIGHT))
         .rounded(px(CONTROL_RADIUS))
@@ -864,7 +1128,7 @@ fn device_row(label: &'static str) -> impl IntoElement {
         .items_center()
         .px(px(SELECT_PAD_X))
         .gap(px(SELECT_GAP))
-        .child(emoji(copy::DEVICE_ICON, FONT_SIZE))
+        .child(device_icon(icon, FONT_SIZE))
         .child(
             div()
                 .flex_1()
@@ -873,7 +1137,8 @@ fn device_row(label: &'static str) -> impl IntoElement {
                 .text_ellipsis()
                 .child(label),
         )
-        .child(copy::CHEVRON)
+        .child(chevron())
+        .cursor_pointer()
 }
 
 fn card(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -899,6 +1164,61 @@ fn method_card(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stat
 enum Tone {
     Primary,
     Secondary,
+}
+
+fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<Div> {
+    let mut label = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(SELECT_GAP));
+    if checking {
+        label = label.child(spinner());
+    }
+    let base = div()
+        .id("anisette-continue")
+        .h(px(CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(CONTROL_RADIUS))
+        .font_weight(FontWeight(650.))
+        .bg(rgb(CHROME))
+        .text_color(rgb(WHITE))
+        .child(label.child(copy::CONTINUE));
+    if checking {
+        base
+    } else {
+        base.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+            let url = this.anisette_input.read(cx).value().to_string();
+            this.app.anisette_draft = url;
+            this.app.submit_anisette();
+            cx.notify();
+        }))
+    }
+}
+
+fn chevron() -> impl IntoElement {
+    svg()
+        .data(icons::CHEVRON_DOWN)
+        .w(px(CHEVRON_SIZE))
+        .h(px(CHEVRON_SIZE))
+        .flex_none()
+        .text_color(rgb(MUTED))
+}
+
+fn spinner() -> impl IntoElement {
+    svg()
+        .path("icons/loader-circle.svg")
+        .w(px(SPINNER_SIZE))
+        .h(px(SPINNER_SIZE))
+        .flex_none()
+        .text_color(rgb(WHITE))
+        .with_timed_transformation(TimedTransformation::rotation(
+            Duration::from_millis(800),
+            Transformation::default(),
+        ))
 }
 
 fn btn(
@@ -939,33 +1259,4 @@ fn bottom_row(back: Stateful<Div>, primary: Stateful<Div>) -> impl IntoElement {
         .gap(px(GAP))
         .child(back.flex_none().w(px(BACK_BUTTON_WIDTH)))
         .child(primary.flex_1())
-}
-
-fn back_primary_row(
-    back_id: &'static str,
-    primary: &'static str,
-    enabled: bool,
-    cx: &mut Context<CompactPage>,
-    on_primary: impl Fn(&mut CompactPage, &ClickEvent, &mut Window, &mut Context<CompactPage>)
-        + 'static,
-) -> impl IntoElement {
-    bottom_row(
-        btn(
-            back_id,
-            copy::BACK,
-            Tone::Secondary,
-            enabled,
-            cx.listener(|this, _, _, cx| {
-                this.app.back_from_wizard();
-                cx.notify();
-            }),
-        ),
-        btn(
-            "wizard-primary",
-            primary,
-            Tone::Primary,
-            enabled,
-            cx.listener(on_primary),
-        ),
-    )
 }

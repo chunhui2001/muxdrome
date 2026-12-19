@@ -45,25 +45,13 @@ pub fn account_connected(snapshot: &DoctorSnapshot) -> bool {
     can_disconnect(snapshot)
 }
 
-/// Known Apple IDs from config. Current account first; passwords stay out.
-pub fn known_accounts() -> (Option<String>, Vec<String>) {
-    let Ok(inspected) = inspect_config() else {
-        return (None, Vec::new());
-    };
-    let current = inspected.config.apple_id.filter(|value| !value.is_empty());
-    let mut accounts = Vec::new();
-    if let Some(email) = current.as_ref() {
-        accounts.push(email.clone());
-    }
-    for email in inspected.config.accounts {
-        if email.is_empty() {
-            continue;
-        }
-        if !accounts.iter().any(|item| item == &email) {
-            accounts.push(email);
-        }
-    }
-    (current, accounts)
+/// Currently selected Apple ID from config. Other saved accounts are CLI-only.
+pub fn configured_account() -> Option<String> {
+    inspect_config()
+        .ok()?
+        .config
+        .apple_id
+        .filter(|value| !value.is_empty())
 }
 
 /// Run `connect` on a worker thread so a blocking Interact wait cannot freeze the window.

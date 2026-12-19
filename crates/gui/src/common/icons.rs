@@ -1,0 +1,8 @@
+//! Shared SVG icons for both GUI shells.
+//!
+//! Lucide outline icons, ISC licensed. See `assets/icons/LICENSE-LUCIDE`.
+
+pub const EYE: &[u8] = include_bytes!("../../assets/icons/eye.svg");
+pub const EYE_OFF: &[u8] = include_bytes!("../../assets/icons/eye-off.svg");
+pub const CHEVRON_DOWN: &[u8] = include_bytes!("../../assets/icons/chevron-down.svg");
+pub const IPAD: &[u8] = include_bytes!("../../assets/icons/ipad.svg");

@@ -34,7 +34,10 @@ pub use devices::{
     DeviceError, DeviceLink, InstallTarget, ListedDevice, MANY_NETWORK, MANY_USB, NO_DEVICE,
     UNREACHABLE,
 };
-pub use doctor::{run as doctor, snapshot as doctor_snapshot, DoctorSnapshot, KeychainSession};
+pub use doctor::{
+    run as doctor, snapshot as doctor_snapshot,
+    snapshot_without_keychain as doctor_snapshot_without_keychain, DoctorSnapshot, KeychainSession,
+};
 pub use errors::{
     already_warned, classify_certs_like, classify_install_like, classify_sign_like,
     looks_like_password_rejection, verification_failed, ANISETTE_UNAVAILABLE, APP_ID_QUOTA,
@@ -49,7 +52,7 @@ pub use interact::{
 pub use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 pub use isideload::dev::certificates::DevelopmentCertificate;
 pub use login::{
-    attempt_login, run as connect, suggested_anisette_urls, two_factor_prompt,
+    attempt_login, probe_anisette_url, run as connect, suggested_anisette_urls, two_factor_prompt,
     two_factor_wait_message,
 };
 pub use logout::{clear_account, logout_all, logout_one, run as quit, LogoutTarget};

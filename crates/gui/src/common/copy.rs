@@ -1,7 +1,5 @@
 //! Shared window copy. Shells render these strings; they do not invent new ones.
 
-use super::status::mask_email;
-
 pub const TITLE: &str = "muxdrome";
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const OFF: &str = "OFF";
@@ -10,6 +8,11 @@ pub const NO_DEVICE: &str = "No device";
 pub const SELECT_DEVICE: &str = "Select a device";
 pub const DEVICE_PLACEHOLDER: &str = "Device";
 pub const USBMUXD_UNREACHABLE: &str = "usbmuxd unreachable";
+pub const DEVICE_SEARCHING: &str = "Searching for devices…";
+pub const DEVICE_WAITING: &str = "Waiting for a device to connect";
+pub const DEVICE_SEARCH_UNAVAILABLE: &str = "Device search unavailable";
+pub const DEVICE_SEARCH_HINT: &str = "Connect by USB or Wi-Fi.";
+pub const DEVICE_SEARCH_ERROR: &str = "usbmuxd is unreachable. Check the connection and try again.";
 pub const ACCOUNT_DISCONNECTED: &str = "Account disconnected";
 pub const CLICK_TO_CONNECT: &str = "Click to connect Apple ID";
 pub const DROP_IPA: &str = "Drop IPA here\nor click to choose";
@@ -22,8 +25,6 @@ pub const LOGIN: &str = "LOGIN";
 pub const CONNECTING: &str = "Connecting…";
 pub const BACK: &str = "Back";
 pub const CONTINUE: &str = "Continue";
-pub const CHOOSE_APPLE_ID: &str = "Choose Apple ID";
-pub const NEW_EMAIL: &str = "Or type a new email";
 pub const ANISETTE_TITLE: &str = "Anisette URL";
 pub const ANISETTE_HINT: &str = "Tap a server to fill the URL. You can still edit it.";
 pub const URL: &str = "URL";
@@ -51,21 +52,8 @@ pub const CLOSE: &str = "×";
 pub const MENU: &str = "☰";
 pub const DEVICE_ICON: &str = "📱";
 pub const ACCOUNT_ICON: &str = "👤";
-pub const CHEVRON: &str = "▾";
-
-#[allow(dead_code)]
-pub fn keep_current_account(email: &str) -> String {
-    format!("{} (current)", mask_email(email))
-}
-
-pub fn account_choice_label(email: &str, current: Option<&str>) -> String {
-    let mark = if current == Some(email) {
-        " (current)"
-    } else {
-        ""
-    };
-    format!("{}{mark}", mask_email(email))
-}
+pub const ANISETTE_OK: &str = "✅";
+pub const ANISETTE_FAIL: &str = "❌";
 
 pub fn sms_label(number: &str) -> String {
     format!("Send SMS to {number}")

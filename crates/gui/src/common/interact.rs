@@ -21,7 +21,6 @@ use super::copy;
 pub enum Prompt {
     ConnectAccount {
         current: Option<String>,
-        accounts: Vec<String>,
     },
     ExistingAccount {
         #[allow(dead_code)]
@@ -277,10 +276,13 @@ impl Interact for GuiBridge {
         }
     }
 
-    fn choose_connect_account(&self, current: Option<&str>, accounts: &[String]) -> Result<String> {
+    fn choose_connect_account(
+        &self,
+        current: Option<&str>,
+        _accounts: &[String],
+    ) -> Result<String> {
         let chosen = self.wait_text(Prompt::ConnectAccount {
             current: current.map(str::to_string),
-            accounts: accounts.to_vec(),
         })?;
         let chosen = chosen.trim().to_string();
         if chosen.is_empty() {
@@ -372,7 +374,7 @@ mod tests {
         let worker = bridge.clone();
         let handle = thread::spawn(move || worker.choose_connect_account(None, &[] as &[String]));
         match wait_for_prompt(&bridge) {
-            Prompt::ConnectAccount { accounts, .. } => assert!(accounts.is_empty()),
+            Prompt::ConnectAccount { .. } => {}
             _ => panic!("expected connect account prompt"),
         }
         bridge.submit_text("new@example.com".into());

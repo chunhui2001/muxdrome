@@ -368,7 +368,7 @@ fn anisette_client_info_url(base: &str) -> String {
 }
 
 /// Live check: GET /v3/client_info must return HTTP 2xx JSON with client_info.
-async fn probe_anisette_url(base: &str) -> Result<()> {
+pub async fn probe_anisette_url(base: &str) -> Result<()> {
     let probe = anisette_client_info_url(base);
     log::info!("checking anisette_url {}", green(&probe));
 
@@ -377,12 +377,14 @@ async fn probe_anisette_url(base: &str) -> Result<()> {
         .build()
         .map_err(|err| anyhow!("failed to build HTTP client: {err}"))?;
 
+    log_curl(&format!("curl -X GET '{}'", probe.replace('\'', "'\\''")));
     let response = client
         .get(&probe)
         .send()
         .await
         .map_err(|err| anyhow!("anisette_url is unreachable ({probe}): {err}"))?;
     let status = response.status();
+    log_curl(&format!("<- HTTP {status} {probe}"));
     if !status.is_success() {
         bail!("anisette_url returned HTTP {status} for {probe}");
     }
@@ -397,6 +399,18 @@ async fn probe_anisette_url(base: &str) -> Result<()> {
 
     log::info!("anisette_url ok");
     Ok(())
+}
+
+/// Same switch as isideload GrandSlam curl logs: `MUXDROME_CURL_LOG` / `ISIDELOAD_CURL_LOG`
+/// promote to `info`; otherwise `debug`.
+fn log_curl(line: &str) {
+    if std::env::var_os("MUXDROME_CURL_LOG").is_some()
+        || std::env::var_os("ISIDELOAD_CURL_LOG").is_some()
+    {
+        log::info!("{line}");
+    } else {
+        log::debug!("{line}");
+    }
 }
 
 fn log_team(team: &DeveloperTeam) {

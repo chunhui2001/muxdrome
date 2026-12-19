@@ -3,9 +3,13 @@
 //! Shells own widgets and redraw. This module owns the state machine and
 //! core calls. It does not import gpui-kit or iced.
 
-use muxdrome_core::{DoctorSnapshot, TwoFactorCallbackResponse};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
-use super::account::{account_connected, known_accounts};
+use muxdrome_core::{DoctorSnapshot, KeychainSession, ListedDevice, TwoFactorCallbackResponse};
+
+use super::account::{account_connected, configured_account};
+use super::anisette::spawn_suggested_probes;
 use super::copy::{self, window_error};
 use super::interact::{GuiBridge, Prompt};
 use super::status::log_snapshot;
@@ -14,13 +18,13 @@ pub const WINDOW_WIDTH: f32 = 240.0;
 pub const HOME_HEIGHT: f32 = 300.0;
 pub const FORM_HEIGHT: f32 = 340.0;
 pub const TALL_HEIGHT: f32 = 400.0;
+const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Compact-window screens for iteration 6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home,
     ConfirmDisconnect,
-    ChooseAccount,
     Login,
     Anisette,
     TwoFactor,
@@ -42,20 +46,30 @@ pub struct GuiApp {
     pub loading: bool,
     pub busy: bool,
     pub snapshot: Option<DoctorSnapshot>,
+    pub device_dropdown_open: bool,
+    pub devices: Vec<ListedDevice>,
+    pub selected_device: Option<String>,
+    pub devices_loading: bool,
+    pub device_list_loaded: bool,
+    pub device_search_error: Option<String>,
     pub error: Option<String>,
     pub bridge: GuiBridge,
     pub prompt: Option<Prompt>,
     prompt_key: String,
     pub screen: Screen,
-    pub accounts: Vec<String>,
-    pub current_account: Option<String>,
     pub login_email: String,
     pub anisette_draft: String,
     pub two_factor_resent: bool,
     pub two_factor_methods: bool,
+    /// Suggested URL probe results. `None` means the probe is still running.
+    pub anisette_checks: Vec<(String, Option<bool>)>,
+    anisette_probe_id: u64,
+    anisette_probe_rx: Option<Receiver<(u64, String, bool)>>,
+    anisette_probe_armed: bool,
     pending_email: Option<String>,
     pending_password: Option<String>,
     user_cancelled: bool,
+    last_device_search: Option<Instant>,
 }
 
 impl Default for GuiApp {
@@ -64,20 +78,29 @@ impl Default for GuiApp {
             loading: false,
             busy: false,
             snapshot: None,
+            device_dropdown_open: false,
+            devices: Vec::new(),
+            selected_device: None,
+            devices_loading: false,
+            device_list_loaded: false,
+            device_search_error: None,
             error: None,
             bridge: GuiBridge::new(),
             prompt: None,
             prompt_key: String::new(),
             screen: Screen::Home,
-            accounts: Vec::new(),
-            current_account: None,
             login_email: String::new(),
             anisette_draft: String::new(),
             two_factor_resent: false,
             two_factor_methods: false,
+            anisette_checks: Vec::new(),
+            anisette_probe_id: 0,
+            anisette_probe_rx: None,
+            anisette_probe_armed: false,
             pending_email: None,
             pending_password: None,
             user_cancelled: false,
+            last_device_search: None,
         }
     }
 }
@@ -110,18 +133,107 @@ impl GuiApp {
         }
     }
 
-    /// Iteration 6 placeholder. Full dropdown lands in iteration 7.
-    pub fn device_row_label(&self) -> &'static str {
+    pub fn device_row_label(&self) -> String {
+        if let Some(device) = self.selected_device_info() {
+            return format!("{} · {}", device.name, device.connection);
+        }
+        if self.device_search_error.is_some() {
+            return copy::USBMUXD_UNREACHABLE.into();
+        }
+        if self.device_list_loaded {
+            return if self.devices.is_empty() {
+                copy::NO_DEVICE.into()
+            } else {
+                copy::SELECT_DEVICE.into()
+            };
+        }
         let Some(snapshot) = self.snapshot.as_ref() else {
-            return copy::NO_DEVICE;
+            return copy::NO_DEVICE.into();
         };
         if !snapshot.usbmuxd_reachable {
-            return copy::USBMUXD_UNREACHABLE;
+            return copy::USBMUXD_UNREACHABLE.into();
         }
         match snapshot.devices_total {
-            0 => copy::NO_DEVICE,
-            1 => copy::DEVICE_PLACEHOLDER,
-            _ => copy::SELECT_DEVICE,
+            0 => copy::NO_DEVICE.into(),
+            1 => copy::DEVICE_PLACEHOLDER.into(),
+            _ => copy::SELECT_DEVICE.into(),
+        }
+    }
+
+    pub fn device_row_icon(&self) -> &'static str {
+        self.selected_device_info()
+            .map(|device| device.kind_icon)
+            .unwrap_or(copy::DEVICE_ICON)
+    }
+
+    fn selected_device_info(&self) -> Option<&ListedDevice> {
+        self.devices
+            .iter()
+            .find(|device| self.selected_device.as_deref() == Some(device.udid.as_str()))
+    }
+
+    pub fn select_device(&mut self, udid: &str) -> bool {
+        if !self.devices.iter().any(|device| device.udid == udid) {
+            return false;
+        }
+        self.selected_device = Some(udid.to_string());
+        self.device_dropdown_open = false;
+        self.last_device_search = None;
+        true
+    }
+
+    pub fn toggle_device_dropdown(&mut self) -> bool {
+        if self.device_dropdown_open {
+            self.device_dropdown_open = false;
+            self.last_device_search = None;
+            return false;
+        }
+        self.device_dropdown_open = true;
+        self.last_device_search = None;
+        true
+    }
+
+    pub fn begin_device_refresh(&mut self) -> bool {
+        if !self.device_dropdown_open || self.devices_loading {
+            return false;
+        }
+        let now = Instant::now();
+        if self
+            .last_device_search
+            .is_some_and(|last| now.duration_since(last) < DEVICE_SEARCH_INTERVAL)
+        {
+            return false;
+        }
+        self.last_device_search = Some(now);
+        self.devices_loading = true;
+        self.device_search_error = None;
+        true
+    }
+
+    pub fn finish_device_refresh(&mut self, result: Result<Vec<ListedDevice>, String>) {
+        self.devices_loading = false;
+        self.device_list_loaded = true;
+        match result {
+            Ok(devices) => {
+                self.device_search_error = None;
+                let devices = unique_devices(devices);
+                if self
+                    .selected_device
+                    .as_ref()
+                    .is_some_and(|udid| !devices.iter().any(|device| &device.udid == udid))
+                {
+                    self.selected_device = None;
+                }
+                if devices.len() == 1 {
+                    self.selected_device = Some(devices[0].udid.clone());
+                }
+                self.devices = devices;
+            }
+            Err(error) => {
+                self.devices.clear();
+                self.selected_device = None;
+                self.device_search_error = Some(error);
+            }
         }
     }
 
@@ -156,39 +268,14 @@ impl GuiApp {
         if self.busy {
             return;
         }
+        self.device_dropdown_open = false;
+        self.last_device_search = None;
+        self.devices_loading = false;
         self.error = None;
-        let (current, accounts) = known_accounts();
-        self.current_account = current.clone();
-        self.login_email = current.unwrap_or_default();
-        self.accounts = accounts;
+        self.login_email = configured_account().unwrap_or_default();
         self.two_factor_resent = false;
         self.two_factor_methods = false;
-        if self.accounts.len() > 1 {
-            self.screen = Screen::ChooseAccount;
-        } else {
-            if self.login_email.is_empty() {
-                if let Some(email) = self.accounts.first() {
-                    self.login_email = email.clone();
-                }
-            }
-            self.screen = Screen::Login;
-        }
-    }
-
-    pub fn pick_account(&mut self, email: String) {
-        self.login_email = email;
-        self.error = None;
         self.screen = Screen::Login;
-    }
-
-    pub fn continue_new_email(&mut self, email: String) -> bool {
-        let email = email.trim().to_string();
-        if email.is_empty() {
-            self.error = Some(copy::EMPTY_EMAIL.into());
-            return false;
-        }
-        self.pick_account(email);
-        true
     }
 
     pub fn back_from_wizard(&mut self) {
@@ -250,6 +337,7 @@ impl GuiApp {
                 self.error = Some(window_error(&message));
                 if message_looks_like_anisette(&message) {
                     self.screen = Screen::Anisette;
+                    self.anisette_probe_armed = true;
                 } else {
                     self.screen = Screen::Login;
                 }
@@ -261,6 +349,9 @@ impl GuiApp {
         if self.busy || !self.account_on() {
             return;
         }
+        self.device_dropdown_open = false;
+        self.last_device_search = None;
+        self.devices_loading = false;
         self.error = None;
         self.screen = Screen::ConfirmDisconnect;
     }
@@ -283,6 +374,9 @@ impl GuiApp {
         match result {
             Ok(_) => {
                 self.error = None;
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.session = KeychainSession::Missing;
+                }
                 self.screen = Screen::Home;
             }
             Err(message) => {
@@ -295,35 +389,34 @@ impl GuiApp {
 
     /// Poll the connect worker. Auto-answers account / first password prompts.
     pub fn poll_worker(&mut self) -> WorkerPoll {
-        if !self.busy {
-            return WorkerPoll::default();
-        }
-        let next = self.bridge.take_prompt();
-        if let Some(prompt) = next.as_ref() {
-            if self.try_auto_answer(prompt) {
-                self.prompt = None;
-                self.prompt_key.clear();
-                return WorkerPoll {
-                    prompt_changed: true,
-                    error_changed: false,
-                };
-            }
-        }
-        let key = next.as_ref().map(prompt_key).unwrap_or_default();
         let mut poll = WorkerPoll::default();
-        if key != self.prompt_key {
-            self.prompt_key = key;
-            self.prompt = next;
-            self.apply_prompt_screen();
-            poll.prompt_changed = true;
-        }
-        if let Some(message) = self.bridge.last_error() {
-            let mapped = window_error(&message);
-            if self.error.as_ref() != Some(&mapped) {
-                self.error = Some(mapped);
-                poll.error_changed = true;
+        if self.busy {
+            let next = self.bridge.take_prompt();
+            if let Some(prompt) = next.as_ref() {
+                if self.try_auto_answer(prompt) {
+                    self.prompt = None;
+                    self.prompt_key.clear();
+                    poll.prompt_changed = true;
+                    poll.checks_changed = self.poll_anisette_probes();
+                    return poll;
+                }
+            }
+            let key = next.as_ref().map(prompt_key).unwrap_or_default();
+            if key != self.prompt_key {
+                self.prompt_key = key;
+                self.prompt = next;
+                self.apply_prompt_screen();
+                poll.prompt_changed = true;
+            }
+            if let Some(message) = self.bridge.last_error() {
+                let mapped = window_error(&message);
+                if self.error.as_ref() != Some(&mapped) {
+                    self.error = Some(mapped);
+                    poll.error_changed = true;
+                }
             }
         }
+        poll.checks_changed = self.poll_anisette_probes();
         poll
     }
 
@@ -358,10 +451,11 @@ impl GuiApp {
             return;
         };
         match prompt {
-            Prompt::ConnectAccount { current, accounts } => {
-                self.current_account = current.clone();
-                self.accounts = accounts.clone();
-                self.screen = Screen::ChooseAccount;
+            Prompt::ConnectAccount { current, .. } => {
+                if let Some(email) = current {
+                    self.login_email = email.clone();
+                }
+                self.screen = Screen::Login;
             }
             Prompt::Password { email, retry } => {
                 self.login_email = email.clone();
@@ -377,6 +471,7 @@ impl GuiApp {
                     }
                 }
                 self.screen = Screen::Anisette;
+                self.anisette_probe_armed = true;
             }
             Prompt::TwoFactor { params } => {
                 if self.two_factor_resent {
@@ -440,13 +535,142 @@ impl GuiApp {
     }
 
     pub fn fill_anisette(&mut self, url: String) {
+        if self.anisette_checking() {
+            return;
+        }
         self.anisette_draft = url;
         self.error = None;
     }
 
     pub fn submit_anisette(&mut self) {
+        if self.anisette_checking() || !matches!(self.prompt, Some(Prompt::Anisette { .. })) {
+            return;
+        }
         let url = self.anisette_draft.clone();
         self.submit_text(url);
+    }
+
+    /// Login request is in flight. A password retry prompt is waiting for input.
+    pub fn login_connecting(&self) -> bool {
+        self.busy
+            && self.screen == Screen::Login
+            && !matches!(self.prompt, Some(Prompt::Password { retry: true, .. }))
+    }
+
+    pub fn waiting_password_retry(&self) -> bool {
+        matches!(self.prompt, Some(Prompt::Password { retry: true, .. }))
+    }
+
+    /// Answer the password prompt that follows a rejected password.
+    pub fn submit_password_retry(&mut self, password: String) -> bool {
+        if !self.waiting_password_retry() {
+            return false;
+        }
+        if password.is_empty() {
+            self.error = Some(copy::EMPTY_PASSWORD.into());
+            return false;
+        }
+        self.error = None;
+        self.bridge.submit_text(password);
+        self.clear_prompt();
+        true
+    }
+
+    /// Continue was pressed and the worker is still probing the URL.
+    pub fn anisette_checking(&self) -> bool {
+        self.screen == Screen::Anisette && self.busy && self.prompt.is_none()
+    }
+
+    /// `Some(true)` passed, `Some(false)` failed, `None` still probing or unknown.
+    pub fn anisette_check(&self, url: &str) -> Option<bool> {
+        self.anisette_checks
+            .iter()
+            .find(|(item, _)| item == url)
+            .and_then(|(_, result)| *result)
+    }
+
+    /// Suggested URL probes are still running, or the page has not started them yet.
+    #[allow(dead_code)]
+    pub fn anisette_probes_pending(&self) -> bool {
+        self.screen == Screen::Anisette
+            && (self.anisette_probe_armed
+                || self.anisette_checks.is_empty()
+                || self.anisette_checks.iter().any(|(_, result)| result.is_none()))
+    }
+
+    fn poll_anisette_probes(&mut self) -> bool {
+        if self.screen != Screen::Anisette {
+            self.anisette_probe_armed = false;
+            self.anisette_probe_rx = None;
+            return false;
+        }
+        if self.anisette_probe_armed && !self.anisette_checking() {
+            self.start_anisette_probes();
+        }
+        self.drain_anisette_probes()
+    }
+
+    fn start_anisette_probes(&mut self) {
+        self.anisette_probe_armed = false;
+        self.anisette_probe_id = self.anisette_probe_id.wrapping_add(1);
+        let urls = self.suggested_anisette_urls();
+        self.anisette_checks = urls.iter().cloned().map(|url| (url, None)).collect();
+        self.anisette_probe_rx = Some(spawn_suggested_probes(self.anisette_probe_id, urls));
+    }
+
+    fn suggested_anisette_urls(&self) -> Vec<String> {
+        match &self.prompt {
+            Some(Prompt::Anisette { suggestions, .. }) if !suggestions.is_empty() => {
+                suggestions.clone()
+            }
+            _ => muxdrome_core::suggested_anisette_urls()
+                .iter()
+                .map(|url| (*url).to_string())
+                .collect(),
+        }
+    }
+
+    fn drain_anisette_probes(&mut self) -> bool {
+        let mut incoming = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = self.anisette_probe_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(item) => incoming.push(item),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.anisette_probe_rx = None;
+        }
+        let mut changed = false;
+        for (id, url, ok) in incoming {
+            changed |= self.apply_anisette_probe(id, url, ok);
+        }
+        changed
+    }
+
+    fn apply_anisette_probe(&mut self, id: u64, url: String, ok: bool) -> bool {
+        if id != self.anisette_probe_id {
+            return false;
+        }
+        let Some(slot) = self
+            .anisette_checks
+            .iter_mut()
+            .find(|(item, _)| item == &url)
+        else {
+            return false;
+        };
+        if slot.1 == Some(ok) {
+            return false;
+        }
+        slot.1 = Some(ok);
+        true
     }
 
     pub fn cancel_connect(&mut self) {
@@ -514,12 +738,13 @@ fn message_looks_like_anisette(message: &str) -> bool {
 pub struct WorkerPoll {
     pub prompt_changed: bool,
     pub error_changed: bool,
+    pub checks_changed: bool,
 }
 
 impl WorkerPoll {
     #[allow(dead_code)]
     pub fn any(&self) -> bool {
-        self.prompt_changed || self.error_changed
+        self.prompt_changed || self.error_changed || self.checks_changed
     }
 }
 
@@ -536,10 +761,28 @@ pub fn prompt_key(prompt: &Prompt) -> String {
     }
 }
 
+fn unique_devices(devices: Vec<ListedDevice>) -> Vec<ListedDevice> {
+    let mut unique: Vec<ListedDevice> = Vec::new();
+    for device in devices {
+        if let Some(existing) = unique
+            .iter_mut()
+            .find(|existing| existing.udid.eq_ignore_ascii_case(&device.udid))
+        {
+            if device.connection == "USB" && existing.connection != "USB" {
+                *existing = device;
+            }
+        } else {
+            unique.push(device);
+        }
+    }
+    unique
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxdrome_core::KeychainSession;
+    use muxdrome_core::{Interact, KeychainSession};
+    use std::time::{Duration, Instant};
 
     fn snapshot(session: KeychainSession, apple_id: Option<&str>) -> DoctorSnapshot {
         DoctorSnapshot {
@@ -552,6 +795,17 @@ mod tests {
             devices_usb: 0,
             isideload_version: "test",
             idevice_version: "test",
+        }
+    }
+
+    fn listed_device(udid: &str, connection: &'static str) -> ListedDevice {
+        ListedDevice {
+            kind_icon: "iPad",
+            name: "Test iPad".into(),
+            model: "iPad (A16)".into(),
+            udid: udid.into(),
+            connection,
+            device_id: 1,
         }
     }
 
@@ -569,6 +823,75 @@ mod tests {
     }
 
     #[test]
+    fn opening_connect_goes_straight_to_login() {
+        let mut app = GuiApp::new();
+        app.open_connect_wizard();
+        assert_eq!(app.screen, Screen::Login);
+    }
+
+    #[test]
+    fn empty_device_dropdown_can_open_and_close() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        assert!(app.device_dropdown_open);
+        assert!(app.begin_device_refresh());
+        assert!(!app.begin_device_refresh());
+        assert!(!app.toggle_device_dropdown());
+        assert!(!app.device_dropdown_open);
+    }
+
+    #[test]
+    fn device_dropdown_stays_open_when_a_device_is_found() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(vec![listed_device("abc", "network")]));
+        assert!(app.device_dropdown_open);
+        assert_eq!(app.device_row_label(), "Test iPad · network");
+    }
+
+    #[test]
+    fn device_refresh_merges_duplicate_links_and_prefers_usb() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(vec![
+            listed_device("ABC", "network"),
+            listed_device("abc", "USB"),
+        ]));
+        assert_eq!(app.devices.len(), 1);
+        assert_eq!(app.device_row_label(), "Test iPad · USB");
+        assert_eq!(app.device_row_icon(), "iPad");
+    }
+
+    #[test]
+    fn multiple_devices_require_an_explicit_selection() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(vec![
+            listed_device("one", "USB"),
+            listed_device("two", "network"),
+        ]));
+        assert_eq!(app.selected_device, None);
+        assert_eq!(app.device_row_label(), copy::SELECT_DEVICE);
+        assert!(app.select_device("two"));
+        assert_eq!(app.selected_device.as_deref(), Some("two"));
+        assert!(!app.device_dropdown_open);
+        assert_eq!(app.screen, Screen::Home);
+    }
+
+    #[test]
+    fn open_device_dropdown_rechecks_at_a_limited_interval() {
+        let mut app = GuiApp::new();
+        app.device_dropdown_open = true;
+        app.last_device_search = Some(Instant::now() - Duration::from_secs(3));
+        assert!(app.begin_device_refresh());
+        app.finish_device_refresh(Ok(Vec::new()));
+        assert!(!app.begin_device_refresh());
+    }
+
+    #[test]
     fn present_session_is_on_home() {
         let mut app = GuiApp::new();
         app.finish_refresh(Ok(snapshot(
@@ -577,6 +900,69 @@ mod tests {
         )));
         assert!(app.account_on());
         assert_eq!(app.account_footer(), "d***@example.com");
+    }
+
+    #[test]
+    fn successful_disconnect_turns_account_off() {
+        let mut app = GuiApp::new();
+        app.finish_refresh(Ok(snapshot(
+            KeychainSession::Unknown,
+            Some("dev@example.com"),
+        )));
+        assert!(app.account_on());
+
+        assert!(app.begin_disconnect());
+        app.finish_disconnect(Ok("Disconnected".into()));
+
+        assert!(!app.account_on());
+        assert_eq!(app.account_footer(), copy::NOT_CONNECTED);
+    }
+
+    #[test]
+    fn password_retry_prompt_returns_the_login_form() {
+        let mut app = GuiApp::new();
+        let bridge = app
+            .begin_login("dev@example.com".into(), "wrong-password".into())
+            .expect("login starts");
+        let worker = bridge.clone();
+        let handle = std::thread::spawn(move || {
+            let first = worker.prompt_password("dev@example.com").unwrap();
+            assert_eq!(first, "wrong-password");
+            worker.report_error("Apple ID password or account rejected");
+            worker.prompt_password("dev@example.com").unwrap()
+        });
+        let start = Instant::now();
+        loop {
+            app.poll_worker();
+            if app.waiting_password_retry() {
+                break;
+            }
+            if start.elapsed() > Duration::from_secs(2) {
+                panic!("password retry prompt did not reach the window");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.screen, Screen::Login);
+        assert!(!app.login_connecting());
+        assert!(app.submit_password_retry("second-password".into()));
+        assert!(app.login_connecting());
+        assert_eq!(handle.join().unwrap(), "second-password");
+    }
+
+    #[test]
+    fn password_retry_leaves_the_connecting_state() {
+        let mut app = GuiApp::new();
+        app.busy = true;
+        app.screen = Screen::Login;
+        assert!(app.login_connecting());
+        app.prompt = Some(Prompt::Password {
+            email: "dev@example.com".into(),
+            retry: true,
+        });
+        assert!(!app.login_connecting());
+        assert!(app.waiting_password_retry());
+        assert!(!app.submit_password_retry(String::new()));
+        assert_eq!(app.error.as_deref(), Some(copy::EMPTY_PASSWORD));
     }
 
     #[test]
@@ -605,6 +991,35 @@ mod tests {
         );
         assert_eq!(mapped, "Apple ID password or account rejected. Try again.");
         assert!(!mapped.contains('\n'));
+    }
+
+    #[test]
+    fn anisette_suggested_checks_keep_the_latest_probe() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::Anisette;
+        app.anisette_probe_id = 2;
+        app.anisette_checks = vec![("https://ani.iloader.app".into(), None)];
+        app.apply_anisette_probe(1, "https://ani.iloader.app".into(), true);
+        assert_eq!(app.anisette_check("https://ani.iloader.app"), None);
+        app.apply_anisette_probe(2, "https://ani.iloader.app".into(), false);
+        assert_eq!(app.anisette_check("https://ani.iloader.app"), Some(false));
+    }
+
+    #[test]
+    fn anisette_continue_waits_for_the_probe() {
+        let mut app = GuiApp::new();
+        app.busy = true;
+        app.screen = Screen::Anisette;
+        app.anisette_draft = "https://ani.iloader.app".into();
+        app.prompt = Some(Prompt::Anisette {
+            current: None,
+            suggestions: Vec::new(),
+        });
+        assert!(!app.anisette_checking());
+        app.submit_anisette();
+        assert!(app.anisette_checking());
+        app.submit_anisette();
+        assert!(app.anisette_checking());
     }
 
     #[test]

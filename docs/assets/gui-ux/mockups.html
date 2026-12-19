@@ -69,11 +69,12 @@
       font-size: 12px;
     }
     .content {
+      --stack-gap: 8px;
       flex: 1;
       padding: 8px 12px 8px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--stack-gap);
       min-height: 0;
       position: relative;
     }
@@ -202,6 +203,16 @@
     }
     .footer .grow { flex: 1; }
     .label { font-size: 11px; color: var(--muted); }
+    .content > .label,
+    .hint:has(+ .field) {
+      line-height: 1.15;
+      padding-left: 2px;
+    }
+    .label + .field,
+    .hint + .field,
+    .label + .presets,
+    .label + .account,
+    .label + .method { margin-top: calc(2px - var(--stack-gap)); }
     .field {
       height: 32px;
       border: 1px solid var(--line);
@@ -339,7 +350,7 @@
       justify-content: center;
       gap: 10px;
     }
-    .win.wide .content { gap: 5px; }
+    .win.wide .content { --stack-gap: 5px; gap: 5px; }
     .win.wide .preset { padding: 4px 8px; }
     .kv, .cert {
       display: flex;

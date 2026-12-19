@@ -1,15 +1,15 @@
 //! Toolkit-agnostic doctor status for every GUI shell.
 //!
-//! Shells call [`load_snapshot`] and render the same fields. Login and IPA
-//! picking stay out of this module.
+//! Shells call [`load_snapshot`] and render the same fields without probing
+//! the keychain. Login and IPA picking stay out of this module.
 
-use muxdrome_core::{DoctorSnapshot, KeychainSession};
+use muxdrome_core::{DoctorSnapshot, KeychainSession, ListedDevice};
 
 use super::copy;
 
 /// Load the same summary `muxdrome doctor` reports.
 async fn load_snapshot() -> anyhow::Result<DoctorSnapshot> {
-    muxdrome_core::doctor_snapshot().await
+    muxdrome_core::doctor_snapshot_without_keychain().await
 }
 
 /// Load status on a worker thread so a shell executor is not tied to tokio.
@@ -32,6 +32,28 @@ pub async fn snapshot_on_worker() -> Result<DoctorSnapshot, String> {
         .map_err(|err| format!("status worker failed: {err}"))?;
     rx.await
         .unwrap_or_else(|_| Err("status worker dropped".into()))
+}
+
+/// Load the live device rows on a worker thread without blocking a shell.
+pub async fn devices_on_worker() -> Result<Vec<ListedDevice>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("muxdrome-devices".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime
+                    .block_on(muxdrome_core::list_devices())
+                    .map_err(|err| err.to_string()),
+                Err(err) => Err(format!("device-list runtime failed: {err}")),
+            };
+            let _ = tx.send(result);
+        })
+        .map_err(|err| format!("device-list worker failed: {err}"))?;
+    rx.await
+        .unwrap_or_else(|_| Err("device-list worker dropped".into()))
 }
 
 /// Log a non-secret status line after a successful refresh.
