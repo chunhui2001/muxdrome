@@ -15,7 +15,7 @@
 | 条件 | 说明 |
 |------|------|
 | Phase 1 / Phase 2 | 已完成。`--udid`、安装进度、`refresh` 均已在 `muxdrome-core` 落地，本阶段 Wi‑Fi 安装、守护与 GUI 直接复用 |
-| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；按路线图顺序，当前优先推进 **迭代 1（Wi‑Fi 安装）** 与 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
+| 当前进度 | 迭代 3–5（GUI 选型、拆库、脚手架）已完成，迭代 6（GUI 登录）代码已落地；迭代 1（Wi‑Fi 安装）core + CLI 已落地，网络设备真实安装待补；下一步 **迭代 2（刷新守护）**，再继续补齐 **迭代 6–9（GUI）** |
 
 ## 本阶段不做
 
@@ -62,12 +62,57 @@ CLI 对外命令与退出码保持兼容；GUI 是平行入口，不是替换 CL
 - 首次仍通常要 USB 信任 / 配对；无线显示关闭后设备可能消失。
 - 多设备时的选择规则（沿用 Phase 2 `--udid`，或「恰好一台可用安装目标」）。
 
+状态：core + CLI 已落地（2026-12-19）。网络路径已在真机上通过 `refresh --list` 走通；网络设备上的真实 `install` 待本机补一次（见验收记录）。
+
+### 前置条件
+
+1. 设备至少用 USB 连过一次，并在手机上点了「信任此电脑」（配对记录在 usbmuxd 里）。
+2. Finder 选中该设备 → 勾选「在 Wi‑Fi 网络上显示此设备」（即 Wi‑Fi 同步 / 无线显示）。
+3. 设备解锁、与 Mac 在同一局域网；`muxdrome devices` 能看到 `connection = network` 的那一行。
+4. 签名包的描述文件含目标 UDID（新设备先 `muxdrome sign <ipa> --udid <UDID>`）。
+
+usbmuxd 通过 `device_id` 透明转发网络连接，所以安装 / 刷新与 USB 共用同一条 `install_app` / InstallationProxy 路径，不另开协议。
+
+### 目标选择规则（写死）
+
+core 的 `select_install_target`，`install` 与 `refresh` 共用：
+
+| 情况 | 结果 |
+|------|------|
+| `--udid X`，X 有 USB 连接 | 走 USB |
+| `--udid X`，X 只有网络连接 | 走网络 |
+| `--udid X`，X 不在列表 | `device X was not found; run muxdrome devices and check the UDID` |
+| 无 `--udid`，恰好 1 台 USB | 走该 USB（忽略网络设备，与 Phase 1 兼容） |
+| 无 `--udid`，≥2 台 USB | `MANY_USB`：提示 `--udid` 或拔掉多余设备 |
+| 无 `--udid`，0 台 USB，恰好 1 个网络 UDID（同一 UDID 多行算 1 台） | 走网络 |
+| 无 `--udid`，0 台 USB，≥2 个网络 UDID | `MANY_NETWORK`：提示 `--udid` 或改连 USB |
+| 无 `--udid`，列表为空 | `NO_DEVICE`：提示连 USB 或给已配对设备打开 Wi‑Fi 显示（不再出现「no USB」） |
+
+### 失败文案
+
+| 场景 | 用户可见文案（固定） |
+|------|------------|
+| 列表为空 / 无线显示关闭后设备消失 | `no install target; connect an iPhone or iPad over USB, or turn on Wi-Fi sync for a device already paired with this Mac so it shows in muxdrome devices` |
+| 网络设备仍在列表但 20 秒内无响应（`NETWORK_RESPONSE_TIMEOUT`，只作用于首次 lockdown 往返） | `device <UDID> did not respond over Wi-Fi; unlock it, keep it on the same network with Wi-Fi sync on, or connect it over USB` |
+| 配对失效 / 未信任 | 沿用 `NOT_PAIRED_OR_TRUSTED`（错误分类与 USB 相同） |
+| usbmuxd 不可达 | 沿用 `UNREACHABLE` |
+| 描述文件缺该 UDID | 沿用本地检查：`run muxdrome sign <ipa> --udid <UDID> first` |
+
 ### 验收清单
 
-- [ ] 文档说明 Wi‑Fi 安装前置条件与失败文案。
-- [ ] CLI：在仅网络可见的一台已配对设备上，`install` / `refresh` 能装上（或明确的跳过/失败文案，若系统拒绝）。
-- [ ] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。
+- [x] 文档说明 Wi‑Fi 安装前置条件与失败文案。*见上文与 README「Wi‑Fi 安装」。*
+- [ ] CLI：在仅网络可见的一台已配对设备上，`install` / `refresh` 能装上（或明确的跳过/失败文案，若系统拒绝）。*`refresh --list --udid <仅 network 的 iPad>` 已通过网络列出 App；网络设备真实 `install` 待补。*
+- [x] USB 拔掉但网络仍列出时，不再误报「no USB」而不尝试网络路径（以本迭代设计为准，并在验收记录里写死规则）。*规则见上表；单测 `no_udid_falls_back_to_single_network_device`、`requested_network_udid_is_installable`、`no_targets_is_not_reported_as_no_usb`。*
 - [ ] GUI（迭代 8 补勾）：可选网络设备作为安装目标，行为与 CLI 一致。
+
+### 验收记录（2026-12-19，本机）
+
+- `devices`：iPad `00008120-00066CE114380032` 仅 network；iPhone `00008150-000969E03C47401C` USB + network 各一行。
+- 通过。`refresh --list --udid 00008120-00066CE114380032`：经网络列出 iPad 上的用户 App（Phase 2 时这里会拒绝，提示 `installs over USB only`）。
+- 通过。iPad 随后掉出 Wi‑Fi 列表：`install … --udid 00008120-00066CE114380032` 立刻返回 `device … was not found; run muxdrome devices…`，不悬挂。
+- 通过。`USBMUXD_SOCKET_ADDRESS` 指向不存在的 socket：`usbmuxd is not reachable…`。
+- `cargo test -p muxdrome-core -p muxdrome-cli` 通过（98 个测试）；`make build-gui` 通过。
+- 待补：(a) 拔掉 iPhone USB、保留 Wi‑Fi 显示，`install ~/.config/muxdrome/work/arkomobile.app`（不带 `--udid`）应自动走网络并装上；或 (b) `sign <ipa> --udid 00008120-00066CE114380032` 后对 iPad 网络安装。
 
 ### 验收指南
 

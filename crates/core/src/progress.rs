@@ -71,7 +71,7 @@ impl InstallStage {
     fn label(self) -> &'static str {
         match self {
             Self::Checking => "checking signed package",
-            Self::SelectingDevice => "selecting USB device",
+            Self::SelectingDevice => "selecting device",
             Self::Uploading => "uploading",
             Self::Installing => "installing",
         }

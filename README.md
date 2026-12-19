@@ -68,8 +68,8 @@ make run-cli ARGS="sign ./app-unsigned.ipa --udid 00008120-00066CE114380032"  # 
 make run-cli ARGS="sign ./app-unsigned.ipa --name 'Demo' --bundle-id com.example.app"
 make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa"
 make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa --udid 00008120-00066CE114380032"
-make run-cli ARGS="refresh"                                                    # 列出选定 USB 设备上的用户 App
-make run-cli ARGS="refresh com.example.app.TEAMID"                             # 重签并重装（优先复用 work/ 内匹配 IPA，也可用 --ipa 指定）
+make run-cli ARGS="refresh --list"                                             # 列出选定设备（USB 或 Wi‑Fi）上的用户 App
+make run-cli ARGS="refresh com.example.app.TEAMID --ipa ./app-unsigned.ipa"    # 重签并重装
 
 # GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 docs/11-gpui-build-env.md）
 make build-gui
@@ -84,6 +84,10 @@ make package-gui GUI_PROVIDER=iced
 ```
 
 关闭 GUI 窗口后进程退出。首页展示与 `muxdrome doctor` 相同的摘要（配置路径、脱敏邮箱、钥匙串会话、usbmuxd、设备数、库版本）。窗口内可 **Connect Apple ID**（选账号 / 新邮箱、Anisette URL、掩码密码、2FA）和 **Disconnect this account**（对齐 `quit` 单账号）。密码只进钥匙串。签装仍走 CLI，GUI 签装从迭代 6 开始。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
+
+### Wi‑Fi 安装
+
+`install` / `refresh` 也能装到 usbmuxd 列为 `network` 的设备。前置条件：设备曾用 USB 连过并「信任此电脑」，且在 Finder 里打开了「通过 Wi‑Fi 显示此设备」；手机解锁、与 Mac 同一局域网，`muxdrome devices` 能看到它。选择规则：带 `--udid` 时优先该设备的 USB 连接，没有就走网络；不带时，恰好一台 USB 设备就用它（忽略网络设备），没有 USB 设备时恰好一台网络设备就用它，否则提示用 `--udid` 选一台。签名包的描述文件必须包含目标 UDID（新设备先 `sign --udid`）。规则与失败文案见 [docs/09-phase3-plan.md](docs/09-phase3-plan.md) 迭代 1。
 
 版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。
 

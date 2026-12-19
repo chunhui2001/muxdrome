@@ -46,17 +46,17 @@ enum Commands {
     },
     /// List development certificates for the connected Apple ID account (no device)
     Certs,
-    /// Install an already-signed .ipa or .app over USB (does not log in to Apple ID)
+    /// Install an already-signed .ipa or .app over USB or Wi-Fi (does not log in to Apple ID)
     Install {
         /// Path to a signed .ipa file or .app directory
         package: PathBuf,
-        /// Install to this USB device when several are visible
+        /// Install to this device (USB or network) when several are visible
         #[arg(long, value_name = "UDID")]
         udid: Option<String>,
     },
-    /// List user apps on a USB device (--list), or re-sign and reinstall one by its BUNDLE ID
+    /// List user apps on a device (--list), or re-sign and reinstall one by its BUNDLE ID
     Refresh {
-        /// List user apps installed on the USB device
+        /// List user apps installed on the device
         #[arg(long, conflicts_with_all = ["bundle_id", "ipa"])]
         list: bool,
         /// Installed app BUNDLE ID from `muxdrome refresh --list`
@@ -65,7 +65,7 @@ enum Commands {
         /// Source .ipa to re-sign (required unless --list is passed)
         #[arg(long, value_name = "PATH", required_unless_present = "list")]
         ipa: Option<PathBuf>,
-        /// Target this USB device when several are visible
+        /// Target this device (USB or network) when several are visible
         #[arg(long, value_name = "UDID")]
         udid: Option<String>,
     },

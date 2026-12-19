@@ -1,6 +1,9 @@
 //! List devices visible to the local usbmuxd daemon.
 
-use anyhow::{bail, Result};
+use std::future::Future;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Result};
 use idevice::provider::UsbmuxdProvider;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
 use isideload::util::device::IdeviceInfo;
@@ -8,11 +11,18 @@ use unicode_width::UnicodeWidthStr;
 
 pub const UNREACHABLE: &str =
     "usbmuxd is not reachable. Check the cable and that the iPhone trusts this computer.";
-pub const NO_USB: &str = "no USB device connected; connect exactly one iPhone or iPad over USB";
+pub const NO_DEVICE: &str = "no install target; connect an iPhone or iPad over USB, \
+or turn on Wi-Fi sync for a device already paired with this Mac so it shows in muxdrome devices";
 pub const MANY_USB: &str =
     "multiple USB devices connected; disconnect extras so exactly one remains, or pass --udid to choose one";
+pub const MANY_NETWORK: &str = "no USB device and multiple network devices visible; \
+pass --udid to choose one, or connect the target over USB";
 pub const INVALID_UDID: &str =
     "--udid is not a valid device UDID; use the value from muxdrome devices";
+
+/// Upper bound for the first lockdown round-trip to a network device. A
+/// device that dropped off Wi-Fi can stay listed by usbmuxd for a while.
+pub const NETWORK_RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedDevice {
@@ -113,75 +123,99 @@ pub fn validate_udid(raw: &str) -> Result<String> {
     bail!("{INVALID_UDID}: {udid}");
 }
 
-pub fn network_only_udid_message(udid: &str) -> String {
-    format!(
-        "device {udid} is connected over network; this phase installs over USB only. Plug in the USB cable and try again"
-    )
-}
-
 pub fn missing_udid_message(udid: &str) -> String {
     format!("device {udid} was not found; run muxdrome devices and check the UDID")
 }
 
-/// Choose the USB install target.
+pub fn network_timeout_message(udid: &str) -> String {
+    format!(
+        "device {udid} did not respond over Wi-Fi; unlock it, keep it on the same network \
+with Wi-Fi sync on, or connect it over USB"
+    )
+}
+
+/// Install target selection rule (USB first, then network):
 ///
-/// Without `requested`, exactly one USB device is required (Phase 1).
-/// With `requested`, that UDID must currently be USB; other USB / network
-/// devices may stay connected. Network-only or missing UDIDs are skip errors.
-pub fn select_usb_install_target(
+/// - With `requested`: that UDID's USB link if present, else its network link.
+///   Other USB / network devices may stay connected.
+/// - Without `requested`: exactly one USB device wins (network extras ignored,
+///   Phase 1 behaviour). With no USB device, exactly one network device is used.
+///   Zero targets → [`NO_DEVICE`]; ambiguous → [`MANY_USB`] / [`MANY_NETWORK`].
+pub fn select_install_target(
     links: &[DeviceLink],
     requested: Option<&str>,
 ) -> Result<usize, DeviceError> {
     match requested {
-        None => select_exactly_one_usb(links),
-        Some(udid) => select_requested_usb(links, udid),
+        None => select_single_target(links),
+        Some(udid) => select_requested(links, udid),
     }
 }
 
-fn select_exactly_one_usb(links: &[DeviceLink]) -> Result<usize, DeviceError> {
-    let usb: Vec<usize> = links
-        .iter()
-        .enumerate()
-        .filter(|(_, link)| link.usb)
-        .map(|(index, _)| index)
-        .collect();
+fn select_single_target(links: &[DeviceLink]) -> Result<usize, DeviceError> {
+    let usb = indices_where(links, |link| link.usb);
     match usb.as_slice() {
-        [] => Err(skip_error(NO_USB, "usb_count=0")),
+        [index] => return Ok(*index),
+        [] => {}
+        many => return Err(skip_error(MANY_USB, ambiguous_detail("usb", links, many))),
+    }
+    let network = distinct_udids(links, indices_where(links, |link| link.network));
+    match network.as_slice() {
+        [] => Err(skip_error(NO_DEVICE, "usb_count=0 network_count=0")),
         [index] => Ok(*index),
         many => Err(skip_error(
-            MANY_USB,
-            format!(
-                "usb_count={} udids={}",
-                many.len(),
-                many.iter()
-                    .map(|index| links[*index].udid.as_str())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
+            MANY_NETWORK,
+            ambiguous_detail("network", links, many),
         )),
     }
 }
 
-fn select_requested_usb(links: &[DeviceLink], requested: &str) -> Result<usize, DeviceError> {
-    let matches: Vec<usize> = links
-        .iter()
-        .enumerate()
-        .filter(|(_, link)| link.udid.eq_ignore_ascii_case(requested))
-        .map(|(index, _)| index)
-        .collect();
+fn select_requested(links: &[DeviceLink], requested: &str) -> Result<usize, DeviceError> {
+    let matches = indices_where(links, |link| link.udid.eq_ignore_ascii_case(requested));
     if let Some(index) = matches.iter().copied().find(|index| links[*index].usb) {
         return Ok(index);
     }
-    if matches.iter().any(|index| links[*index].network) {
-        return Err(skip_error(
-            network_only_udid_message(requested),
-            format!("udid={requested} connection=network"),
-        ));
+    if let Some(index) = matches.iter().copied().find(|index| links[*index].network) {
+        return Ok(index);
     }
     Err(skip_error(
         missing_udid_message(requested),
         format!("udid={requested} visible=0"),
     ))
+}
+
+fn indices_where(links: &[DeviceLink], keep: impl Fn(&DeviceLink) -> bool) -> Vec<usize> {
+    links
+        .iter()
+        .enumerate()
+        .filter(|(_, link)| keep(link))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// usbmuxd may list the same UDID more than once over network; keep the first row.
+fn distinct_udids(links: &[DeviceLink], indices: Vec<usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(indices.len());
+    for index in indices {
+        if !out
+            .iter()
+            .any(|seen| links[*seen].udid.eq_ignore_ascii_case(&links[index].udid))
+        {
+            out.push(index);
+        }
+    }
+    out
+}
+
+fn ambiguous_detail(kind: &str, links: &[DeviceLink], indices: &[usize]) -> String {
+    format!(
+        "{kind}_count={} udids={}",
+        indices.len(),
+        indices
+            .iter()
+            .map(|index| links[*index].udid.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
 }
 
 fn is_legacy_udid(udid: &str) -> bool {
@@ -203,32 +237,60 @@ fn skip_error(message: impl Into<String>, detail: impl Into<String>) -> DeviceEr
     }
 }
 
-/// Exactly one USB-connected device → `UsbmuxdProvider`. Network-only devices do not count.
-///
-/// Used at install time (after signing). Network-only links do not satisfy `install`.
-pub async fn exactly_one_usb_provider(
-    label: impl Into<String>,
-) -> Result<UsbmuxdProvider, DeviceError> {
-    usb_install_provider(label, None).await
+/// Selected install / refresh target: a usbmuxd provider plus how it is linked.
+pub struct InstallTarget {
+    pub provider: UsbmuxdProvider,
+    pub udid: String,
+    pub connection: &'static str,
 }
 
-/// USB provider for install. `udid` selects one currently USB device; `None`
-/// keeps the Phase 1 rule of exactly one USB device.
-pub async fn usb_install_provider(
+impl InstallTarget {
+    pub fn is_network(&self) -> bool {
+        self.connection == "network"
+    }
+
+    /// Run the first device round-trip. Network links get
+    /// [`NETWORK_RESPONSE_TIMEOUT`] so a device that left Wi-Fi does not hang.
+    pub async fn first_contact<T>(&self, fut: impl Future<Output = T>) -> Result<T> {
+        if !self.is_network() {
+            return Ok(fut.await);
+        }
+        tokio::time::timeout(NETWORK_RESPONSE_TIMEOUT, fut)
+            .await
+            .map_err(|_| {
+                let message = network_timeout_message(&self.udid);
+                log::error!("{message}");
+                log::debug!(
+                    "network device {} timed out after {:?}",
+                    self.udid,
+                    NETWORK_RESPONSE_TIMEOUT
+                );
+                anyhow!(message)
+            })
+    }
+}
+
+/// Provider for install / refresh, chosen by [`select_install_target`].
+pub async fn install_target(
     label: impl Into<String>,
     udid: Option<&str>,
-) -> Result<UsbmuxdProvider, DeviceError> {
+) -> Result<InstallTarget, DeviceError> {
     let addr = UsbmuxdAddr::from_env_var().map_err(unreachable_error)?;
     let devices = list_raw().await?;
     let links: Vec<DeviceLink> = devices.iter().map(device_link).collect();
-    let index = select_usb_install_target(&links, udid)?;
+    let index = select_install_target(&links, udid)?;
     let device = &devices[index];
+    let connection = connection_name(&device.connection_type);
     log::info!(
-        "USB device udid {} usbmuxd {}",
+        "{connection} device udid {} usbmuxd {}",
         device.udid,
         device.device_id
     );
-    Ok(device.to_provider(addr, label))
+    Ok(InstallTarget {
+        provider: device.to_provider(addr, label),
+        udid: device.udid.clone(),
+        connection,
+    })
 }
 
 fn device_link(device: &UsbmuxdDevice) -> DeviceLink {
@@ -439,18 +501,36 @@ mod tests {
     }
 
     #[test]
-    fn no_udid_requires_exactly_one_usb() {
+    fn no_udid_prefers_exactly_one_usb() {
         let one = [link("USB-A", true, false), link("NET-B", false, true)];
-        assert_eq!(select_usb_install_target(&one, None).unwrap(), 0);
-
-        let none = [link("NET-B", false, true)];
-        let err = select_usb_install_target(&none, None).unwrap_err();
-        assert_eq!(err.message, NO_USB);
+        assert_eq!(select_install_target(&one, None).unwrap(), 0);
 
         let two = [link("USB-A", true, false), link("USB-C", true, false)];
-        let err = select_usb_install_target(&two, None).unwrap_err();
+        let err = select_install_target(&two, None).unwrap_err();
         assert_eq!(err.message, MANY_USB);
-        assert!(err.message.contains("exactly one"), "{}", err.message);
+        assert!(err.message.contains("--udid"), "{}", err.message);
+    }
+
+    #[test]
+    fn no_udid_falls_back_to_single_network_device() {
+        let net = [link("NET-B", false, true)];
+        assert_eq!(select_install_target(&net, None).unwrap(), 0);
+
+        let same_twice = [link("NET-B", false, true), link("net-b", false, true)];
+        assert_eq!(select_install_target(&same_twice, None).unwrap(), 0);
+
+        let two = [link("NET-B", false, true), link("NET-C", false, true)];
+        let err = select_install_target(&two, None).unwrap_err();
+        assert_eq!(err.message, MANY_NETWORK);
+        assert!(err.message.contains("--udid"), "{}", err.message);
+    }
+
+    #[test]
+    fn no_targets_is_not_reported_as_no_usb() {
+        let err = select_install_target(&[], None).unwrap_err();
+        assert_eq!(err.message, NO_DEVICE);
+        assert!(!err.message.contains("no USB"), "{}", err.message);
+        assert!(err.message.contains("Wi-Fi"), "{}", err.message);
     }
 
     #[test]
@@ -461,34 +541,44 @@ mod tests {
             link("00008120-00066CE114380032", false, true),
         ];
         assert_eq!(
-            select_usb_install_target(&links, Some("00008150-000969e03c47401c")).unwrap(),
+            select_install_target(&links, Some("00008150-000969e03c47401c")).unwrap(),
             1
         );
         assert_eq!(
-            select_usb_install_target(&links, Some("00008120-00066CE114380032")).unwrap(),
+            select_install_target(&links, Some("00008120-00066CE114380032")).unwrap(),
             0
         );
     }
 
     #[test]
-    fn requested_network_udid_does_not_look_like_no_usb() {
-        let links = [link("00008120-00066CE114380032", false, true)];
-        let err = select_usb_install_target(&links, Some("00008120-00066CE114380032")).unwrap_err();
-        assert!(err.message.contains("USB"), "{}", err.message);
-        assert!(err.message.contains("network"), "{}", err.message);
-        assert!(!err.message.contains("no USB"), "{}", err.message);
+    fn requested_network_udid_is_installable() {
+        let links = [
+            link("00008150-000969E03C47401C", true, false),
+            link("00008120-00066CE114380032", false, true),
+        ];
+        assert_eq!(
+            select_install_target(&links, Some("00008120-00066CE114380032")).unwrap(),
+            1
+        );
     }
 
     #[test]
     fn requested_missing_udid_points_at_devices() {
         let links = [link("00008120-00066CE114380032", true, false)];
-        let err = select_usb_install_target(&links, Some("00008150-000969E03C47401C")).unwrap_err();
+        let err = select_install_target(&links, Some("00008150-000969E03C47401C")).unwrap_err();
         assert!(err.message.contains("devices"), "{}", err.message);
         assert!(
             err.message.contains("00008150-000969E03C47401C"),
             "{}",
             err.message
         );
+    }
+
+    #[test]
+    fn network_timeout_message_points_at_wifi_or_usb() {
+        let message = network_timeout_message("00008120-00066CE114380032");
+        assert!(message.contains("Wi-Fi"), "{message}");
+        assert!(message.contains("USB"), "{message}");
     }
 
     #[test]

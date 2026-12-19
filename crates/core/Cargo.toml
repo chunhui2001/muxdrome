@@ -19,7 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time"] }
 unicode-width.workspace = true
 x509-cert.workspace = true
 plist.workspace = true

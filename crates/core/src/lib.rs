@@ -28,8 +28,9 @@ pub use config::{
 };
 pub use credentials::{cert_key, delete_password, load_password, password_key, save_password};
 pub use devices::{
-    exactly_one_usb_provider, list as list_devices, report as devices, usb_install_provider,
-    validate_udid, DeviceError, DeviceLink, ListedDevice, MANY_USB, NO_USB, UNREACHABLE,
+    install_target, list as list_devices, report as devices, select_install_target, validate_udid,
+    DeviceError, DeviceLink, InstallTarget, ListedDevice, MANY_NETWORK, MANY_USB, NO_DEVICE,
+    UNREACHABLE,
 };
 pub use doctor::{run as doctor, snapshot as doctor_snapshot, DoctorSnapshot, KeychainSession};
 pub use errors::{

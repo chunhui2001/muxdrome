@@ -1,9 +1,9 @@
-//! List user apps on a USB device and refresh (re-sign + reinstall) one by bundle ID.
+//! List user apps on a device (USB or network) and refresh (re-sign + reinstall) one by bundle ID.
 //!
 //! iOS does not expose a reliable way over USB to pull a full signed `.app` bundle
 //! back off an unjailbroken device. `refresh <bundle-id> --ipa <path>` therefore
 //! re-signs from the specified `--ipa <path>`, after verifying that `<bundle-id>`
-//! is installed on the target USB device and matches the IPA's `CFBundleIdentifier`.
+//! is installed on the target device and matches the IPA's `CFBundleIdentifier`.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -33,30 +33,34 @@ pub struct InstalledApp {
     pub version: String,
 }
 
-/// List user apps installed on the selected USB device.
+/// List user apps installed on the selected device.
 pub async fn list_apps(udid: Option<&str>) -> Result<(IdeviceInfo, Vec<InstalledApp>)> {
     let udid = match udid {
         Some(value) => Some(devices::validate_udid(value)?),
         None => None,
     };
     match udid.as_deref() {
-        Some(id) => log::info!("looking for USB device {id} to list installed apps"),
-        None => log::info!("looking for exactly one USB device to list installed apps"),
+        Some(id) => log::info!("looking for device {id} (USB or network) to list installed apps"),
+        None => {
+            log::info!("looking for one target (USB first, then network) to list installed apps")
+        }
     }
-    let provider = match devices::usb_install_provider("muxdrome", udid.as_deref()).await {
-        Ok(provider) => provider,
+    let target = match devices::install_target("muxdrome", udid.as_deref()).await {
+        Ok(target) => target,
         Err(err) => {
-            log::debug!("usb device select: {}", err.detail);
+            log::debug!("install target select: {}", err.detail);
             bail!("{}", err.message);
         }
     };
+    let provider = &target.provider;
 
-    let device_info = IdeviceInfo::from_device(&provider)
-        .await
+    let device_info = target
+        .first_contact(IdeviceInfo::from_device(provider))
+        .await?
         .map_err(map_refresh_error)?;
     log::info!("device name {} udid {}", device_info.name, device_info.udid);
 
-    let mut client = InstallationProxyClient::connect(&provider)
+    let mut client = InstallationProxyClient::connect(provider)
         .await
         .map_err(map_refresh_error)?;
     let raw = client
@@ -69,8 +73,8 @@ pub async fn list_apps(udid: Option<&str>) -> Result<(IdeviceInfo, Vec<Installed
 
 /// Run `muxdrome refresh [bundle-id] [--ipa <path>] [--udid <udid>]`.
 ///
-/// - Without `bundle_id`: list user apps on the selected USB device (no re-signing).
-/// - With `bundle_id`: verify the app is installed on the selected USB device,
+/// - Without `bundle_id`: list user apps on the selected device (no re-signing).
+/// - With `bundle_id`: verify the app is installed on the selected device,
 ///   locate a matching IPA (`--ipa` or `$MUXDROME_HOME/work/`), re-sign, and reinstall.
 pub async fn run(
     bundle_id: Option<String>,
@@ -107,7 +111,7 @@ pub async fn run(
         );
     };
     log::info!(
-        "refreshing {} ({}) on USB device {}",
+        "refreshing {} ({}) on device {}",
         installed.bundle_id,
         installed.name,
         device_info.udid

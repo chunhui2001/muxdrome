@@ -1,4 +1,4 @@
-//! Install an already-signed `.ipa` or `.app` over USB.
+//! Install an already-signed `.ipa` or `.app` over USB or Wi-Fi (usbmuxd network link).
 //!
 //! This step does not log in to Apple ID or re-sign the package. If the target
 //! package is not signed (missing `_CodeSignature/CodeResources` or
@@ -60,25 +60,31 @@ pub async fn run(package: PathBuf, udid: Option<String>, progress: ProgressCallb
 
     progress(&Progress::InstallStage(InstallStage::SelectingDevice));
     match udid.as_deref() {
-        Some(id) => log::info!("looking for USB device {id} to install"),
-        None => log::info!("looking for exactly one USB device to install"),
+        Some(id) => log::info!("looking for device {id} (USB or network) to install"),
+        None => log::info!("looking for one install target (USB first, then network)"),
     }
-    let provider = match devices::usb_install_provider("muxdrome", udid.as_deref()).await {
-        Ok(provider) => provider,
+    let target = match devices::install_target("muxdrome", udid.as_deref()).await {
+        Ok(target) => target,
         Err(err) => {
-            log::debug!("usb device select: {}", err.detail);
+            log::debug!("install target select: {}", err.detail);
             bail!("{}", err.message);
         }
     };
+    let provider = &target.provider;
 
-    let device_info = IdeviceInfo::from_device(&provider)
-        .await
+    let device_info = target
+        .first_contact(IdeviceInfo::from_device(provider))
+        .await?
         .map_err(map_install_error)?;
     log::info!("device name {} udid {}", device_info.name, device_info.udid);
 
     verify_profile_includes_device(&prepared.app_dir, &device_info.udid)?;
 
-    log::info!("installing to USB device {}", device_info.udid);
+    log::info!(
+        "installing to {} device {}",
+        target.connection,
+        device_info.udid
+    );
     let throttle = Mutex::new(PercentThrottle::new(INSTALL_PERCENT_STEP));
     let on_percent = |raw: u64| {
         let next = throttle.lock().expect("install throttle").accept(raw);
@@ -86,7 +92,7 @@ pub async fn run(package: PathBuf, udid: Option<String>, progress: ProgressCallb
             progress(&Progress::InstallPercent(percent));
         }
     };
-    install_app(&provider, &prepared.app_dir, on_percent)
+    install_app(provider, &prepared.app_dir, on_percent)
         .await
         .map_err(map_install_error)?;
     let last = throttle.lock().expect("install throttle").finish();
@@ -298,9 +304,11 @@ mod tests {
     }
 
     #[test]
-    fn no_usb_message_is_stable() {
-        assert!(devices::NO_USB.contains("USB"));
+    fn device_select_messages_are_stable() {
+        assert!(devices::NO_DEVICE.contains("USB"));
+        assert!(devices::NO_DEVICE.contains("Wi-Fi"));
         assert!(devices::MANY_USB.contains("multiple"));
+        assert!(devices::MANY_NETWORK.contains("multiple"));
     }
 
     #[test]
