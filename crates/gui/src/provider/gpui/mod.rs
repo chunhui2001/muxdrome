@@ -445,7 +445,7 @@ impl CompactPage {
             .flex()
             .flex_row()
             .items_center()
-            .px(px(BAR_PAD_X))
+            .pl(px(BAR_LEFT_PAD))
             .bg(rgb(SOFT_BLACK))
             .text_color(rgb(WHITE))
             .on_mouse_down(
@@ -458,9 +458,17 @@ impl CompactPage {
                 div()
                     .id("menu")
                     .w(px(BAR_BUTTON_WIDTH))
-                    .text_center()
-                    .text_size(px(BAR_ICON_SIZE))
-                    .child(copy::MENU)
+                    .h(px(BAR_HEIGHT))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        svg()
+                            .data(icons::MENU)
+                            .w(px(BAR_ICON_SIZE))
+                            .h(px(BAR_ICON_SIZE))
+                            .text_color(rgb(WHITE)),
+                    )
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -484,9 +492,18 @@ impl CompactPage {
                 div()
                     .id("close")
                     .w(px(BAR_BUTTON_WIDTH))
-                    .text_center()
-                    .text_size(px(BAR_ICON_SIZE))
-                    .child(copy::CLOSE)
+                    .h(px(BAR_HEIGHT))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .items_center()
+                    .child(
+                        svg()
+                            .data(icons::X)
+                            .w(px(BAR_ICON_SIZE))
+                            .h(px(BAR_ICON_SIZE))
+                            .text_color(rgb(WHITE)),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|_, _, window, cx| {

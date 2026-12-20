@@ -30,9 +30,9 @@ pub const WINDOW_BORDER_TOP_WIDTH: f32 = 3.0;
 pub const SOFT_BLACK: u32 = 0x3a3a3c;
 
 pub const BAR_HEIGHT: f32 = 28.0;
-pub const BAR_PAD_X: f32 = 8.0;
+pub const BAR_LEFT_PAD: f32 = 2.0;
 pub const BAR_BUTTON_WIDTH: f32 = 22.0;
-pub const BAR_ICON_SIZE: f32 = 14.0;
+pub const BAR_ICON_SIZE: f32 = 18.0;
 pub const BAR_TITLE_SIZE: f32 = 12.0;
 
 pub const CONTENT_PAD_X: f32 = 12.0;

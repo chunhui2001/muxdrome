@@ -702,15 +702,20 @@ impl CompactApp {
     fn titlebar(&self) -> Element<'_, Message> {
         let bar = container(
             row![
-                mouse_area(bar_button(copy::MENU)).on_press(Message::ToggleDoctorMenu),
+                mouse_area(bar_button(icons::MENU, Alignment::Start)).on_press(Message::ToggleDoctorMenu),
                 label(copy::TITLE, BAR_TITLE_SIZE)
                     .font(weight(Weight::Semibold))
                     .width(Fill)
                     .align_x(Alignment::Center),
-                mouse_area(bar_button(copy::CLOSE)).on_press(Message::Close),
+                mouse_area(bar_button(icons::X, Alignment::End)).on_press(Message::Close),
             ]
             .align_y(Alignment::Center)
-            .padding([0.0, BAR_PAD_X]),
+            .padding(Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: BAR_LEFT_PAD,
+            }),
         )
         .width(Fill)
         .height(BAR_HEIGHT)
@@ -1508,10 +1513,12 @@ fn error_text<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
     label(content, ERROR_SIZE).color(rgb(DANGER))
 }
 
-fn bar_button<'a>(glyph: &'static str) -> Element<'a, Message> {
-    container(label(glyph, BAR_ICON_SIZE).shaping(Shaping::Advanced))
+fn bar_button<'a>(icon: &'static [u8], align_x: Alignment) -> Element<'a, Message> {
+    container(icon_with_color(icon, BAR_ICON_SIZE, WHITE))
         .width(BAR_BUTTON_WIDTH)
-        .align_x(Alignment::Center)
+        .height(BAR_HEIGHT)
+        .align_x(align_x)
+        .align_y(Alignment::Center)
         .into()
 }
 
