@@ -103,7 +103,7 @@ The DMG targets require `create-dmg` and the corresponding Rust target. GUI acce
 
 ## Development roadmap
 
-[Open the styled HTML roadmap](docs/roadmap.html) for the full timeline and release history. The [milestone log](docs/05-roadmap.md) contains the detailed history.
+[Open the styled HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the full timeline and release history. The [milestone log](docs/05-roadmap.md) contains the detailed history.
 
 <table>
   <thead>
@@ -123,7 +123,7 @@ The DMG targets require `create-dmg` and the corresponding Rust target. GUI acce
   </tbody>
 </table>
 
-**Release history:** [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was published on 2026-12-20 with CLI/GUI archives and Apple Silicon/Intel GUI DMGs, including SHA-256 files. It contains the completed Phase 1 and Phase 2 milestones and the verified Phase 3 GUI work; Phase 3 remains in progress. See the [HTML roadmap](docs/roadmap.html) for the complete status and remaining work.
+**Release history:** [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was published on 2026-12-20 with CLI/GUI archives and Apple Silicon/Intel GUI DMGs, including SHA-256 files. It contains the completed Phase 1 and Phase 2 milestones and the verified Phase 3 GUI work; Phase 3 remains in progress. See the [HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the complete status and remaining work.
 
 ## Configuration and security
 
