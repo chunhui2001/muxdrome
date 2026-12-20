@@ -34,6 +34,50 @@ pub async fn snapshot_on_worker() -> Result<DoctorSnapshot, String> {
         .unwrap_or_else(|_| Err("status worker dropped".into()))
 }
 
+/// Load certificates on a worker thread without blocking a shell.
+pub async fn certs_on_worker() -> Result<Vec<muxdrome_core::CertificateInfo>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("muxdrome-certs".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime
+                    .block_on(muxdrome_core::list_certs())
+                    .map_err(|err| err.to_string()),
+                Err(err) => Err(format!("certs runtime failed: {err}")),
+            };
+            let _ = tx.send(result);
+        })
+        .map_err(|err| format!("certs worker failed: {err}"))?;
+    rx.await
+        .unwrap_or_else(|_| Err("certs worker dropped".into()))
+}
+
+/// Revoke a certificate by serial number on a worker thread.
+pub async fn revoke_cert_on_worker(serial_number: String) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("muxdrome-revoke-cert".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime
+                    .block_on(muxdrome_core::revoke_cert_by_serial(&serial_number))
+                    .map_err(|err| err.to_string()),
+                Err(err) => Err(format!("revoke runtime failed: {err}")),
+            };
+            let _ = tx.send(result);
+        })
+        .map_err(|err| format!("revoke worker failed: {err}"))?;
+    rx.await
+        .unwrap_or_else(|_| Err("revoke worker dropped".into()))
+}
+
 /// Load the live device rows on a worker thread without blocking a shell.
 pub async fn devices_on_worker() -> Result<Vec<ListedDevice>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();

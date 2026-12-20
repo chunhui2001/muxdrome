@@ -20,7 +20,7 @@ use super::style::{CONTENT_PAD_X, GAP};
 
 pub const WINDOW_WIDTH: f32 = 240.0;
 pub const HOME_HEIGHT: f32 = 300.0;
-pub const IPA_PREVIEW_HEIGHT: f32 = 305.0;
+pub const IPA_PREVIEW_HEIGHT: f32 = 313.0;
 pub const FORM_HEIGHT: f32 = 340.0;
 pub const TALL_HEIGHT: f32 = 400.0;
 const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_secs(2);
@@ -31,6 +31,7 @@ pub enum Screen {
     Home,
     IpaPreview,
     Doctor,
+    Certs,
     ConfirmDisconnect,
     Login,
     Anisette,
@@ -40,7 +41,7 @@ pub enum Screen {
 impl Screen {
     pub fn height(self, two_factor_methods: bool) -> f32 {
         match self {
-            Self::Home | Self::Doctor | Self::ConfirmDisconnect => HOME_HEIGHT,
+            Self::Home | Self::Doctor | Self::Certs | Self::ConfirmDisconnect => HOME_HEIGHT,
             Self::IpaPreview => IPA_PREVIEW_HEIGHT,
             Self::Anisette => TALL_HEIGHT,
             Self::TwoFactor if two_factor_methods => TALL_HEIGHT,
@@ -56,7 +57,22 @@ pub struct GuiApp {
     pub signing: bool,
     pub sign_progress: Option<SignStage>,
     sign_progress_rx: Option<Receiver<SignStage>>,
+    pub installing: bool,
+    pub install_progress: Option<super::install::InstallProgress>,
+    install_progress_rx: Option<Receiver<super::install::InstallProgress>>,
+    pub install_error: Option<String>,
+    /// True after a successful install; the preview shows a success state.
+    pub install_success: bool,
     pub snapshot: Option<DoctorSnapshot>,
+    pub menu_open: bool,
+    pub certs: Vec<muxdrome_core::CertificateInfo>,
+    pub certs_loading: bool,
+    pub certs_loaded: bool,
+    pub certs_error: Option<String>,
+    /// Index of the certificate pending revoke confirmation, if any.
+    pub revoke_confirm: Option<usize>,
+    /// Whether a revoke request is currently in flight.
+    pub revoking: bool,
     pub device_dropdown_open: bool,
     pub devices: Vec<ListedDevice>,
     pub selected_device: Option<String>,
@@ -97,7 +113,19 @@ impl Default for GuiApp {
             signing: false,
             sign_progress: None,
             sign_progress_rx: None,
+            installing: false,
+            install_progress: None,
+            install_progress_rx: None,
+            install_error: None,
+            install_success: false,
             snapshot: None,
+            menu_open: false,
+            certs: Vec::new(),
+            certs_loading: false,
+            certs_loaded: false,
+            certs_error: None,
+            revoke_confirm: None,
+            revoking: false,
             device_dropdown_open: false,
             devices: Vec::new(),
             selected_device: None,
@@ -151,19 +179,109 @@ impl GuiApp {
         }
     }
 
-    pub fn toggle_doctor_menu(&mut self) {
+    pub fn toggle_menu(&mut self) {
         if self.busy {
             return;
         }
-        self.screen = if self.screen == Screen::Doctor {
-            if self.selected_ipa.is_some() {
-                Screen::IpaPreview
-            } else {
-                Screen::Home
-            }
+        // Menu is just an overlay; it does not change the current screen.
+        // Returning from Doctor/Certs is only via the Back button.
+        self.menu_open = !self.menu_open;
+    }
+
+    pub fn open_doctor(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.menu_open = false;
+        self.screen = Screen::Doctor;
+    }
+
+    pub fn open_certs(&mut self) -> bool {
+        if self.busy {
+            return false;
+        }
+        self.menu_open = false;
+        self.screen = Screen::Certs;
+        self.certs_loaded = false;
+        self.certs_error = None;
+        true
+    }
+
+    pub fn back_from_menu_page(&mut self) {
+        self.screen = if self.selected_ipa.is_some() {
+            Screen::IpaPreview
         } else {
-            Screen::Doctor
+            Screen::Home
         };
+    }
+
+    pub fn begin_certs_refresh(&mut self) -> bool {
+        if self.certs_loading {
+            return false;
+        }
+        self.certs_loading = true;
+        true
+    }
+
+    pub fn finish_certs_refresh(&mut self, result: Result<Vec<muxdrome_core::CertificateInfo>, String>) {
+        self.certs_loading = false;
+        self.certs_loaded = true;
+        match result {
+            Ok(certs) => {
+                self.certs = certs;
+                self.certs_error = None;
+            }
+            Err(error) => {
+                self.certs.clear();
+                self.certs_error = Some(error);
+            }
+        }
+    }
+
+    /// Request revoke confirmation for the certificate at `index`.
+    pub fn request_revoke(&mut self, index: usize) -> bool {
+        if self.busy || self.revoking {
+            return false;
+        }
+        if index >= self.certs.len() {
+            return false;
+        }
+        self.revoke_confirm = Some(index);
+        true
+    }
+
+    pub fn cancel_revoke(&mut self) {
+        self.revoke_confirm = None;
+    }
+
+    /// Begin the revoke request. Returns the serial number to revoke.
+    pub fn begin_revoke(&mut self) -> Option<String> {
+        if self.busy || self.revoking {
+            return None;
+        }
+        let index = self.revoke_confirm?;
+        let cert = self.certs.get(index)?;
+        let serial = cert.serial_number.trim().to_string();
+        if serial.is_empty() || serial == "-" {
+            return None;
+        }
+        self.revoke_confirm = None;
+        self.revoking = true;
+        Some(serial)
+    }
+
+    pub fn finish_revoke(&mut self, result: Result<(), String>) {
+        self.revoking = false;
+        match result {
+            Ok(()) => {
+                self.certs_error = None;
+                // Refresh the certificate list after a successful revoke.
+                self.certs_loaded = false;
+            }
+            Err(error) => {
+                self.certs_error = Some(error);
+            }
+        }
     }
 
     pub fn account_on(&self) -> bool {
@@ -492,6 +610,7 @@ impl GuiApp {
         self.ipa_inspection = None;
         self.ipa_loading = true;
         self.ipa_error = None;
+        self.install_success = false;
         self.device_dropdown_open = false;
         self.screen = Screen::IpaPreview;
         true
@@ -530,6 +649,77 @@ impl GuiApp {
                 .is_some_and(|inspection| !inspection.signed)
     }
 
+    /// Install requires a signed package. The button stays visible even when
+    /// no device is selected; clicking it then shakes the device row instead.
+    pub fn can_install_ipa(&self) -> bool {
+        !self.busy
+            && !self.ipa_loading
+            && self.account_on()
+            && self.selected_ipa.is_some()
+            && self
+                .ipa_inspection
+                .as_ref()
+                .is_some_and(|inspection| inspection.signed)
+    }
+
+    pub fn begin_install(
+        &mut self,
+        progress_rx: Receiver<super::install::InstallProgress>,
+    ) -> InstallRequest {
+        if !self.can_install_ipa() {
+            return InstallRequest::Unavailable;
+        }
+        let Some(device) = self.selected_device.clone() else {
+            // No device selected: ask the shell to shake the device row.
+            return InstallRequest::NeedDevice;
+        };
+        let Some(path) = self.selected_ipa.clone() else {
+            return InstallRequest::Unavailable;
+        };
+        self.busy = true;
+        self.installing = true;
+        self.install_progress = None;
+        self.install_progress_rx = Some(progress_rx);
+        self.error = None;
+        self.ipa_error = None;
+        self.install_error = None;
+        self.install_success = false;
+        self.device_dropdown_open = false;
+        InstallRequest::Start(path, Some(device))
+    }
+
+    /// Dismiss the install success view, returning to the package preview.
+    pub fn dismiss_install_success(&mut self) {
+        self.install_success = false;
+        self.screen = if self.selected_ipa.is_some() {
+            Screen::IpaPreview
+        } else {
+            Screen::Home
+        };
+    }
+
+    pub fn finish_install(&mut self, result: Result<(), String>) {
+        self.busy = false;
+        self.installing = false;
+        self.install_progress_rx = None;
+        self.install_progress = None;
+        match result {
+            Ok(()) => {
+                self.error = None;
+                self.install_error = None;
+                self.install_success = true;
+                self.screen = Screen::IpaPreview;
+            }
+            Err(message) => {
+                let message = copy::window_sign_error(&message);
+                log::error!("gui ipa install failed: {}", message);
+                self.install_error = Some(message);
+                self.install_success = false;
+                self.screen = Screen::IpaPreview;
+            }
+        }
+    }
+
     pub fn begin_sign(
         &mut self,
         progress_rx: Receiver<SignStage>,
@@ -552,6 +742,7 @@ impl GuiApp {
         self.error = None;
         self.ipa_error = None;
         self.sign_error = None;
+        self.install_success = false;
         self.device_dropdown_open = false;
         self.bridge.reset();
         self.prompt = None;
@@ -609,6 +800,8 @@ impl GuiApp {
         self.ipa_loading = false;
         self.ipa_error = None;
         self.sign_error = None;
+        self.install_error = None;
+        self.install_success = false;
         self.device_dropdown_open = false;
         self.screen = Screen::Home;
     }
@@ -620,6 +813,14 @@ impl GuiApp {
             while let Ok(stage) = rx.try_recv() {
                 if self.sign_progress != Some(stage) {
                     self.sign_progress = Some(stage);
+                    poll.progress_changed = true;
+                }
+            }
+        }
+        if let Some(rx) = &self.install_progress_rx {
+            while let Ok(progress) = rx.try_recv() {
+                if self.install_progress != Some(progress) {
+                    self.install_progress = Some(progress);
                     poll.progress_changed = true;
                 }
             }
@@ -1003,6 +1204,17 @@ impl GuiApp {
 fn message_looks_like_anisette(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("anisette")
+}
+
+/// Result of requesting an install from the shell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallRequest {
+    /// Start installing the package to the given device UDID.
+    Start(PathBuf, Option<String>),
+    /// No device is selected; the shell should shake the device row.
+    NeedDevice,
+    /// Install cannot be started right now.
+    Unavailable,
 }
 
 /// Result of polling the connect worker.
@@ -1449,14 +1661,65 @@ mod tests {
     }
 
     #[test]
-    fn hamburger_toggles_the_doctor_page() {
+    fn hamburger_toggles_the_menu() {
         let mut app = GuiApp::new();
 
-        app.toggle_doctor_menu();
+        app.toggle_menu();
+        assert!(app.menu_open);
+
+        app.toggle_menu();
+        assert!(!app.menu_open);
+    }
+
+    #[test]
+    fn open_doctor_from_menu() {
+        let mut app = GuiApp::new();
+
+        app.toggle_menu();
+        assert!(app.menu_open);
+
+        app.open_doctor();
+        assert!(!app.menu_open);
+        assert_eq!(app.screen, Screen::Doctor);
+    }
+
+    #[test]
+    fn open_certs_from_menu() {
+        let mut app = GuiApp::new();
+
+        app.toggle_menu();
+        assert!(app.menu_open);
+
+        assert!(app.open_certs());
+        assert!(!app.menu_open);
+        assert_eq!(app.screen, Screen::Certs);
+    }
+
+    #[test]
+    fn toggling_menu_does_not_leave_doctor_or_certs_page() {
+        let mut app = GuiApp::new();
+
+        app.open_doctor();
         assert_eq!(app.screen, Screen::Doctor);
 
-        app.toggle_doctor_menu();
-        assert_eq!(app.screen, Screen::Home);
+        app.toggle_menu();
+        assert!(app.menu_open);
+        assert_eq!(app.screen, Screen::Doctor, "menu overlay should not change screen");
+
+        app.toggle_menu();
+        assert!(!app.menu_open);
+        assert_eq!(app.screen, Screen::Doctor, "closing menu should not leave doctor page");
+
+        app.open_certs();
+        assert_eq!(app.screen, Screen::Certs);
+
+        app.toggle_menu();
+        assert!(app.menu_open);
+        assert_eq!(app.screen, Screen::Certs, "menu overlay should not change screen");
+
+        app.toggle_menu();
+        assert!(!app.menu_open);
+        assert_eq!(app.screen, Screen::Certs, "closing menu should not leave certs page");
     }
 
     #[test]
@@ -1534,8 +1797,9 @@ mod tests {
     #[test]
     fn window_heights_match_the_confirmed_sizes() {
         assert_eq!(Screen::Home.height(false), 300.0);
-        assert_eq!(Screen::IpaPreview.height(false), 305.0);
+        assert_eq!(Screen::IpaPreview.height(false), 313.0);
         assert_eq!(Screen::Doctor.height(false), 300.0);
+        assert_eq!(Screen::Certs.height(false), 300.0);
         assert_eq!(Screen::ConfirmDisconnect.height(false), 300.0);
         assert_eq!(Screen::Login.height(false), 340.0);
         assert_eq!(Screen::TwoFactor.height(false), 340.0);

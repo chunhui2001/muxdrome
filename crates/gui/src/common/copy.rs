@@ -18,6 +18,8 @@ pub const DROP_IPA: &str = "Drop IPA here\nor click to choose";
 pub const ONLY_IPA_FILES: &str = "Only IPA files are accepted";
 pub const SIGN: &str = "Sign";
 pub const SIGNING: &str = "Signing…";
+pub const INSTALL: &str = "Install";
+pub const INSTALL_SUCCESS: &str = "Install Successful";
 pub const SIGN_PASSWORD_HINT: &str = "Enter the Apple ID password to continue signing.";
 #[cfg(feature = "gpui")]
 pub const ONE_IPA_AT_A_TIME: &str = "Choose one IPA file at a time";
@@ -59,6 +61,24 @@ pub const DEVICE_ICON: &str = "📱";
 pub const ACCOUNT_ICON: &str = "👤";
 pub const ANISETTE_OK: &str = "✅";
 pub const ANISETTE_FAIL: &str = "❌";
+
+// Menu items
+pub const MENU_DOCKER: &str = "Docker";
+pub const MENU_CERTS: &str = "Certs";
+
+// Certs page
+pub const CERTS_TITLE: &str = "Certificates";
+pub const CERTS_EMPTY: &str = "No certificates found";
+pub const CERTS_LOADING: &str = "Loading certificates…";
+pub const CERTS_CONNECT_HINT: &str = "Connect an Apple ID account to view certificates";
+pub const CERTS_TEAM: &str = "Team";
+
+// Revoke certificate
+pub const CERTS_REVOKE: &str = "Revoke";
+pub const CERTS_REVOKE_CONFIRM_TITLE: &str = "Revoke certificate?";
+pub const CERTS_REVOKE_CONFIRM_HINT: &str =
+    "Revoking invalidates every app signed with this certificate. You can sign again afterwards.";
+pub const CERTS_REVOKING: &str = "Revoking…";
 
 pub fn sms_label(number: &str) -> String {
     format!("Send SMS to {number}")

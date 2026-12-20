@@ -9,6 +9,7 @@ pub mod anisette;
 pub mod app;
 pub mod copy;
 pub mod icons;
+pub mod install;
 pub mod interact;
 pub mod ipa;
 pub mod logging;

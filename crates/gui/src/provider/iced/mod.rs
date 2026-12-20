@@ -27,7 +27,7 @@ use crate::common::interact::Prompt;
 use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
 use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{
-    devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
+    certs_on_worker, devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
 };
 use crate::common::style::*;
 
@@ -127,6 +127,10 @@ struct CompactApp {
     spin: f32,
     doctor_content: text_editor::Content,
     sign_error_content: text_editor::Content,
+    cert_copied: Option<usize>,
+    cert_copy_feedback_until: Option<Instant>,
+    /// Device row shake animation progress, 1.0 → 0.0.
+    device_shake: f32,
     doctor_copied: bool,
     doctor_copy_feedback_until: Option<Instant>,
     file_hovered: bool,
@@ -146,6 +150,9 @@ impl Default for CompactApp {
             spin: 0.0,
             doctor_content: text_editor::Content::new(),
             sign_error_content: text_editor::Content::new(),
+            cert_copied: None,
+            cert_copy_feedback_until: None,
+            device_shake: 0.0,
             doctor_copied: false,
             doctor_copy_feedback_until: None,
             file_hovered: false,
@@ -158,6 +165,7 @@ enum Message {
     WindowId(Option<window::Id>),
     Loaded(Result<muxdrome_core::DoctorSnapshot, String>),
     DevicesLoaded(Result<Vec<muxdrome_core::ListedDevice>, String>),
+    CertsLoaded(Result<Vec<muxdrome_core::CertificateInfo>, String>),
     Tick,
     OpenWizard,
     ClickOn,
@@ -165,6 +173,9 @@ enum Message {
     ClearIpa,
     Sign,
     SignFinished(Result<PathBuf, String>),
+    Install,
+    InstallFinished(Result<(), String>),
+    DismissInstallSuccess,
     SignErrorTextAction(text_editor::Action),
     FileHoverStarted,
     FileHoverEnded,
@@ -172,7 +183,15 @@ enum Message {
     IpaInspected(PathBuf, Result<muxdrome_core::IpaInspection, String>),
     CopyDoctor(String),
     DoctorTextAction(text_editor::Action),
-    ToggleDoctorMenu,
+    CopyCert(usize, String),
+    RequestRevoke(usize),
+    ConfirmRevoke,
+    CancelRevoke,
+    RevokeFinished(Result<(), String>),
+    ToggleMenu,
+    OpenDocker,
+    OpenCerts,
+    BackFromMenuPage,
     ToggleDeviceDropdown,
     SelectDevice(String),
     CancelDisconnect,
@@ -210,6 +229,7 @@ impl std::fmt::Debug for Message {
             Self::WindowId(_) => f.write_str("WindowId"),
             Self::Loaded(_) => f.write_str("Loaded"),
             Self::DevicesLoaded(_) => f.write_str("DevicesLoaded"),
+            Self::CertsLoaded(_) => f.write_str("CertsLoaded"),
             Self::Tick => f.write_str("Tick"),
             Self::OpenWizard => f.write_str("OpenWizard"),
             Self::ClickOn => f.write_str("ClickOn"),
@@ -217,6 +237,9 @@ impl std::fmt::Debug for Message {
             Self::ClearIpa => f.write_str("ClearIpa"),
             Self::Sign => f.write_str("Sign"),
             Self::SignFinished(_) => f.write_str("SignFinished"),
+            Self::Install => f.write_str("Install"),
+            Self::InstallFinished(_) => f.write_str("InstallFinished"),
+            Self::DismissInstallSuccess => f.write_str("DismissInstallSuccess"),
             Self::SignErrorTextAction(_) => f.write_str("SignErrorTextAction"),
             Self::FileHoverStarted => f.write_str("FileHoverStarted"),
             Self::FileHoverEnded => f.write_str("FileHoverEnded"),
@@ -224,7 +247,15 @@ impl std::fmt::Debug for Message {
             Self::IpaInspected(_, _) => f.write_str("IpaInspected"),
             Self::CopyDoctor(_) => f.write_str("CopyDoctor"),
             Self::DoctorTextAction(_) => f.write_str("DoctorTextAction"),
-            Self::ToggleDoctorMenu => f.write_str("ToggleDoctorMenu"),
+            Self::CopyCert(_, _) => f.write_str("CopyCert"),
+            Self::RequestRevoke(_) => f.write_str("RequestRevoke"),
+            Self::ConfirmRevoke => f.write_str("ConfirmRevoke"),
+            Self::CancelRevoke => f.write_str("CancelRevoke"),
+            Self::RevokeFinished(_) => f.write_str("RevokeFinished"),
+            Self::ToggleMenu => f.write_str("ToggleMenu"),
+            Self::OpenDocker => f.write_str("OpenDocker"),
+            Self::OpenCerts => f.write_str("OpenCerts"),
+            Self::BackFromMenuPage => f.write_str("BackFromMenuPage"),
             Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
             Self::SelectDevice(_) => f.write_str("SelectDevice"),
             Self::CancelDisconnect => f.write_str("CancelDisconnect"),
@@ -289,6 +320,13 @@ impl CompactApp {
         Task::perform(devices_on_worker(), Message::DevicesLoaded)
     }
 
+    fn start_certs_refresh(&mut self) -> Task<Message> {
+        if !self.app.begin_certs_refresh() {
+            return Task::none();
+        }
+        Task::perform(certs_on_worker(), Message::CertsLoaded)
+    }
+
     fn start_ipa_inspection(&mut self, path: PathBuf) -> Task<Message> {
         if !self.app.select_ipa_path(path.clone()) {
             return Task::none();
@@ -349,6 +387,22 @@ impl CompactApp {
             sign_ipa_on_worker(path, udid, bridge, progress_tx),
             Message::SignFinished,
         )
+    }
+
+    fn start_install(&mut self) -> Task<Message> {
+        use crate::common::app::InstallRequest;
+        let (progress_tx, progress_rx) = mpsc::channel();
+        match self.app.begin_install(progress_rx) {
+            InstallRequest::Start(path, udid) => Task::perform(
+                crate::common::install::install_ipa_on_worker(path, udid, progress_tx),
+                Message::InstallFinished,
+            ),
+            InstallRequest::NeedDevice => {
+                self.device_shake = 1.0;
+                Task::none()
+            }
+            InstallRequest::Unavailable => Task::none(),
+        }
     }
 
     fn resize_if_needed(&mut self) -> Task<Message> {
@@ -421,6 +475,13 @@ impl CompactApp {
                     self.doctor_copy_feedback_until = None;
                     self.doctor_copied = false;
                 }
+                if self
+                    .cert_copy_feedback_until
+                    .is_some_and(|until| Instant::now() >= until)
+                {
+                    self.cert_copy_feedback_until = None;
+                    self.cert_copied = None;
+                }
                 let poll = self.app.poll_worker();
                 if poll.prompt_changed {
                     self.sync_drafts();
@@ -433,6 +494,12 @@ impl CompactApp {
                 }
                 if self.app.device_dropdown_open {
                     self.spin = (self.spin + 0.12) % std::f32::consts::TAU;
+                }
+                if self.app.certs_loading {
+                    self.spin = (self.spin + 0.28) % std::f32::consts::TAU;
+                }
+                if self.device_shake > 0.0 {
+                    self.device_shake = (self.device_shake - 0.08).max(0.0);
                 }
                 if self.app.begin_device_refresh() {
                     return Task::perform(devices_on_worker(), Message::DevicesLoaded);
@@ -483,6 +550,15 @@ impl CompactApp {
                     Task::none()
                 }
             }
+            Message::Install => self.start_install(),
+            Message::InstallFinished(result) => {
+                self.app.finish_install(result);
+                Task::none()
+            }
+            Message::DismissInstallSuccess => {
+                self.app.dismiss_install_success();
+                Task::none()
+            }
             Message::SignErrorTextAction(action) => {
                 if !action.is_edit() {
                     self.sign_error_content.perform(action);
@@ -524,12 +600,60 @@ impl CompactApp {
                 }
                 Task::none()
             }
-            Message::ToggleDoctorMenu => {
+            Message::ToggleMenu => {
                 self.doctor_copied = false;
                 self.doctor_copy_feedback_until = None;
-                self.app.toggle_doctor_menu();
+                self.app.toggle_menu();
+                Task::none()
+            }
+            Message::OpenDocker => {
+                self.app.open_doctor();
                 if self.app.screen == Screen::Doctor {
                     self.sync_doctor_content();
+                }
+                Task::none()
+            }
+            Message::OpenCerts => {
+                if self.app.open_certs() {
+                    return self.start_certs_refresh();
+                }
+                Task::none()
+            }
+            Message::BackFromMenuPage => {
+                self.app.back_from_menu_page();
+                Task::none()
+            }
+            Message::CertsLoaded(result) => {
+                self.app.finish_certs_refresh(result);
+                Task::none()
+            }
+            Message::CopyCert(index, text) => {
+                self.cert_copied = Some(index);
+                self.cert_copy_feedback_until = Some(Instant::now() + Duration::from_millis(300));
+                iced::clipboard::write(text)
+            }
+            Message::RequestRevoke(index) => {
+                self.app.request_revoke(index);
+                Task::none()
+            }
+            Message::CancelRevoke => {
+                self.app.cancel_revoke();
+                Task::none()
+            }
+            Message::ConfirmRevoke => {
+                if let Some(serial) = self.app.begin_revoke() {
+                    return Task::perform(
+                        crate::common::status::revoke_cert_on_worker(serial),
+                        Message::RevokeFinished,
+                    );
+                }
+                Task::none()
+            }
+            Message::RevokeFinished(result) => {
+                self.app.finish_revoke(result);
+                if self.app.screen == Screen::Certs && !self.app.revoking {
+                    // Refresh the list after revoke.
+                    return self.start_certs_refresh();
                 }
                 Task::none()
             }
@@ -672,12 +796,46 @@ impl CompactApp {
             Screen::Home => self.home(),
             Screen::IpaPreview => self.home(),
             Screen::Doctor => self.doctor(),
+            Screen::Certs => self.certs(),
             Screen::ConfirmDisconnect => self.confirm(),
             Screen::Login => self.login(),
             Screen::Anisette => self.anisette(),
             Screen::TwoFactor => self.two_factor(),
         };
-        container(column![self.titlebar(), body])
+        let base_content = column![self.titlebar(), body].width(Fill);
+        let mut content: Element<'_, Message> = if self.app.menu_open {
+            stack![
+                base_content,
+                container(self.menu_dropdown())
+                    .width(Fill)
+                    .height(Fill)
+                    .align_x(Alignment::Start)
+                    .align_y(Alignment::Start)
+                    .padding(Padding {
+                        top: BAR_HEIGHT,
+                        left: WINDOW_BORDER_WIDTH,
+                        ..Padding::default()
+                    })
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            base_content.into()
+        };
+        // Revoke confirmation overlay.
+        if let Some(index) = self.app.revoke_confirm {
+            if let Some(cert) = self.app.certs.get(index) {
+                content = stack![
+                    content,
+                    self.revoke_confirm_dialog(cert, index)
+                ]
+                .width(Fill)
+                .height(Fill)
+                .into();
+            }
+        }
+        container(content)
             .width(Fill)
             .height(Fill)
             .padding(Padding {
@@ -700,9 +858,25 @@ impl CompactApp {
     }
 
     fn titlebar(&self) -> Element<'_, Message> {
+        let menu_highlighted = self.app.menu_open;
+        let menu_button = container(
+            icon_with_color(
+                icons::MENU,
+                BAR_ICON_SIZE,
+                if menu_highlighted { SOFT_BLACK } else { WHITE },
+            ),
+        )
+        .width(BAR_BUTTON_WIDTH)
+        .height(BAR_HEIGHT)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(rgb(if menu_highlighted { LINE } else { SOFT_BLACK }).into()),
+            ..Default::default()
+        });
         let bar = container(
             row![
-                mouse_area(bar_button(icons::MENU, Alignment::Start)).on_press(Message::ToggleDoctorMenu),
+                mouse_area(menu_button).on_press(Message::ToggleMenu),
                 label(copy::TITLE, BAR_TITLE_SIZE)
                     .font(weight(Weight::Semibold))
                     .width(Fill)
@@ -729,6 +903,9 @@ impl CompactApp {
     }
 
     fn home(&self) -> Element<'_, Message> {
+        if self.app.screen == Screen::IpaPreview && self.app.install_success {
+            return self.install_success_view();
+        }
         let on = self.app.account_on();
         let busy = self.app.busy;
         let toggle_row = if on {
@@ -791,6 +968,12 @@ impl CompactApp {
         } else {
             TEXT
         };
+        let shake_offset = if self.device_shake > 0.0 {
+            (self.device_shake * std::f32::consts::PI * 4.0).sin() * 4.0 * self.device_shake
+        } else {
+            0.0
+        };
+        let base_pad = SELECT_PAD_X + 1.0;
         let device = container(
             row![
                 device_icon_element,
@@ -807,7 +990,12 @@ impl CompactApp {
             .spacing(SELECT_GAP)
             .align_y(Alignment::Center),
         )
-        .padding([0.0, SELECT_PAD_X + 1.0])
+        .padding(Padding {
+            top: 0.0,
+            right: base_pad - shake_offset,
+            bottom: 0.0,
+            left: base_pad + shake_offset,
+        })
         .width(Fill)
         .height(CONTROL_HEIGHT)
         .align_y(Alignment::Center)
@@ -1005,6 +1193,7 @@ impl CompactApp {
             .ipa_inspection
             .as_ref()
             .is_some_and(|inspection| !inspection.signed);
+        let show_install_button = self.app.can_install_ipa();
         let controls = column![toggle, device, drop].spacing(GAP).width(Fill);
         let mut preview_content = column![controls].width(Fill).height(Fill);
         if self.app.sign_error.is_some() {
@@ -1012,7 +1201,16 @@ impl CompactApp {
                 .push(Space::new().height(GAP))
                 .push(self.sign_error());
         }
-        if show_sign_button {
+        if self.app.install_error.is_some() {
+            preview_content = preview_content
+                .push(Space::new().height(GAP))
+                .push(error_text(self.app.install_error.clone().unwrap_or_default()));
+        }
+        if self.app.installing {
+            preview_content = preview_content
+                .push(Space::new().height(GAP))
+                .push(self.install_progress_view());
+        } else if show_sign_button {
             preview_content = preview_content
                 .push(Space::new().height(GAP))
                 .push(sign_ipa_button(
@@ -1020,9 +1218,25 @@ impl CompactApp {
                     self.app.can_sign_ipa(),
                     self.spin,
                 ));
+        } else if show_install_button {
+            preview_content = preview_content
+                .push(Space::new().height(GAP))
+                .push(install_ipa_button(self.app.can_install_ipa()));
         }
+        let is_preview = self.app.screen == Screen::IpaPreview;
+        if is_preview {
+            // 8px breathing room above the footer: below the action button
+            // when one is shown, otherwise below the preview controls.
+            preview_content = preview_content.push(Space::new().height(8.0));
+        }
+        let bottom_pad = if is_preview { 0.0 } else { CONTENT_PAD_Y };
         let mut home_content: Element<'_, Message> = container(preview_content)
-            .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
+            .padding(Padding {
+                top: CONTENT_PAD_Y,
+                right: CONTENT_PAD_X,
+                bottom: bottom_pad,
+                left: CONTENT_PAD_X,
+            })
             .width(Fill)
             .height(Fill)
             .into();
@@ -1071,6 +1285,94 @@ impl CompactApp {
                 selection: rgb(0xf5c2c7),
             })
             .on_action(Message::SignErrorTextAction)
+            .into()
+    }
+
+    fn install_progress_view(&self) -> Element<'_, Message> {
+        use crate::common::install::InstallProgress;
+
+        let percent = match self.app.install_progress {
+            Some(InstallProgress::Percent(p)) => Some(p),
+            _ => None,
+        };
+        let track_width = WINDOW_WIDTH - CONTENT_PAD_X * 2.0 - 40.0;
+        let row = match percent {
+            Some(p) => {
+                let fill_width = track_width * (p as f32 / 100.0);
+                let fill = container(Space::new())
+                    .width(::iced::Length::Fixed(fill_width))
+                    .height(4.0)
+                    .style(|_| container::Style {
+                        background: Some(rgb(CHROME).into()),
+                        ..Default::default()
+                    });
+                let track = container(fill)
+                    .width(Fill)
+                    .height(4.0)
+                    .style(|_| container::Style {
+                        background: Some(rgb(LINE).into()),
+                        border: Border {
+                            radius: 2.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    });
+                row![
+                    track,
+                    label(format!("{}%", p), SMALL_SIZE).color(rgb(MUTED)),
+                ]
+                .spacing(8.0)
+                .align_y(Alignment::Center)
+                .width(Fill)
+                .into()
+            }
+            None => container(
+                row![
+                    spinner(self.spin, MUTED, SMALL_SIZE),
+                    label("Preparing…", SMALL_SIZE).color(rgb(MUTED)),
+                ]
+                .spacing(8.0)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .into(),
+        };
+        row
+    }
+
+    fn install_success_view(&self) -> Element<'_, Message> {
+        let entry = mouse_area(
+            row![
+                emoji(copy::ACCOUNT_ICON, SMALL_SIZE),
+                label(self.app.account_footer(), SMALL_SIZE).color(rgb(MUTED)),
+            ]
+            .spacing(FOOTER_GAP)
+            .align_y(Alignment::Center),
+        )
+        .on_press(if self.app.account_on() {
+            Message::ClickOn
+        } else {
+            Message::OpenWizard
+        });
+        let dismiss_content = column![
+            emoji("✅", 48.0),
+            label(copy::INSTALL_SUCCESS, FONT_SIZE)
+                .font(weight(Weight::Semibold))
+                .color(rgb(SUCCESS)),
+        ]
+        .spacing(GAP)
+        .align_x(Alignment::Center)
+        .width(Fill);
+        let dismiss_area = mouse_area(
+            container(dismiss_content)
+                .width(Fill)
+                .height(Fill)
+                .align_y(Alignment::Center),
+        )
+        .on_press(Message::DismissInstallSuccess)
+        .interaction(mouse::Interaction::Pointer);
+        column![dismiss_area, footer_bar(Some(entry.into()))]
+            .height(Fill)
             .into()
     }
 
@@ -1195,27 +1497,22 @@ impl CompactApp {
         let mut rows = column![]
             .spacing(GAP)
             .padding([CONTENT_PAD_Y, CONTENT_PAD_X]);
+
+        // Header with title and Back button
+        rows = rows.push(
+            row![
+                label("Info", TITLE_SIZE).font(weight(Weight::Bold)),
+                Space::new().width(Fill),
+                mouse_area(
+                    label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),
+                )
+                .on_press(Message::BackFromMenuPage)
+                .interaction(mouse::Interaction::Pointer),
+            ]
+            .align_y(Alignment::Center),
+        );
+
         if let Some(snapshot) = &self.app.snapshot {
-            rows = rows.push(
-                row![
-                    label("Info", TITLE_SIZE).font(weight(Weight::Bold)),
-                    Space::new().width(Fill),
-                    mouse_area(
-                        container(icon_with_color(
-                            icons::COPY,
-                            SMALL_SIZE,
-                            if self.doctor_copied { SUCCESS } else { MUTED },
-                        ))
-                        .width(24.0)
-                        .height(24.0)
-                        .center_x(24.0)
-                        .center_y(24.0),
-                    )
-                    .on_press(Message::CopyDoctor(doctor_report(snapshot)))
-                    .interaction(mouse::Interaction::Pointer),
-                ]
-                .align_y(Alignment::Center),
-            );
             rows = rows.push(
                 text_editor(&self.doctor_content)
                     .height(Fill)
@@ -1234,8 +1531,23 @@ impl CompactApp {
                     })
                     .on_action(Message::DoctorTextAction),
             );
+            // Copy button at bottom left, aligned with content padding
+            rows = rows.push(
+                row![
+                    mouse_area(
+                        icon_with_color(
+                            icons::COPY,
+                            SMALL_SIZE,
+                            if self.doctor_copied { SUCCESS } else { MUTED },
+                        )
+                    )
+                    .on_press(Message::CopyDoctor(doctor_report(snapshot)))
+                    .interaction(mouse::Interaction::Pointer),
+                    Space::new().width(Fill),
+                ]
+                .align_y(Alignment::Center),
+            );
         } else {
-            rows = rows.push(label("Info", TITLE_SIZE).font(weight(Weight::Bold)));
             rows = rows.push(hint(if self.app.loading {
                 "Loading…"
             } else {
@@ -1243,6 +1555,260 @@ impl CompactApp {
             }));
         }
         rows.height(Fill).into()
+    }
+
+    fn menu_dropdown(&self) -> Element<'_, Message> {
+        let docker_item: Element<'_, Message> = mouse_area(
+            container(label(copy::MENU_DOCKER, FONT_SIZE))
+                .width(Fill)
+                .height(32.0)
+                .padding(Padding {
+                    left: 8.0,
+                    right: 8.0,
+                    ..Padding::default()
+                })
+                .align_y(Alignment::Center)
+                .style(|_| container::Style {
+                    background: Some(rgb(CARD).into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::OpenDocker)
+        .interaction(mouse::Interaction::Pointer)
+        .into();
+        let certs_item: Element<'_, Message> = mouse_area(
+            container(label(copy::MENU_CERTS, FONT_SIZE))
+                .width(Fill)
+                .height(32.0)
+                .padding(Padding {
+                    left: 8.0,
+                    right: 8.0,
+                    ..Padding::default()
+                })
+                .align_y(Alignment::Center)
+                .style(|_| container::Style {
+                    background: Some(rgb(CARD).into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::OpenCerts)
+        .interaction(mouse::Interaction::Pointer)
+        .into();
+        container(
+            column![docker_item, certs_item]
+                .spacing(2.0)
+                .padding(4.0),
+        )
+        .width(160.0)
+        .style(|_| container::Style {
+            background: Some(rgb(CARD).into()),
+            border: Border {
+                color: rgb(SOFT_BLACK),
+                width: 1.0,
+                radius: CONTROL_RADIUS.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+    }
+
+    fn certs(&self) -> Element<'_, Message> {
+        let mut body = column![]
+            .width(Fill)
+            .spacing(GAP)
+            .padding([CONTENT_PAD_Y, CONTENT_PAD_X]);
+
+        // Header with back button
+        body = body.push(
+            row![
+                label(copy::CERTS_TITLE, TITLE_SIZE).font(weight(Weight::Bold)),
+                Space::new().width(Fill),
+                mouse_area(
+                    label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),
+                )
+                .on_press(Message::BackFromMenuPage)
+                .interaction(mouse::Interaction::Pointer),
+            ]
+            .align_y(Alignment::Center),
+        );
+
+        if !self.app.account_on() {
+            body = body.push(hint(copy::CERTS_CONNECT_HINT));
+        } else if self.app.certs_loading {
+            body = body.push(
+                row![
+                    spinner(self.spin, MUTED, SMALL_SIZE),
+                    hint(copy::CERTS_LOADING),
+                ]
+                .spacing(8.0)
+                .align_y(Alignment::Center),
+            );
+        } else if let Some(error) = &self.app.certs_error {
+            body = body.push(error_text(error.clone()));
+        } else if self.app.certs.is_empty() && self.app.certs_loaded {
+            body = body.push(hint(copy::CERTS_EMPTY));
+        } else {
+            for (index, cert) in self.app.certs.iter().enumerate() {
+                let local_mark = if cert.is_local { " ●" } else { "" };
+                let card_text = format!(
+                    "{}{}\n{}: {}\nMachine: {}\nSerial: {}",
+                    cert.name,
+                    local_mark,
+                    copy::CERTS_TEAM,
+                    cert.team_name,
+                    cert.machine_name,
+                    cert.serial_number
+                );
+                let copied = self.cert_copied == Some(index);
+                let revoking_this = self.app.revoking && self.app.revoke_confirm == Some(index);
+                let card = container(
+                    column![
+                        scrollable(
+                            label(card_text.clone(), SMALL_SIZE)
+                                .wrapping(text::Wrapping::None),
+                        )
+                        .direction(scrollable::Direction::Horizontal(
+                            scrollable::Scrollbar::hidden(),
+                        )),
+                        row![
+                            mouse_area(
+                                icon_with_color(
+                                    icons::COPY,
+                                    SMALL_SIZE,
+                                    if copied { SUCCESS } else { MUTED },
+                                )
+                            )
+                            .on_press(Message::CopyCert(index, card_text.clone()))
+                            .interaction(mouse::Interaction::Pointer),
+                            Space::new().width(Fill),
+                            {
+                                let revoke_label = label(copy::CERTS_REVOKE, SMALL_SIZE)
+                                    .color(rgb(if revoking_this || self.app.revoking {
+                                        OFF_GRAY
+                                    } else {
+                                        DANGER
+                                    }));
+                                let revoke_element: Element<'_, Message> =
+                                    if revoking_this || self.app.revoking {
+                                        revoke_label.into()
+                                    } else {
+                                        mouse_area(revoke_label)
+                                            .on_press(Message::RequestRevoke(index))
+                                            .interaction(mouse::Interaction::Pointer)
+                                            .into()
+                                    };
+                                revoke_element
+                            },
+                        ]
+                        .align_y(Alignment::Center),
+                    ]
+                    .width(Fill)
+                    .spacing(4.0),
+                )
+                .width(Fill)
+                .padding(8.0)
+                .style(|_| container::Style {
+                    background: Some(rgb(CARD).into()),
+                    border: Border {
+                        color: rgb(LINE),
+                        width: CARD_BORDER_WIDTH,
+                        radius: 0.0.into(),
+                    },
+                    ..Default::default()
+                });
+                body = body.push(card);
+            }
+        }
+        body.height(Fill).into()
+    }
+
+    fn revoke_confirm_dialog(
+        &self,
+        cert: &muxdrome_core::CertificateInfo,
+        index: usize,
+    ) -> Element<'_, Message> {
+        let revoking = self.app.revoking;
+        let serial_text = format!("Serial: {}", cert.serial_number);
+        let copied = self.cert_copied == Some(index);
+        let dialog_card = container(
+            column![
+                label(copy::CERTS_REVOKE_CONFIRM_TITLE, TITLE_SIZE)
+                    .font(weight(Weight::Bold)),
+                hint(copy::CERTS_REVOKE_CONFIRM_HINT),
+                row![
+                    scrollable(
+                        label(serial_text.clone(), SMALL_SIZE)
+                            .wrapping(text::Wrapping::None)
+                            .color(rgb(MUTED)),
+                    )
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::hidden(),
+                    ))
+                    .width(Fill),
+                    mouse_area(
+                        icon_with_color(
+                            icons::COPY,
+                            SMALL_SIZE,
+                            if copied { SUCCESS } else { MUTED },
+                        )
+                    )
+                    .on_press(Message::CopyCert(index, serial_text.clone()))
+                    .interaction(mouse::Interaction::Pointer),
+                ]
+                .spacing(4.0)
+                .align_y(Alignment::Center),
+                Space::new().height(8.0),
+                row![
+                    btn(
+                        if revoking {
+                            copy::CERTS_REVOKING
+                        } else {
+                            copy::CERTS_REVOKE
+                        },
+                        Tone::Primary,
+                        if revoking {
+                            None
+                        } else {
+                            Some(Message::ConfirmRevoke)
+                        },
+                    )
+                    .width(Fill),
+                    btn(
+                        copy::CANCEL,
+                        Tone::Secondary,
+                        if revoking {
+                            None
+                        } else {
+                            Some(Message::CancelRevoke)
+                        },
+                    )
+                    .width(Fill),
+                ]
+                .spacing(GAP),
+            ]
+            .spacing(GAP),
+        )
+        .width(200.0)
+        .padding(12.0)
+        .style(|_| container::Style {
+            background: Some(rgb(CARD).into()),
+            border: Border {
+                color: rgb(LINE),
+                width: 1.0,
+                radius: CONTROL_RADIUS.into(),
+            },
+            ..Default::default()
+        });
+        container(dialog_card)
+            .width(Fill)
+            .height(Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(|_| container::Style {
+                background: Some(rgb(SOFT_BLACK).scale_alpha(0.4).into()),
+                ..Default::default()
+            })
+            .into()
     }
 
     fn confirm(&self) -> Element<'_, Message> {
@@ -1837,6 +2403,12 @@ fn sign_ipa_button(signing: bool, can_sign: bool, spin: f32) -> Element<'static,
             .width(Fill)
             .into()
     }
+}
+
+fn install_ipa_button(can_install: bool) -> Element<'static, Message> {
+    btn_regular(copy::INSTALL, Tone::Primary, can_install.then_some(Message::Install))
+        .width(Fill)
+        .into()
 }
 
 fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {

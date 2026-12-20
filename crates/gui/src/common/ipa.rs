@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use muxdrome_core::IpaInspection;
 
 pub fn truncate_path_head(path: &Path, max_width: f32, font_size: f32) -> String {
+    // Reserve a safety margin so the rendered text never touches the container edge.
+    let safe_max_width = max_width * 0.9;
     let path = path.to_string_lossy();
     let estimated_char_width = |character: char| {
         if !character.is_ascii() {
@@ -23,7 +25,7 @@ pub fn truncate_path_head(path: &Path, max_width: f32, font_size: f32) -> String
             font_size * 0.5
         }
     };
-    if path.chars().map(estimated_char_width).sum::<f32>() <= max_width {
+    if path.chars().map(estimated_char_width).sum::<f32>() <= safe_max_width {
         return path.into_owned();
     }
 
@@ -31,7 +33,7 @@ pub fn truncate_path_head(path: &Path, max_width: f32, font_size: f32) -> String
     let mut width = font_size;
     for character in path.chars().rev() {
         let character_width = estimated_char_width(character);
-        if width + character_width > max_width {
+        if width + character_width > safe_max_width {
             break;
         }
         suffix.push(character);

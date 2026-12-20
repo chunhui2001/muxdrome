@@ -22,7 +22,9 @@ use crate::common::icons;
 use crate::common::interact::Prompt;
 use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
 use crate::common::signing::sign_ipa_on_worker;
-use crate::common::status::{devices_on_worker, doctor_report, snapshot_on_worker, status_rows};
+use crate::common::status::{
+    certs_on_worker, devices_on_worker, doctor_report, snapshot_on_worker, status_rows,
+};
 use crate::common::style::*;
 
 pub fn run() -> anyhow::Result<()> {
@@ -45,7 +47,7 @@ pub fn run() -> anyhow::Result<()> {
                         traffic_light_position: None,
                     }),
                     app_owns_titlebar_drag: true,
-                    is_resizable: false,
+                    is_resizable: true,
                     is_minimizable: false,
                     window_min_size: Some(size(px(WINDOW_WIDTH), px(crate::common::HOME_HEIGHT))),
                     window_background: WindowBackgroundAppearance::Transparent,
@@ -79,6 +81,8 @@ struct CompactPage {
     doctor_copy_generation: u64,
     synced_login_email: Option<String>,
     synced_anisette_draft: Option<String>,
+    /// Device row shake animation progress, 1.0 → 0.0.
+    device_shake: f32,
     _copy_shortcut_subscription: gpui_kit::Subscription,
 }
 
@@ -121,6 +125,7 @@ impl CompactPage {
             doctor_copy_generation: 0,
             synced_login_email: None,
             synced_anisette_draft: None,
+            device_shake: 0.0,
             _copy_shortcut_subscription: copy_shortcut_subscription,
         };
         page.refresh(cx);
@@ -137,6 +142,29 @@ impl CompactPage {
                 .update(cx, |this, cx| {
                     this.sync_prompt(cx);
                     true
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn start_device_shake(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    if this.device_shake > 0.0 {
+                        this.device_shake = (this.device_shake - 0.08).max(0.0);
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
                 })
                 .unwrap_or(false);
             if !keep {
@@ -350,6 +378,39 @@ impl CompactPage {
         .detach();
     }
 
+    fn start_install(&mut self, cx: &mut Context<Self>) {
+        use crate::common::app::InstallRequest;
+        let (progress_tx, progress_rx) = mpsc::channel();
+        match self.app.begin_install(progress_rx) {
+            InstallRequest::Start(path, udid) => {
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            crate::common::install::install_ipa_on_worker(
+                                path, udid, progress_tx,
+                            )
+                            .await
+                        })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        this.app.finish_install(result);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            InstallRequest::NeedDevice => {
+                self.device_shake = 1.0;
+                self.start_device_shake(cx);
+                cx.notify();
+            }
+            InstallRequest::Unavailable => {}
+        }
+    }
+
     fn sync_window_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let height = self.app.window_height();
         if (height - self.last_height).abs() > f32::EPSILON {
@@ -428,11 +489,22 @@ impl Render for CompactPage {
             Screen::Home => root.child(self.home(cx)),
             Screen::IpaPreview => root.child(self.ipa_preview(cx)),
             Screen::Doctor => root.child(self.doctor(cx)),
+            Screen::Certs => root.child(self.certs(cx)),
             Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
             Screen::Login => root.child(self.login(cx)),
             Screen::Anisette => root.child(self.anisette(cx)),
             Screen::TwoFactor => root.child(self.two_factor(cx)),
         };
+        // Overlay the hamburger menu dropdown when open
+        if self.app.menu_open {
+            root = root.child(self.menu_dropdown(cx));
+        }
+        // Overlay the revoke confirmation dialog when open
+        if let Some(index) = self.app.revoke_confirm {
+            if let Some(cert) = self.app.certs.get(index) {
+                root = root.child(self.revoke_confirm_dialog(cert, index, cx));
+            }
+        }
         root
     }
 }
@@ -462,19 +534,22 @@ impl CompactPage {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .bg(rgb(if self.app.menu_open { LINE } else { SOFT_BLACK }))
                     .child(
                         svg()
                             .data(icons::MENU)
                             .w(px(BAR_ICON_SIZE))
                             .h(px(BAR_ICON_SIZE))
-                            .text_color(rgb(WHITE)),
+                            .text_color(rgb(if self.app.menu_open { SOFT_BLACK } else { WHITE })),
                     )
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
-                            this.app.toggle_doctor_menu();
+                            this.app.toggle_menu();
                             this.doctor_copied = false;
                             cx.notify();
                         }),
@@ -563,7 +638,12 @@ impl CompactPage {
         } else {
             TEXT
         };
-        let row = device_row(label, self.app.device_row_icon(), label_color);
+        let shake_offset = if self.device_shake > 0.0 {
+            (self.device_shake * std::f32::consts::PI * 4.0).sin() * 4.0 * self.device_shake
+        } else {
+            0.0
+        };
+        let row = device_row(label, self.app.device_row_icon(), label_color, shake_offset);
         if self.app.busy {
             row.opacity(DISABLED_OPACITY)
         } else {
@@ -577,6 +657,9 @@ impl CompactPage {
     }
 
     fn ipa_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.app.install_success {
+            return self.install_success_view(cx);
+        }
         let on = self.app.account_on();
         let account = self.app.account_footer();
         let entry = div()
@@ -609,6 +692,7 @@ impl CompactPage {
             .ipa_inspection
             .as_ref()
             .is_some_and(|inspection| !inspection.signed);
+        let show_install_button = self.app.can_install_ipa();
         let controls = div()
             .w_full()
             .flex()
@@ -616,7 +700,7 @@ impl CompactPage {
             .flex_none()
             .gap(px(GAP))
             .child(controls);
-        let mut main = content().relative().child(controls);
+        let mut main = content().relative().pb(px(0.)).child(controls);
         if let Some(error) = self.app.sign_error.as_deref() {
             main = main.child(
                 div()
@@ -628,13 +712,31 @@ impl CompactPage {
                     .child(SelectableText::new("sign-error", error.to_string())),
             );
         }
-        if show_sign_button {
+        if let Some(error) = self.app.install_error.as_deref() {
+            main = main.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .text_size(px(SMALL_SIZE))
+                    .line_height(relative(LINE_HEIGHT))
+                    .text_color(rgb(DANGER))
+                    .child(SelectableText::new("install-error", error.to_string())),
+            );
+        }
+        if self.app.installing {
+            main = main.child(self.install_progress_view());
+        } else if show_sign_button {
             main = main.child(sign_ipa_button(
                 self.app.signing,
                 self.app.can_sign_ipa(),
                 cx,
             ));
+        } else if show_install_button {
+            main = main.child(install_ipa_button(self.app.can_install_ipa(), cx));
         }
+        // 8px breathing room above the footer: below the action button when
+        // one is shown, otherwise below the preview controls.
+        main = main.child(div().h(px(8.)).flex_none());
         if self.app.device_dropdown_open {
             main = main.child(self.device_dropdown(cx));
         }
@@ -644,6 +746,49 @@ impl CompactPage {
             .flex()
             .flex_col()
             .child(main)
+            .child(footer_bar(Some(entry.into_any_element())))
+    }
+
+    fn install_success_view(&self, cx: &mut Context<Self>) -> Div {
+        let account = self.app.account_footer();
+        let entry = div()
+            .id("account-entry")
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(FOOTER_GAP))
+            .child(emoji(copy::ACCOUNT_ICON, SMALL_SIZE))
+            .child(div().flex_1().child(account));
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("install-success-dismiss")
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(GAP))
+                    .p(px(CONTENT_PAD_X))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app.dismiss_install_success();
+                        cx.notify();
+                    }))
+                    .child(emoji("✅", 48.0))
+                    .child(
+                        div()
+                            .text_size(px(FONT_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(SUCCESS))
+                            .child(copy::INSTALL_SUCCESS),
+                    ),
+            )
             .child(footer_bar(Some(entry.into_any_element())))
     }
 
@@ -792,6 +937,55 @@ impl CompactPage {
         card.child(choose_another)
     }
 
+    fn install_progress_view(&self) -> impl IntoElement {
+        use crate::common::install::InstallProgress;
+
+        let percent = match self.app.install_progress {
+            Some(InstallProgress::Percent(p)) => Some(p),
+            _ => None,
+        };
+        match percent {
+            Some(p) => {
+                let track_width = WINDOW_WIDTH - CONTENT_PAD_X * 2.0 - 40.0;
+                let fill_width = track_width * (p as f32 / 100.0);
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(rgb(LINE))
+                            .child(
+                                div()
+                                    .w(px(fill_width))
+                                    .h(px(4.))
+                                    .rounded(px(2.))
+                                    .bg(rgb(CHROME)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(SMALL_SIZE))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}%", p)),
+                    )
+            }
+            None => div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(spinner(MUTED))
+                .child(hint("Preparing…")),
+        }
+    }
+
     fn doctor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = div()
             .flex_1()
@@ -801,36 +995,31 @@ impl CompactPage {
             .gap(px(GAP))
             .p(px(CONTENT_PAD_X));
 
+        // Header with title and Back button
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(page_title("Info"))
+            .child(
+                div()
+                    .id("doctor-back")
+                    .pl(px(8.))
+                    .py(px(4.))
+                    .cursor_pointer()
+                    .text_color(rgb(LINK))
+                    .child(div().text_size(px(SMALL_SIZE)).child(copy::BACK))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.app.back_from_menu_page();
+                        this.sync_window_size(window, cx);
+                        cx.notify();
+                    })),
+            );
+        body = body.child(header);
+
         if let Some(snapshot) = &self.app.snapshot {
             let report = doctor_report(snapshot);
-            let header = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(page_title("Info"))
-                .child(
-                    div()
-                        .id("doctor-copy")
-                        .w(px(24.))
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(
-                            svg()
-                                .data(icons::COPY)
-                                .w(px(SMALL_SIZE))
-                                .h(px(SMALL_SIZE))
-                                .text_color(rgb(if self.doctor_copied { SUCCESS } else { MUTED })),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
-                            this.flash_doctor_copy(cx);
-                        })),
-                );
-            body = body.child(header);
             let rows = status_rows(snapshot);
             let row_count = rows.len();
             let mut display_text = String::new();
@@ -860,16 +1049,353 @@ impl CompactPage {
                         SelectableText::new("doctor-status", display_text).highlights(highlights),
                     ),
             );
+            // Copy button at bottom left, aligned with content padding
+            body = body.child(
+                div()
+                    .mt_auto()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("doctor-copy")
+                            .w(px(SMALL_SIZE))
+                            .h(px(SMALL_SIZE))
+                            .flex()
+                            .items_center()
+                            .justify_start()
+                            .cursor_pointer()
+                            .child(
+                                svg()
+                                    .data(icons::COPY)
+                                    .w(px(SMALL_SIZE))
+                                    .h(px(SMALL_SIZE))
+                                    .text_color(rgb(if self.doctor_copied { SUCCESS } else { MUTED })),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
+                                this.flash_doctor_copy(cx);
+                            })),
+                    ),
+            );
         } else {
-            body = body
-                .child(page_title("Info"))
-                .child(hint(if self.app.loading {
-                    "Loading…"
-                } else {
-                    copy::LOAD_ERROR
-                }));
+            body = body.child(hint(if self.app.loading {
+                "Loading…"
+            } else {
+                copy::LOAD_ERROR
+            }));
         }
         body
+    }
+
+    fn menu_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("hamburger-menu")
+            .absolute()
+            .top(px(BAR_HEIGHT))
+            .left(px(WINDOW_BORDER_WIDTH))
+            .w(px(160.))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(rgb(SOFT_BLACK))
+            .bg(rgb(CARD))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .id("menu-docker")
+                    .h(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(CONTROL_RADIUS - 2.))
+                    .cursor_pointer()
+                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_DOCKER))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app.open_doctor();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("menu-certs")
+                    .h(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(CONTROL_RADIUS - 2.))
+                    .cursor_pointer()
+                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_CERTS))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.app.open_certs() {
+                            this.start_certs_refresh(cx);
+                        }
+                        this.sync_window_size(window, cx);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn certs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut body = div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .p(px(CONTENT_PAD_X));
+
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(page_title(copy::CERTS_TITLE))
+                .child(
+                    div()
+                        .id("certs-back")
+                        .pl(px(8.))
+                        .py(px(4.))
+                        .cursor_pointer()
+                        .text_color(rgb(LINK))
+                        .child(div().text_size(px(SMALL_SIZE)).child(copy::BACK))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.app.back_from_menu_page();
+                            this.sync_window_size(window, cx);
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        if !self.app.account_on() {
+            body = body.child(hint(copy::CERTS_CONNECT_HINT));
+        } else if self.app.certs_loading {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(spinner(MUTED))
+                    .child(hint(copy::CERTS_LOADING)),
+            );
+        } else if let Some(error) = &self.app.certs_error {
+            body = body.child(error_text(error.clone()));
+        } else if self.app.certs.is_empty() && self.app.certs_loaded {
+            body = body.child(hint(copy::CERTS_EMPTY));
+        } else {
+            let mut list = div()
+                .id("certs-list")
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(GAP));
+            for (index, cert) in self.app.certs.iter().enumerate() {
+                let local_mark = if cert.is_local { " ●" } else { "" };
+                let card_text = format!(
+                    "{}{}\n{}: {}\nMachine: {}\nSerial: {}",
+                    cert.name,
+                    local_mark,
+                    copy::CERTS_TEAM,
+                    cert.team_name,
+                    cert.machine_name,
+                    cert.serial_number
+                );
+                let revoking_this =
+                    self.app.revoking && self.app.revoke_confirm == Some(index);
+                let revoke_enabled = !self.app.revoking && !revoking_this;
+                let card = div()
+                    .id(("cert-card", index))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(CARD))
+                    .p(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(SMALL_SIZE))
+                            .text_color(rgb(TEXT))
+                            .child(SelectableText::new(
+                                ("cert-text", index),
+                                card_text,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .id(("cert-revoke", index))
+                                    .pl(px(8.))
+                                    .py(px(4.))
+                                    .cursor_pointer()
+                                    .text_color(rgb(if revoke_enabled {
+                                        DANGER
+                                    } else {
+                                        OFF_GRAY
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(SMALL_SIZE))
+                                            .child(copy::CERTS_REVOKE),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if revoke_enabled {
+                                            this.app.request_revoke(index);
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    );
+                list = list.child(card);
+            }
+            body = body.child(list);
+        }
+        body
+    }
+
+    fn start_certs_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.app.begin_certs_refresh() {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { certs_on_worker().await })
+                .await;
+            this.update(cx, |this, cx| {
+                this.app.finish_certs_refresh(result);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn start_revoke(&mut self, cx: &mut Context<Self>) {
+        let Some(serial) = self.app.begin_revoke() else {
+            cx.notify();
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::common::status::revoke_cert_on_worker(serial).await
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.app.finish_revoke(result);
+                cx.notify();
+                if this.app.screen == Screen::Certs && !this.app.revoking {
+                    this.start_certs_refresh(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn revoke_confirm_dialog(
+        &self,
+        cert: &muxdrome_core::CertificateInfo,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let revoking = self.app.revoking;
+        let serial_text = format!("Serial: {}", cert.serial_number);
+        div()
+            .id("revoke-confirm-overlay")
+            .absolute()
+            .size_full()
+            .bg(rgb(SOFT_BLACK).opacity(0.4))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(200.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(CARD))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(GAP))
+                    .child(
+                        div()
+                            .text_size(px(TITLE_SIZE))
+                            .font_weight(FontWeight::BOLD)
+                            .child(copy::CERTS_REVOKE_CONFIRM_TITLE),
+                    )
+                    .child(hint(copy::CERTS_REVOKE_CONFIRM_HINT))
+                    .child(
+                        div()
+                            .id(("revoke-serial-scroll", index))
+                            .w_full()
+                            .overflow_x_scroll()
+                            .child(
+                                div()
+                                    .text_size(px(SMALL_SIZE))
+                                    .text_color(rgb(MUTED))
+                                    .child(SelectableText::new(
+                                        ("revoke-serial-text", index),
+                                        serial_text,
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(GAP))
+                            .child(
+                                btn(
+                                    "revoke-confirm",
+                                    if revoking {
+                                        copy::CERTS_REVOKING
+                                    } else {
+                                        copy::CERTS_REVOKE
+                                    },
+                                    Tone::Primary,
+                                    !revoking,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.start_revoke(cx);
+                                    }),
+                                )
+                                .flex_1(),
+                            )
+                            .child(
+                                btn(
+                                    "revoke-cancel",
+                                    copy::CANCEL,
+                                    Tone::Secondary,
+                                    !revoking,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.app.cancel_revoke();
+                                        cx.notify();
+                                    }),
+                                )
+                                .flex_1(),
+                            ),
+                    ),
+            )
     }
 
     fn device_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1672,7 +2198,7 @@ fn error_text(message: String) -> Div {
         .child(message)
 }
 
-fn device_row(label: String, icon: &'static str, label_color: u32) -> Stateful<Div> {
+fn device_row(label: String, icon: &'static str, label_color: u32, shake_offset: f32) -> Stateful<Div> {
     div()
         .id("device-dropdown-trigger")
         .flex_none()
@@ -1684,7 +2210,8 @@ fn device_row(label: String, icon: &'static str, label_color: u32) -> Stateful<D
         .flex()
         .flex_row()
         .items_center()
-        .px(px(SELECT_PAD_X))
+        .pl(px(SELECT_PAD_X + shake_offset))
+        .pr(px(SELECT_PAD_X - shake_offset))
         .gap(px(SELECT_GAP))
         .child(device_icon(icon, FONT_SIZE))
         .child(
@@ -1732,7 +2259,7 @@ fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<
         .justify_center()
         .gap(px(SELECT_GAP));
     if checking {
-        label = label.child(spinner());
+        label = label.child(spinner(WHITE));
     }
     let base = div()
         .id("anisette-continue")
@@ -1777,7 +2304,7 @@ fn sign_ipa_button(
             .font_weight(FontWeight(400.))
             .bg(rgb(CHROME))
             .text_color(rgb(WHITE))
-            .child(spinner())
+            .child(spinner(WHITE))
             .child(copy::SIGNING)
     } else {
         btn(
@@ -1793,6 +2320,22 @@ fn sign_ipa_button(
     }
 }
 
+fn install_ipa_button(
+    can_install: bool,
+    cx: &mut Context<CompactPage>,
+) -> Stateful<Div> {
+    btn(
+        "install-ipa",
+        copy::INSTALL,
+        Tone::Primary,
+        can_install,
+        cx.listener(|this, _, _, cx| this.start_install(cx)),
+    )
+    .flex_none()
+    .font_weight(FontWeight(400.))
+    .w_full()
+}
+
 fn chevron() -> impl IntoElement {
     svg()
         .data(icons::CHEVRON_DOWN)
@@ -1802,13 +2345,13 @@ fn chevron() -> impl IntoElement {
         .text_color(rgb(MUTED))
 }
 
-fn spinner() -> impl IntoElement {
+fn spinner(color: u32) -> impl IntoElement {
     svg()
         .path("icons/loader-circle.svg")
         .w(px(SPINNER_SIZE))
         .h(px(SPINNER_SIZE))
         .flex_none()
-        .text_color(rgb(WHITE))
+        .text_color(rgb(color))
         .with_timed_transformation(TimedTransformation::rotation(
             Duration::from_millis(800),
             Transformation::default(),

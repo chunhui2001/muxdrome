@@ -28,6 +28,272 @@ use crate::vault::VaultStorage;
 /// Same machine name `sign` uses when requesting / matching certificates.
 const MACHINE_NAME: &str = "muxdrome";
 
+/// A development certificate row for GUI display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertificateInfo {
+    pub team_name: String,
+    pub team_id: String,
+    pub cn_id: String,
+    pub name: String,
+    pub machine_name: String,
+    pub serial_number: String,
+    pub is_local: bool,
+}
+
+/// List development certificates for the configured Apple ID without prompting.
+/// Returns an error if there is no logged-in account or the login fails.
+pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
+    let (_path, cfg) = config::load()?;
+    let email = cfg
+        .apple_id
+        .clone()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
+
+    let password_key = credentials::password_key(&email);
+    let cert_key = credentials::cert_key(&email);
+    VaultStorage::muxdrome().warmup(&[
+        password_key.as_str(),
+        ANISETTE_STATE_KEY,
+        cert_key.as_str(),
+    ])?;
+
+    let Some(password) = credentials::load_password(&email)? else {
+        return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
+    };
+
+    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
+        bail!("anisette_url is not set; run muxdrome connect first");
+    };
+
+    // Use a no-op Interact since we already have the password from keychain.
+    struct NoopInteract;
+    impl Interact for NoopInteract {
+        fn say(&self, _line: &str) {}
+        fn ask(&self, _prompt: &str) -> Result<String> {
+            bail!("unexpected prompt")
+        }
+        fn prompt_password(&self, _email: &str) -> Result<String> {
+            bail!("unexpected password prompt")
+        }
+        fn two_factor(
+            &self,
+            _params: isideload::auth::apple_account::TwoFactorCallbackParams,
+        ) -> Result<isideload::auth::apple_account::TwoFactorCallbackResponse, crate::Report>
+        {
+            Ok(isideload::auth::apple_account::TwoFactorCallbackResponse::Abort)
+        }
+        fn max_certs(
+            &self,
+            _certs: Vec<DevelopmentCertificate>,
+        ) -> Result<Option<Vec<String>>, crate::Report> {
+            Ok(None)
+        }
+        fn warn_install_skipped(&self, _reason: &str, _kept: &std::path::Path) {}
+        fn report_error(&self, _message: &str) {}
+        fn choose_connect_account(
+            &self,
+            _current: Option<&str>,
+            _accounts: &[String],
+        ) -> Result<String> {
+            bail!("unexpected account prompt")
+        }
+        fn choose_existing_account(
+            &self,
+            current: Option<&str>,
+            accounts: &[String],
+        ) -> Result<String> {
+            if let Some(current) = current {
+                if accounts.iter().any(|a| a.eq_ignore_ascii_case(current)) {
+                    return Ok(current.to_string());
+                }
+            }
+            if let [account] = accounts {
+                return Ok(account.clone());
+            }
+            bail!("unexpected account selection prompt")
+        }
+        fn choose_anisette_url(
+            &self,
+            _configured: Option<&str>,
+            _suggestions: &[&str],
+        ) -> Result<String> {
+            bail!("unexpected anisette prompt")
+        }
+    }
+
+    let mut account = login::attempt_login(&email, &anisette_url, &password, Arc::new(NoopInteract))
+        .await
+        .map_err(|err| anyhow!("login failed: {err}"))?;
+    drop(password);
+
+    let mut session = DeveloperSession::from_account(&mut account)
+        .await
+        .map_err(map_certs_error)?;
+    let teams = session.list_teams().await.map_err(map_certs_error)?;
+    let team = teams
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
+    let team_name = team.name.as_deref().unwrap_or("unnamed").to_string();
+    let team_id = team.team_id.clone();
+
+    let certs = session
+        .list_ios_certs(&team)
+        .await
+        .map_err(map_certs_error)?;
+
+    let local_public_key = load_local_public_key_der(&email)?;
+
+    let mut result = Vec::with_capacity(certs.len());
+    for cert in &certs {
+        let matched = cert_matches_local(cert, local_public_key.as_deref());
+        result.push(CertificateInfo {
+            team_name: team_name.clone(),
+            team_id: team_id.clone(),
+            cn_id: cn_short_id(cert).unwrap_or_else(|| "-".to_string()),
+            name: cert.name.as_deref().unwrap_or("unnamed").to_string(),
+            machine_name: cert.machine_name.as_deref().unwrap_or("-").to_string(),
+            serial_number: cert.serial_number.as_deref().unwrap_or("-").to_string(),
+            is_local: matched,
+        });
+    }
+    Ok(result)
+}
+
+/// Revoke a single development certificate by serial number for the configured
+/// Apple ID without prompting. Returns an error if login fails or the
+/// certificate cannot be revoked.
+pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
+    let (_path, cfg) = config::load()?;
+    let email = cfg
+        .apple_id
+        .clone()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
+
+    let password_key = credentials::password_key(&email);
+    let cert_key = credentials::cert_key(&email);
+    VaultStorage::muxdrome().warmup(&[
+        password_key.as_str(),
+        ANISETTE_STATE_KEY,
+        cert_key.as_str(),
+    ])?;
+
+    let Some(password) = credentials::load_password(&email)? else {
+        return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
+    };
+
+    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
+        bail!("anisette_url is not set; run muxdrome connect first");
+    };
+
+    struct NoopInteract;
+    impl Interact for NoopInteract {
+        fn say(&self, _line: &str) {}
+        fn ask(&self, _prompt: &str) -> Result<String> {
+            bail!("unexpected prompt")
+        }
+        fn prompt_password(&self, _email: &str) -> Result<String> {
+            bail!("unexpected password prompt")
+        }
+        fn two_factor(
+            &self,
+            _params: isideload::auth::apple_account::TwoFactorCallbackParams,
+        ) -> Result<isideload::auth::apple_account::TwoFactorCallbackResponse, crate::Report>
+        {
+            Ok(isideload::auth::apple_account::TwoFactorCallbackResponse::Abort)
+        }
+        fn max_certs(
+            &self,
+            _certs: Vec<DevelopmentCertificate>,
+        ) -> Result<Option<Vec<String>>, crate::Report> {
+            Ok(None)
+        }
+        fn warn_install_skipped(&self, _reason: &str, _kept: &std::path::Path) {}
+        fn report_error(&self, _message: &str) {}
+        fn choose_connect_account(
+            &self,
+            _current: Option<&str>,
+            _accounts: &[String],
+        ) -> Result<String> {
+            bail!("unexpected account prompt")
+        }
+        fn choose_existing_account(
+            &self,
+            current: Option<&str>,
+            accounts: &[String],
+        ) -> Result<String> {
+            if let Some(current) = current {
+                if accounts.iter().any(|a| a.eq_ignore_ascii_case(current)) {
+                    return Ok(current.to_string());
+                }
+            }
+            if let [account] = accounts {
+                return Ok(account.clone());
+            }
+            bail!("unexpected account selection prompt")
+        }
+        fn choose_anisette_url(
+            &self,
+            _configured: Option<&str>,
+            _suggestions: &[&str],
+        ) -> Result<String> {
+            bail!("unexpected anisette prompt")
+        }
+    }
+
+    let serial = serial_number.trim().to_string();
+    if serial.is_empty() {
+        bail!("certificate serial number is empty");
+    }
+
+    let mut account = login::attempt_login(&email, &anisette_url, &password, Arc::new(NoopInteract))
+        .await
+        .map_err(|err| anyhow!("login failed: {err}"))?;
+    drop(password);
+
+    let mut session = DeveloperSession::from_account(&mut account)
+        .await
+        .map_err(map_certs_error)?;
+    let teams = session.list_teams().await.map_err(map_certs_error)?;
+    let team = teams
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no developer teams available for {email}"))?;
+
+    // Find the certificate to check if it is the local one before revoking.
+    let certs = session
+        .list_ios_certs(&team)
+        .await
+        .map_err(map_certs_error)?;
+    let local_public_key = load_local_public_key_der(&email)?;
+    let target = certs
+        .iter()
+        .find(|cert| {
+            cert.serial_number
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| s == serial)
+        })
+        .cloned();
+    let revoked_local = target
+        .as_ref()
+        .is_some_and(|cert| cert_matches_local(cert, local_public_key.as_deref()));
+
+    session
+        .revoke_development_cert(&team, &serial, None)
+        .await
+        .map_err(map_certs_error)?;
+
+    // Clear the local private key only if its matching certificate was revoked.
+    if revoked_local {
+        let _ = VaultStorage::muxdrome().delete(&cert_key);
+    }
+
+    Ok(())
+}
+
 pub async fn run(io: Arc<dyn Interact>) -> Result<()> {
     run_with_options(io, false).await
 }
