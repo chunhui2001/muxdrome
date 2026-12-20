@@ -56,6 +56,7 @@ pub const DROP_BORDER_WIDTH: f32 = 1.5;
 pub const DROP_RADIUS: f32 = 10.0;
 pub const DROP_PAD: f32 = 8.0;
 pub const DROP_HOVER_BG: u32 = 0xeaf2ff;
+pub const SEARCH_EMPTY_BG: u32 = 0xf2f8e0;
 pub const IPA_CARD_PADDING: f32 = 10.0;
 pub const CARD_BORDER_WIDTH: f32 = 1.0;
 
@@ -77,6 +78,7 @@ pub const PRESET_LINE_HEIGHT: f32 = 1.25;
 pub const METHOD_PAD_Y: f32 = 6.0;
 pub const DISABLED_OPACITY: f32 = 0.45;
 pub const SPINNER_SIZE: f32 = 14.0;
+pub const SPINNER_PAD_X: f32 = 8.0;
 pub const EYE_ICON_SIZE: f32 = 14.0;
 pub const CHEVRON_SIZE: f32 = 12.0;
 pub const PASSWORD_TOGGLE_WIDTH: f32 = 22.0;

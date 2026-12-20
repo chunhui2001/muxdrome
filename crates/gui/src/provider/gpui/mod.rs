@@ -535,7 +535,13 @@ impl CompactPage {
     }
 
     fn device_selector_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = device_row(self.app.device_row_label(), self.app.device_row_icon());
+        let label = self.app.device_row_label();
+        let label_color = if label == copy::NO_DEVICE_SELECTED {
+            OFF_GRAY
+        } else {
+            TEXT
+        };
+        let row = device_row(label, self.app.device_row_icon(), label_color);
         if self.app.busy {
             row.opacity(DISABLED_OPACITY)
         } else {
@@ -851,7 +857,12 @@ impl CompactPage {
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| !snapshot.usbmuxd_reachable);
-        let searching = self.app.devices_loading || !self.app.device_list_loaded;
+        let searching = !self.app.device_list_loaded;
+        let panel_bg = if self.app.devices.is_empty() {
+            SEARCH_EMPTY_BG
+        } else {
+            CARD
+        };
         let mut panel = div()
             .id("device-dropdown")
             .absolute()
@@ -865,7 +876,7 @@ impl CompactPage {
             .rounded(px(CONTROL_RADIUS))
             .border_1()
             .border_color(rgb(LINE))
-            .bg(rgb(CARD))
+            .bg(rgb(panel_bg))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -919,6 +930,11 @@ impl CompactPage {
                         this.app.select_device(&udid);
                         cx.notify();
                     }));
+                let row = if selected {
+                    row.bg(rgb(DROP_HOVER_BG))
+                } else {
+                    row
+                };
                 panel = panel.child(row);
             }
             return panel;
@@ -944,15 +960,34 @@ impl CompactPage {
             .flex_row()
             .items_center()
             .gap(px(DEVICE_OPTION_ICON_GAP));
-        if !unavailable {
-            panel = panel.child(preset_spinner("device-search"));
-        }
+        let indicator: AnyElement = if unavailable {
+            div()
+                .w(px(SPINNER_SIZE))
+                .h(px(SPINNER_SIZE))
+                .into_any_element()
+        } else {
+            preset_spinner("device-search", DEVICE_SEARCH_LOADER_SIZE, DEVICE_SEARCH_LOADER_PERIOD_MS)
+                .into_any_element()
+        };
+        panel = panel.child(
+            div()
+                .flex_none()
+                .px(px(SPINNER_PAD_X))
+                .child(indicator),
+        );
         panel.child(
             div()
                 .flex()
+                .flex_1()
+                .min_w(px(0.))
                 .flex_col()
                 .gap(px(2.))
-                .child(hint(title))
+                .child(
+                    div()
+                        .text_size(px(FONT_SIZE))
+                        .text_color(rgb(TEXT))
+                        .child(title),
+                )
                 .child(
                     div()
                         .text_size(px(SMALL_SIZE))
@@ -1426,19 +1461,25 @@ fn anisette_mark(url: &str, result: Option<bool>) -> AnyElement {
     match result {
         Some(true) => emoji(copy::ANISETTE_OK, SMALL_SIZE).into_any_element(),
         Some(false) => emoji(copy::ANISETTE_FAIL, SMALL_SIZE).into_any_element(),
-        None => preset_spinner(url).into_any_element(),
+        None => preset_spinner(url, SMALL_SIZE, 800).into_any_element(),
     }
 }
 
-fn preset_spinner(url: &str) -> impl IntoElement {
+// gpui-kit's loader SVG uses a 24-unit viewBox with a 20-unit visible circle,
+// so 16.8 px renders the same visible diameter as iced's 14 px canvas spinner.
+// iced advances the dropdown spinner 0.12 rad per 50 ms tick (~2618 ms per turn).
+const DEVICE_SEARCH_LOADER_SIZE: f32 = 16.8;
+const DEVICE_SEARCH_LOADER_PERIOD_MS: u64 = 2618;
+
+fn preset_spinner(url: &str, size: f32, period_ms: u64) -> impl IntoElement {
     svg()
         .path("icons/loader-circle.svg")
-        .w(px(SMALL_SIZE))
-        .h(px(SMALL_SIZE))
+        .w(px(size))
+        .h(px(size))
         .flex_none()
         .text_color(rgb(MUTED))
         .with_timed_transformation(TimedTransformation::rotation(
-            Duration::from_millis(800),
+            Duration::from_millis(period_ms),
             Transformation::default(),
         ))
         .id(SharedString::from(format!("anisette-spin-{url}")))
@@ -1609,7 +1650,7 @@ fn error_text(message: String) -> Div {
         .child(message)
 }
 
-fn device_row(label: String, icon: &'static str) -> Stateful<Div> {
+fn device_row(label: String, icon: &'static str, label_color: u32) -> Stateful<Div> {
     div()
         .id("device-dropdown-trigger")
         .flex_none()
@@ -1630,6 +1671,7 @@ fn device_row(label: String, icon: &'static str) -> Stateful<Div> {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_color(rgb(label_color))
                 .child(label),
         )
         .child(chevron())

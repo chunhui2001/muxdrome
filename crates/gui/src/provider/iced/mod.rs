@@ -769,11 +769,17 @@ impl CompactApp {
         } else {
             device_icon(self.app.device_row_icon(), FONT_SIZE)
         };
+        let device_label = self.app.device_row_label();
+        let device_label_color = if busy || device_label == copy::NO_DEVICE_SELECTED {
+            OFF_GRAY
+        } else {
+            TEXT
+        };
         let device = container(
             row![
                 device_icon_element,
-                label(self.app.device_row_label(), FONT_SIZE)
-                    .color(rgb(if busy { OFF_GRAY } else { TEXT }))
+                label(device_label, FONT_SIZE)
+                    .color(rgb(device_label_color))
                     .width(Fill)
                     .wrapping(text::Wrapping::None),
                 icon_with_color(
@@ -842,6 +848,18 @@ impl CompactApp {
                     .padding([6.0, DEVICE_OPTION_PAD_X])
                     .width(Fill)
                     .height(DEVICE_OPTION_HEIGHT);
+                    let option = if selected {
+                        option.style(|_| container::Style {
+                            background: Some(rgb(DROP_HOVER_BG).into()),
+                            border: Border {
+                                radius: (CONTROL_RADIUS - 2.0).into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })
+                    } else {
+                        option
+                    };
                     options =
                         options.push(mouse_area(option).on_press(Message::SelectDevice(udid)));
                 }
@@ -862,7 +880,7 @@ impl CompactApp {
                         .snapshot
                         .as_ref()
                         .is_some_and(|snapshot| !snapshot.usbmuxd_reachable);
-                let searching = self.app.devices_loading || !self.app.device_list_loaded;
+                let searching = !self.app.device_list_loaded;
                 let title = if unavailable {
                     copy::DEVICE_SEARCH_UNAVAILABLE
                 } else if searching {
@@ -883,6 +901,9 @@ impl CompactApp {
                 } else {
                     spinner(self.spin, MUTED, SPINNER_SIZE)
                 };
+                let indicator: Element<'_, Message> = container(indicator)
+                    .padding([0.0, SPINNER_PAD_X])
+                    .into();
                 container(
                     row![
                         indicator,
@@ -898,7 +919,7 @@ impl CompactApp {
                 .padding([SELECT_PAD_X, SELECT_PAD_X])
                 .width(Fill)
                 .height(68.0)
-                .style(|_| card_style(LINE))
+                .style(|_| search_status_style())
                 .into()
             }
         } else {
@@ -1920,6 +1941,18 @@ fn card_style(border: u32) -> container::Style {
         background: Some(rgb(CARD).into()),
         border: Border {
             color: rgb(border),
+            width: CARD_BORDER_WIDTH,
+            radius: CONTROL_RADIUS.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn search_status_style() -> container::Style {
+    container::Style {
+        background: Some(rgb(SEARCH_EMPTY_BG).into()),
+        border: Border {
+            color: rgb(LINE),
             width: CARD_BORDER_WIDTH,
             radius: CONTROL_RADIUS.into(),
         },

@@ -281,7 +281,6 @@ impl GuiApp {
         }
         self.last_device_search = Some(now);
         self.devices_loading = true;
-        self.device_search_error = None;
         true
     }
 
@@ -303,6 +302,9 @@ impl GuiApp {
                 } else if devices.len() == 1 {
                     self.selected_device = Some(devices[0].udid.clone());
                     self.selected_device_details = Some(devices[0].clone());
+                } else {
+                    self.selected_device = None;
+                    self.selected_device_details = None;
                 }
                 self.devices = devices;
             }
@@ -1363,6 +1365,36 @@ mod tests {
         app.finish_device_refresh(Ok(vec![listed_device("abc", "network")]));
         assert_eq!(app.device_row_label(), "Test iPad · network");
         assert!(app.is_selected_device("ABC"));
+    }
+
+    #[test]
+    fn disconnected_selected_device_is_cleared_after_successful_refresh() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        app.finish_device_refresh(Ok(vec![listed_device("ABC", "USB")]));
+        assert!(app.select_device("ABC"));
+
+        app.finish_device_refresh(Ok(vec![]));
+
+        assert_eq!(app.selected_device, None);
+        assert_eq!(app.device_row_label(), copy::NO_DEVICE_SELECTED);
+    }
+
+    #[test]
+    fn device_search_error_survives_until_a_refresh_succeeds() {
+        let mut app = GuiApp::new();
+        assert!(app.toggle_device_dropdown());
+        app.finish_device_refresh(Err("usbmuxd unreachable".into()));
+        assert!(app.device_search_error.is_some());
+
+        assert!(app.begin_device_refresh());
+        assert!(
+            app.device_search_error.is_some(),
+            "starting a refresh must not clear the visible error"
+        );
+
+        app.finish_device_refresh(Ok(vec![]));
+        assert!(app.device_search_error.is_none());
     }
 
     #[test]
