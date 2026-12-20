@@ -239,7 +239,7 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 仅 ON 主屏可拖入或选择 `.ipa`。OFF 与登录页不出现 Sign / Install。
 
 1. 拖入 `.ipa`，或点击文件区打开系统文件选择框。非 `.ipa` 留在原空态，并提示 `Only IPA files are accepted`。
-2. 文件区改为预览：文件名、路径、大小，以及状态。
+2. 文件区改为预览：文件名、路径、大小，以及状态。路径过长时从头部省略，优先保留末尾文件名。
 3. 预览状态：
    - **Unsigned**：没有可用的 `_CodeSignature` / `embedded.mobileprovision`。主按钮 **Sign**。
    - **Needs Sign**：包已有签名，但当前设备不在描述文件里，或无法确认可装到当前设备。主按钮 **Sign**。

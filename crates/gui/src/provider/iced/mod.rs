@@ -24,7 +24,7 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::ipa::{format_file_size, inspect_ipa_on_worker};
+use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
 use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{
     devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
@@ -40,6 +40,12 @@ struct FontSet {
 }
 
 static FONTS: OnceLock<FontSet> = OnceLock::new();
+
+const DEVICE_DROPDOWN_PADDING: f32 = 4.0;
+const DEVICE_OPTION_GAP: f32 = 2.0;
+const DEVICE_OPTION_HEIGHT: f32 = 46.0;
+const DEVICE_OPTION_MARK_WIDTH: f32 = 14.0;
+const MAX_VISIBLE_DEVICE_OPTIONS: usize = 10;
 
 fn font_set() -> &'static FontSet {
     FONTS
@@ -124,7 +130,6 @@ struct CompactApp {
     doctor_copied: bool,
     doctor_copy_feedback_until: Option<Instant>,
     file_hovered: bool,
-    drop_area_hovered: bool,
 }
 
 impl Default for CompactApp {
@@ -144,7 +149,6 @@ impl Default for CompactApp {
             doctor_copied: false,
             doctor_copy_feedback_until: None,
             file_hovered: false,
-            drop_area_hovered: false,
         }
     }
 }
@@ -164,8 +168,6 @@ enum Message {
     SignErrorTextAction(text_editor::Action),
     FileHoverStarted,
     FileHoverEnded,
-    DropAreaEntered,
-    DropAreaExited,
     IpaDropped(PathBuf),
     IpaInspected(PathBuf, Result<muxdrome_core::IpaInspection, String>),
     CopyDoctor(String),
@@ -218,8 +220,6 @@ impl std::fmt::Debug for Message {
             Self::SignErrorTextAction(_) => f.write_str("SignErrorTextAction"),
             Self::FileHoverStarted => f.write_str("FileHoverStarted"),
             Self::FileHoverEnded => f.write_str("FileHoverEnded"),
-            Self::DropAreaEntered => f.write_str("DropAreaEntered"),
-            Self::DropAreaExited => f.write_str("DropAreaExited"),
             Self::IpaDropped(_) => f.write_str("IpaDropped"),
             Self::IpaInspected(_, _) => f.write_str("IpaInspected"),
             Self::CopyDoctor(_) => f.write_str("CopyDoctor"),
@@ -492,20 +492,10 @@ impl CompactApp {
             }
             Message::FileHoverEnded => {
                 self.file_hovered = false;
-                self.drop_area_hovered = false;
-                Task::none()
-            }
-            Message::DropAreaEntered => {
-                self.drop_area_hovered = true;
-                Task::none()
-            }
-            Message::DropAreaExited => {
-                self.drop_area_hovered = false;
                 Task::none()
             }
             Message::IpaDropped(path) => {
                 self.file_hovered = false;
-                self.drop_area_hovered = false;
                 if !self.app.busy
                     && self.app.account_on()
                     && self.app.screen == Screen::Home
@@ -687,7 +677,7 @@ impl CompactApp {
         container(column![self.titlebar(), body])
             .width(Fill)
             .height(Fill)
-            .style(|_| container::Style {
+            .style(move |_| container::Style {
                 background: Some(rgb(BODY).into()),
                 text_color: Some(rgb(TEXT)),
                 ..Default::default()
@@ -711,7 +701,7 @@ impl CompactApp {
         .width(Fill)
         .height(BAR_HEIGHT)
         .align_y(Alignment::Center)
-        .style(|_| container::Style {
+        .style(move |_| container::Style {
             background: Some(rgb(CHROME).into()),
             text_color: Some(rgb(WHITE)),
             ..Default::default()
@@ -721,15 +711,16 @@ impl CompactApp {
 
     fn home(&self) -> Element<'_, Message> {
         let on = self.app.account_on();
+        let busy = self.app.busy;
         let toggle_row = if on {
             row![
-                spaced_label(copy::ON, TEXT),
+                spaced_label(copy::ON, if busy { OFF_GRAY } else { TEXT }),
                 Space::new().width(Fill),
-                knob(true)
+                knob(true, busy)
             ]
         } else {
             row![
-                knob(false),
+                knob(false, busy),
                 Space::new().width(Fill),
                 spaced_label(copy::OFF, OFF_GRAY)
             ]
@@ -739,40 +730,54 @@ impl CompactApp {
         } else {
             (TOGGLE_PAD_NEAR, TOGGLE_PAD_FAR)
         };
-        let toggle = mouse_area(
-            container(toggle_row.align_y(Alignment::Center))
-                .padding(Padding {
-                    top: 0.0,
-                    right: right + TOGGLE_BORDER,
-                    bottom: 0.0,
-                    left: left + TOGGLE_BORDER,
-                })
-                .width(Fill)
-                .height(TOGGLE_HEIGHT)
-                .align_y(Alignment::Center)
-                .style(|_| container::Style {
-                    background: Some(rgb(PILL_BG).into()),
-                    border: Border {
-                        color: rgb(PILL_BORDER),
-                        width: TOGGLE_BORDER,
-                        radius: (TOGGLE_HEIGHT / 2.0).into(),
-                    },
-                    ..Default::default()
-                }),
-        )
-        .on_press(if on {
-            Message::ClickOn
+        let toggle = container(toggle_row.align_y(Alignment::Center))
+            .padding(Padding {
+                top: 0.0,
+                right: right + TOGGLE_BORDER,
+                bottom: 0.0,
+                left: left + TOGGLE_BORDER,
+            })
+            .width(Fill)
+            .height(TOGGLE_HEIGHT)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(rgb(if busy { BODY } else { PILL_BG }).into()),
+                border: Border {
+                    color: rgb(if busy { LINE } else { PILL_BORDER }),
+                    width: TOGGLE_BORDER,
+                    radius: (TOGGLE_HEIGHT / 2.0).into(),
+                },
+                ..Default::default()
+            });
+        let toggle: Element<'_, Message> = if busy {
+            toggle.into()
         } else {
-            Message::OpenWizard
-        });
+            mouse_area(toggle)
+                .on_press(if on {
+                    Message::ClickOn
+                } else {
+                    Message::OpenWizard
+                })
+                .into()
+        };
 
+        let device_icon_element = if busy && self.app.device_row_icon() == "iPad" {
+            icon_with_color(icons::IPAD, FONT_SIZE, OFF_GRAY)
+        } else {
+            device_icon(self.app.device_row_icon(), FONT_SIZE)
+        };
         let device = container(
             row![
-                device_icon(self.app.device_row_icon(), FONT_SIZE),
+                device_icon_element,
                 label(self.app.device_row_label(), FONT_SIZE)
+                    .color(rgb(if busy { OFF_GRAY } else { TEXT }))
                     .width(Fill)
                     .wrapping(text::Wrapping::None),
-                chevron(),
+                icon_with_color(
+                    icons::CHEVRON_DOWN,
+                    CHEVRON_SIZE,
+                    if busy { OFF_GRAY } else { MUTED },
+                ),
             ]
             .spacing(SELECT_GAP)
             .align_y(Alignment::Center),
@@ -781,18 +786,34 @@ impl CompactApp {
         .width(Fill)
         .height(CONTROL_HEIGHT)
         .align_y(Alignment::Center)
-        .style(|_| card_style(LINE));
-        let device: Element<'_, Message> = mouse_area(device)
-            .on_press(Message::ToggleDeviceDropdown)
-            .into();
+        .style(move |_| container::Style {
+            background: Some(rgb(if busy { FOOTER_BG } else { CARD }).into()),
+            text_color: Some(rgb(if busy { OFF_GRAY } else { TEXT })),
+            border: Border {
+                color: rgb(if busy { FOOTER_LINE } else { LINE }),
+                width: CARD_BORDER_WIDTH,
+                radius: CONTROL_RADIUS.into(),
+            },
+            ..Default::default()
+        });
+        let device: Element<'_, Message> = if busy {
+            device.into()
+        } else {
+            mouse_area(device)
+                .on_press(Message::ToggleDeviceDropdown)
+                .into()
+        };
         let device_search: Element<'_, Message> = if self.app.device_dropdown_open {
             if !self.app.devices.is_empty() {
-                let mut options = column![].spacing(2.0);
-                for device in self.app.devices.iter().take(10) {
+                let mut options = column![].spacing(DEVICE_OPTION_GAP);
+                for device in &self.app.devices {
                     let udid = device.udid.clone();
+                    let display_udid = truncate_device_option_text(&device.udid);
                     let selected = self.app.is_selected_device(&device.udid);
-                    let description =
-                        format!("{}：{} · {}", device.name, device.model, device.connection);
+                    let description = truncate_device_option_text(&format!(
+                        "{}：{} · {}",
+                        device.name, device.model, device.connection
+                    ));
                     let mark = if selected { "✓" } else { "" };
                     let option = container(
                         row![
@@ -801,31 +822,36 @@ impl CompactApp {
                                 label(description, SMALL_SIZE)
                                     .width(Fill)
                                     .wrapping(text::Wrapping::None),
-                                label(device.udid.clone(), SMALL_SIZE)
+                                label(display_udid, SMALL_SIZE)
                                     .color(rgb(MUTED))
                                     .width(Fill)
                                     .wrapping(text::Wrapping::None),
                             ]
                             .spacing(2.0)
                             .width(Fill),
-                            label(mark, FONT_SIZE),
+                            container(hint(mark))
+                                .width(DEVICE_OPTION_MARK_WIDTH)
+                                .align_x(Alignment::End),
                         ]
                         .spacing(DEVICE_OPTION_ICON_GAP)
                         .align_y(Alignment::Center),
                     )
                     .padding([6.0, DEVICE_OPTION_PAD_X])
                     .width(Fill)
-                    .height(46.0)
-                    .style(|_| card_style(LINE));
+                    .height(DEVICE_OPTION_HEIGHT);
                     options =
                         options.push(mouse_area(option).on_press(Message::SelectDevice(udid)));
                 }
-                let height = (self.app.devices.len().min(10) as f32 * 46.0).max(46.0);
-                container(scrollable(options).height(height))
-                    .padding(4.0)
-                    .width(Fill)
-                    .style(|_| card_style(LINE))
-                    .into()
+                let visible_options = self.app.devices.len().min(MAX_VISIBLE_DEVICE_OPTIONS);
+                let height = visible_options as f32 * DEVICE_OPTION_HEIGHT
+                    + visible_options.saturating_sub(1) as f32 * DEVICE_OPTION_GAP;
+                container(scrollable(options).height(height).direction(
+                    scrollable::Direction::Vertical(scrollable::Scrollbar::hidden()),
+                ))
+                .padding(DEVICE_DROPDOWN_PADDING)
+                .width(Fill)
+                .style(|_| card_style(LINE))
+                .into()
             } else {
                 let unavailable = self.app.device_search_error.is_some()
                     || self
@@ -894,8 +920,10 @@ impl CompactApp {
                         col.push(label(line, FONT_SIZE).color(rgb(MUTED)))
                     })
             };
-            let drop_highlighted =
-                self.file_hovered && self.drop_area_hovered && !self.app.device_dropdown_open;
+            let drop_highlighted = on
+                && !self.app.busy
+                && self.file_hovered
+                && !self.app.device_dropdown_open;
             let drop: Element<'_, Message> = stack![
                 canvas(DashedBox {
                     highlighted: drop_highlighted,
@@ -910,11 +938,7 @@ impl CompactApp {
             .height(Fill)
             .into();
             if on && !self.app.device_dropdown_open {
-                mouse_area(drop)
-                    .on_press(Message::ChooseIpa)
-                    .on_enter(Message::DropAreaEntered)
-                    .on_exit(Message::DropAreaExited)
-                    .into()
+                mouse_area(drop).on_press(Message::ChooseIpa).into()
             } else if on || self.app.device_dropdown_open {
                 drop
             } else {
@@ -1027,7 +1051,16 @@ impl CompactApp {
             .app
             .selected_ipa
             .as_ref()
-            .map(|path| path.display().to_string())
+            .map(|path| {
+                truncate_path_head(
+                    path,
+                    WINDOW_WIDTH
+                        - CONTENT_PAD_X * 2.0
+                        - IPA_CARD_PADDING * 2.0
+                        - CARD_BORDER_WIDTH * 2.0,
+                    SMALL_SIZE,
+                )
+            })
             .unwrap_or_default();
         let size = self
             .app
@@ -1053,22 +1086,22 @@ impl CompactApp {
         } else {
             metadata
         };
-        let inspection_error: Element<'_, Message> = self
-            .app
-            .ipa_error
-            .as_deref()
-            .map(|error| {
+        let inspection_error: Option<Element<'_, Message>> =
+            self.app.ipa_error.as_deref().map(|error| {
                 label(error, SMALL_SIZE)
                     .color(rgb(DANGER))
                     .width(Fill)
                     .into()
-            })
-            .unwrap_or_else(|| Space::new().height(0).into());
-        let clear_icon = container(icon_with_color(icons::X, SMALL_SIZE, MUTED))
-            .width(22.0)
-            .height(22.0)
-            .center_x(22.0)
-            .center_y(22.0);
+            });
+        let clear_icon = container(icon_with_color(
+            icons::X,
+            SMALL_SIZE,
+            if self.app.busy { OFF_GRAY } else { MUTED },
+        ))
+        .width(20.0)
+        .height(20.0)
+        .center_x(20.0)
+        .center_y(20.0);
         let clear_button: Element<'_, Message> = if self.app.selected_ipa.is_some()
             && !self.app.device_dropdown_open
             && !self.app.busy
@@ -1082,7 +1115,7 @@ impl CompactApp {
         let choose_another: Element<'_, Message> = if self.app.device_dropdown_open || self.app.busy
         {
             label("Choose another IPA", SMALL_SIZE)
-                .color(rgb(MUTED))
+                .color(rgb(if self.app.busy { OFF_GRAY } else { MUTED }))
                 .into()
         } else {
             mouse_area(label("Choose another IPA", SMALL_SIZE).color(rgb(LINK)))
@@ -1090,29 +1123,36 @@ impl CompactApp {
                 .into()
         };
 
-        container(
-            column![
-                row![
-                    label(file_name, FONT_SIZE)
-                        .font(weight(Weight::Semibold))
-                        .width(Fill)
-                        .wrapping(text::Wrapping::None),
-                    clear_button,
-                ]
-                .align_y(Alignment::Center),
-                label(path, SMALL_SIZE).color(rgb(MUTED)),
-                inspection_error,
-                metadata.width(Fill).align_y(Alignment::Center),
-                choose_another,
+        let mut card_content = column![
+            row![
+                label(file_name, FONT_SIZE)
+                    .font(weight(Weight::Semibold))
+                    .width(Fill)
+                    .wrapping(text::Wrapping::None),
+                clear_button,
             ]
-            .spacing(2.0)
-            .width(Fill),
-        )
-        .padding(10.0)
-        .width(Fill)
-        .align_y(Alignment::Start)
-        .style(|_| card_style(LINE))
-        .into()
+            .align_y(Alignment::Center),
+            Space::new().height(2.0),
+            label(path, SMALL_SIZE)
+                .color(rgb(MUTED))
+                .width(Fill)
+                .wrapping(text::Wrapping::None),
+            Space::new().height(8.0),
+            metadata.width(Fill).align_y(Alignment::Center),
+        ];
+        if let Some(error) = inspection_error {
+            card_content = card_content.push(Space::new().height(6.0)).push(error);
+        }
+        card_content = card_content
+            .push(Space::new().height(8.0))
+            .push(choose_another);
+
+        container(card_content.width(Fill))
+            .padding(IPA_CARD_PADDING)
+            .width(Fill)
+            .align_y(Alignment::Start)
+            .style(|_| card_style(LINE))
+            .into()
     }
 
     fn doctor(&self) -> Element<'_, Message> {
@@ -1719,10 +1759,6 @@ fn anisette_continue(checking: bool, spin: f32) -> Element<'static, Message> {
     .into()
 }
 
-fn chevron() -> Element<'static, Message> {
-    icon(icons::CHEVRON_DOWN, CHEVRON_SIZE)
-}
-
 fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {
     icon_with_color(bytes, size, MUTED)
 }
@@ -1830,12 +1866,12 @@ impl canvas::Program<Message> for Spinner {
     }
 }
 
-fn knob<'a>(on: bool) -> Element<'a, Message> {
+fn knob<'a>(on: bool, disabled: bool) -> Element<'a, Message> {
     container(Space::new().width(KNOB).height(KNOB))
         .width(KNOB)
         .height(KNOB)
         .style(move |_| container::Style {
-            background: Some(rgb(if on { CHROME } else { OFF_GRAY }).into()),
+            background: Some(rgb(if on && !disabled { CHROME } else { OFF_GRAY }).into()),
             border: Border {
                 radius: (KNOB / 2.0).into(),
                 ..Default::default()
@@ -1850,10 +1886,70 @@ fn card_style(border: u32) -> container::Style {
         background: Some(rgb(CARD).into()),
         border: Border {
             color: rgb(border),
-            width: 1.0,
+            width: CARD_BORDER_WIDTH,
             radius: CONTROL_RADIUS.into(),
         },
         ..Default::default()
+    }
+}
+
+fn truncate_device_option_text(value: &str) -> String {
+    let text_width = WINDOW_WIDTH
+        - CONTENT_PAD_X * 2.0
+        - 2.0
+        - DEVICE_DROPDOWN_PADDING * 2.0
+        - DEVICE_OPTION_PAD_X * 2.0
+        - DEVICE_LIST_ICON_SIZE
+        - DEVICE_OPTION_ICON_GAP * 2.0
+        - DEVICE_OPTION_MARK_WIDTH;
+    let estimated_char_width = |character: char| {
+        if !character.is_ascii() {
+            SMALL_SIZE
+        } else if character.is_ascii_whitespace() {
+            SMALL_SIZE * 0.3
+        } else if character.is_ascii_punctuation() {
+            SMALL_SIZE * 0.4
+        } else if character.is_ascii_uppercase() {
+            SMALL_SIZE * 0.65
+        } else if character.is_ascii_digit() {
+            SMALL_SIZE * 0.55
+        } else {
+            SMALL_SIZE * 0.5
+        }
+    };
+    if value.chars().map(estimated_char_width).sum::<f32>() <= text_width {
+        return value.to_string();
+    }
+
+    let ellipsis_width = SMALL_SIZE;
+    let mut width = 0.0;
+    let mut truncated = String::new();
+    for character in value.chars() {
+        let character_width = estimated_char_width(character);
+        if width + character_width + ellipsis_width > text_width {
+            truncated.push('…');
+            return truncated;
+        }
+        truncated.push(character);
+        width += character_width;
+    }
+    truncated
+}
+
+#[cfg(test)]
+mod device_option_text_tests {
+    use super::truncate_device_option_text;
+
+    #[test]
+    fn truncates_long_device_options_with_an_ellipsis() {
+        let value = "iPad：iPad (A16) · network ".repeat(4);
+        assert!(truncate_device_option_text(&value).ends_with('…'));
+    }
+
+    #[test]
+    fn leaves_short_device_options_unchanged() {
+        let value = "iPad · network";
+        assert_eq!(truncate_device_option_text(value), value);
     }
 }
 

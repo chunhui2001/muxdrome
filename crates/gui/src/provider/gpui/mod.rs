@@ -20,7 +20,7 @@ use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
-use crate::common::ipa::{format_file_size, inspect_ipa_on_worker};
+use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
 use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{devices_on_worker, doctor_report, snapshot_on_worker, status_rows};
 use crate::common::style::*;
@@ -535,14 +535,17 @@ impl CompactPage {
     }
 
     fn device_selector_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        device_row(self.app.device_row_label(), self.app.device_row_icon()).on_click(cx.listener(
-            |this, _, _, cx| {
+        let row = device_row(self.app.device_row_label(), self.app.device_row_icon());
+        if self.app.busy {
+            row.opacity(DISABLED_OPACITY)
+        } else {
+            row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                 if !this.app.busy && this.app.toggle_device_dropdown() {
                     this.refresh_devices(cx);
                 }
                 cx.notify();
-            },
-        ))
+            }))
+        }
     }
 
     fn ipa_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -634,7 +637,16 @@ impl CompactPage {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "IPA file".into());
         let path_text = path
-            .map(|path| path.display().to_string())
+            .map(|path| {
+                truncate_path_head(
+                    path,
+                    WINDOW_WIDTH
+                        - CONTENT_PAD_X * 2.0
+                        - IPA_CARD_PADDING * 2.0
+                        - CARD_BORDER_WIDTH * 2.0,
+                    SMALL_SIZE,
+                )
+            })
             .unwrap_or_default();
         let size = self
             .app
@@ -668,7 +680,9 @@ impl CompactPage {
                         .h(px(SMALL_SIZE))
                         .text_color(rgb(MUTED)),
                 );
-            let clear_button = if self.app.device_dropdown_open || self.app.busy {
+            let clear_button = if self.app.busy {
+                clear_button.opacity(DISABLED_OPACITY)
+            } else if self.app.device_dropdown_open {
                 clear_button
             } else {
                 clear_button
@@ -713,7 +727,7 @@ impl CompactPage {
             .border_1()
             .border_color(rgb(LINE))
             .bg(rgb(CARD))
-            .p(px(10.))
+            .p(px(IPA_CARD_PADDING))
             .flex()
             .flex_col()
             .child(header)
@@ -721,7 +735,6 @@ impl CompactPage {
                 div()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_ellipsis()
                     .text_size(px(SMALL_SIZE))
                     .text_color(rgb(MUTED))
                     .mt(px(2.))
@@ -745,7 +758,9 @@ impl CompactPage {
             .text_size(px(SMALL_SIZE))
             .text_color(rgb(if self.app.busy { MUTED } else { LINK }))
             .child("Choose another IPA");
-        let choose_another = if self.app.device_dropdown_open || self.app.busy {
+        let choose_another = if self.app.busy {
+            choose_another.opacity(DISABLED_OPACITY)
+        } else if self.app.device_dropdown_open {
             choose_another
         } else {
             choose_another
@@ -958,14 +973,15 @@ impl CompactPage {
     }
 
     fn toggle(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.app.busy;
         let knob = div()
             .flex_none()
             .size(px(KNOB))
             .rounded_full()
-            .bg(rgb(if on { CHROME } else { OFF_GRAY }));
+            .bg(rgb(if on && !busy { CHROME } else { OFF_GRAY }));
         let label = spaced_label(
             if on { copy::ON } else { copy::OFF },
-            if on { TEXT } else { OFF_GRAY },
+            if on && !busy { TEXT } else { OFF_GRAY },
         );
         let toggle = div()
             .id("account-toggle")
@@ -973,25 +989,13 @@ impl CompactPage {
             .h(px(TOGGLE_HEIGHT))
             .rounded(px(TOGGLE_HEIGHT / 2.))
             .border(px(TOGGLE_BORDER))
-            .border_color(rgb(PILL_BORDER))
-            .bg(rgb(PILL_BG))
+            .border_color(rgb(if busy { LINE } else { PILL_BORDER }))
+            .bg(rgb(if busy { BODY } else { PILL_BG }))
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    if on {
-                        this.app.click_on();
-                    } else {
-                        this.app.open_connect_wizard();
-                    }
-                    this.sync_window_size(window, cx);
-                    cx.notify();
-                }),
-            );
-        if on {
+            .justify_between();
+        let toggle = if on {
             toggle
                 .pl(px(TOGGLE_PAD_FAR))
                 .pr(px(TOGGLE_PAD_NEAR))
@@ -1003,6 +1007,22 @@ impl CompactPage {
                 .pr(px(TOGGLE_PAD_FAR))
                 .child(knob)
                 .child(label)
+        };
+        if busy {
+            toggle.opacity(DISABLED_OPACITY)
+        } else {
+            toggle.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if on {
+                        this.app.click_on();
+                    } else {
+                        this.app.open_connect_wizard();
+                    }
+                    this.sync_window_size(window, cx);
+                    cx.notify();
+                }),
+            )
         }
     }
 
@@ -1623,7 +1643,6 @@ fn device_row(label: String, icon: &'static str) -> Stateful<Div> {
                 .child(label),
         )
         .child(chevron())
-        .cursor_pointer()
 }
 
 fn card(id: impl Into<ElementId>) -> Stateful<Div> {

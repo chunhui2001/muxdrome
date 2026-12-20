@@ -56,6 +56,8 @@ pub const DROP_BORDER_WIDTH: f32 = 1.5;
 pub const DROP_RADIUS: f32 = 10.0;
 pub const DROP_PAD: f32 = 8.0;
 pub const DROP_HOVER_BG: u32 = 0xeaf2ff;
+pub const IPA_CARD_PADDING: f32 = 10.0;
+pub const CARD_BORDER_WIDTH: f32 = 1.0;
 
 pub const FOOTER_HEIGHT: f32 = 26.0;
 pub const FOOTER_PAD_X: f32 = 10.0;
