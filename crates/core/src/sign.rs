@@ -815,8 +815,8 @@ TeamIdentifier=Y2N8B86PXV
             format: Some("app bundle with Mach-O thin (arm64)".into()),
             signature_size: Some("4845".into()),
             devices: Some("00008150-000969E03C47401C".into()),
-            app_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile.app".into()),
-            ipa_path: Some("/Users/keesh/.config/muxdrome/work/arkomobile-signed.ipa".into()),
+            app_path: Some("/Users/keesh/.config/muxdrome/work/demo.app".into()),
+            ipa_path: Some("/Users/keesh/.config/muxdrome/work/demo-signed.ipa".into()),
         };
         let table = render_ansi_table(&[("field", "value")], &summary.rows());
         assert!(table.contains("apple_id"), "{table}");
@@ -833,11 +833,11 @@ TeamIdentifier=Y2N8B86PXV
         assert!(table.contains("devices"), "{table}");
         assert!(table.contains("00008150-000969E03C47401C"), "{table}");
         assert!(
-            table.contains("/Users/keesh/.config/muxdrome/work/arkomobile.app"),
+            table.contains("/Users/keesh/.config/muxdrome/work/demo.app"),
             "{table}"
         );
         assert!(
-            table.contains("/Users/keesh/.config/muxdrome/work/arkomobile-signed.ipa"),
+            table.contains("/Users/keesh/.config/muxdrome/work/demo-signed.ipa"),
             "{table}"
         );
         assert!(table.contains('┌'), "{table}");
@@ -871,8 +871,8 @@ TeamIdentifier=Y2N8B86PXV
     #[test]
     fn signed_ipa_name_replaces_unsigned_suffix() {
         assert_eq!(
-            signed_ipa_file_name(Path::new("arkomobile-unsigned.ipa")).unwrap(),
-            "arkomobile-signed.ipa"
+            signed_ipa_file_name(Path::new("demo-unsigned.ipa")).unwrap(),
+            "demo-signed.ipa"
         );
         assert_eq!(
             signed_ipa_file_name(Path::new("/tmp/app-unsigned.ipa")).unwrap(),

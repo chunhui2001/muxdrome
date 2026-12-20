@@ -58,12 +58,13 @@ CLI_PACKAGE ?= muxdrome-cli
 GUI_PACKAGE ?= muxdrome-gui
 
 GUI_BUNDLE_ID ?= com.muxdrome.gui
+GUI_APP_NAME ?= MuxDrome
 GUI_APP_ICON ?= crates/gui/assets/AppIcon.icns
 CREATE_DMG   ?= create-dmg
 GUI_DMG_TARGET ?=
 GUI_DMG_OUTPUT ?=
 GUI_DMG_STAGING = target/dmg/$(GUI_DMG_TARGET)
-GUI_APP_CONTENTS = $(GUI_DMG_STAGING)/$(GUI_BIN).app/Contents
+GUI_APP_CONTENTS = $(GUI_DMG_STAGING)/$(GUI_APP_NAME).app/Contents
 
 .PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui \
 	package-gui-dmg-apple package-gui-dmg-intel _package-gui-dmg release-tag
@@ -209,8 +210,8 @@ _package-gui-dmg:
 		'  <key>CFBundleIconFile</key><string>AppIcon</string>' \
 		'  <key>CFBundleIdentifier</key><string>$(GUI_BUNDLE_ID)</string>' \
 		'  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>' \
-		'  <key>CFBundleName</key><string>$(GUI_BIN)</string>' \
-		'  <key>CFBundleDisplayName</key><string>$(GUI_BIN)</string>' \
+		'  <key>CFBundleName</key><string>$(GUI_APP_NAME)</string>' \
+		'  <key>CFBundleDisplayName</key><string>$(GUI_APP_NAME)</string>' \
 		'  <key>CFBundlePackageType</key><string>APPL</string>' \
 		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
 		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
@@ -220,10 +221,10 @@ _package-gui-dmg:
 	mkdir -p "$(DIST)"
 	rm -f "$(GUI_DMG_OUTPUT)" "$(GUI_DMG_OUTPUT).sha256"
 	$(CREATE_DMG) --overwrite --skip-jenkins \
-		--volname "$(GUI_BIN) $(VERSION)" \
+		--volname "$(GUI_APP_NAME) $(VERSION)" \
 		--volicon "$(CURDIR)/$(GUI_APP_ICON)" \
 		--window-size 600 300 --icon-size 100 \
-		--app-drop-link 450 120 --hide-extension "$(GUI_BIN).app" \
+		--app-drop-link 450 120 --hide-extension "$(GUI_APP_NAME).app" \
 		"$(CURDIR)/$(GUI_DMG_OUTPUT)" "$(CURDIR)/$(GUI_DMG_STAGING)"
 	shasum -a 256 "$(GUI_DMG_OUTPUT)" > "$(GUI_DMG_OUTPUT).sha256"
 	@echo "packed $(GUI_DMG_OUTPUT)"

@@ -327,7 +327,7 @@ mod tests {
         );
         let device_verify = classify_install_like(
             "Application verification failed: Failed to verify code signature of \
-/var/installd/Library/Caches/com.apple.mobile.installd.staging/temp.q8MfD7/extracted/arkomobile.app \
+/var/installd/Library/Caches/com.apple.mobile.installd.staging/temp.q8MfD7/extracted/demo.app \
 : 0xe8008015 (A valid provisioning profile for this executable was not found.)",
         )
         .unwrap();

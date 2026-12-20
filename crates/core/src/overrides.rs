@@ -435,8 +435,8 @@ mod tests {
             "com.example.muxdrome.phase2"
         );
         assert_eq!(
-            validate_bundle_id("com.anonymous.arko-mobile").unwrap(),
-            "com.anonymous.arko-mobile"
+            validate_bundle_id("com.anonymous.demo").unwrap(),
+            "com.anonymous.demo"
         );
     }
 

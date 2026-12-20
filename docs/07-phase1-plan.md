@@ -196,7 +196,7 @@ iPhone 和 iPad 都算。插上 iPad、在屏幕上点「信任此电脑」后�
 1. 通过。所选账号无钥匙串密码时，`sign` 警告未连接并询问 `Connect now? [Y/n]`；拒绝则退出码 0，同意则进入连接流程后再继续签名。
 2. 通过。路径不存在，沿用「IPA not found」，退出码非 0。
 3. 通过。把普通文本文件改名为 `.ipa`，得到「invalid IPA」类文案。
-4. 通过。对自有 unsigned IPA（`arkomobile-unsigned.ipa`）签名，产物为 `$MUXDROME_HOME/work/arkomobile.app` 与 `$MUXDROME_HOME/work/arkomobile-signed.ipa`；日志有路径与 `verify with: codesign -dv …`，并以 ANSI 表格输出 `codesign` 摘要（`authority` 为实际签名证书）。Bundle ID 带 team 后缀。
+4. 通过。对自有 unsigned IPA（`demo-unsigned.ipa`）签名，产物为 `$MUXDROME_HOME/work/demo.app` 与 `$MUXDROME_HOME/work/demo-signed.ipa`；日志有路径与 `verify with: codesign -dv …`，并以 ANSI 表格输出 `codesign` 摘要（`authority` 为实际签名证书）。Bundle ID 带 team 后缀。
 5. 通过。单测覆盖默认拒绝撤销；本机核对：`quit` 清私钥后旧 Apple 证仍占名额，再 `sign` 会提示满额；选 `y` 撤销 `muxdrome` 证后可完成签名。`quit` 不撤 Apple 侧证书为预期。
 
 ### 重复签名与额度（依据 isideload）
@@ -294,7 +294,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 
 ### 验收清单
 
-- [x] 一条 `install` 完成「使用已连接的 Apple ID 账号 → 重签 → USB 安装」。（2026-12-18 真机：已信任 iPhone，自有 `arkomobile-unsigned.ipa`）
+- [x] 一条 `install` 完成「使用已连接的 Apple ID 账号 → 重签 → USB 安装」。（2026-12-18 真机：已信任 iPhone，自有 `demo-unsigned.ipa`）
 - [x] 0 台或多台 USB 设备时，签名仍可完成；安装跳过并黄字警告（退出码 0），已签名包进 `work/`。
 - [x] 安装完成后，主屏出现该 App。（2026-12-18 真机核对）
 - [x] 冷启动能进入启动页。业务登录失败可以接受，进程要能起来。（2026-12-18 真机核对）
@@ -303,7 +303,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 ### 功能测试点
 
 1. 通过。不插手机执行 `install`：先 `signing`，再黄字 `⚠` 无 USB（退出码 0）；`$MUXDROME_HOME/work/` 有已签名 `.app`。
-2. 通过。只连接一台已信任 iPhone（UDID `00008150-000969E03C47401C`），安装自有 unsigned IPA `arkomobile-unsigned.ipa`，日志出现 `install complete`。
+2. 通过。只连接一台已信任 iPhone（UDID `00008150-000969E03C47401C`），安装自有 unsigned IPA `demo-unsigned.ipa`，日志出现 `install complete`。
 3. 通过。在手机上打开 App，停在启动页，没有装完即闪退。
 4. 通过。若系统要求信任开发者，按日志里的路径信任后再冷启动一次。
 5. 通过。取消配对或点「不信任」后再安装，日志指向配对或信任，而不是一条原始 HTTP 文本。
@@ -355,7 +355,7 @@ certs name         │ iOS Development: …  ← 门户里的证书显示名（�
 | # | 条件 | 状态 | 备注 |
 |---|------|------|------|
 | 1 | 使用免费备用 Apple ID | 通过 | 备用免费 Apple ID 总场景已核对 |
-| 2 | 输入是自有流水线的 unsigned IPA | 通过 | 迭代 7 使用 `…/arko_mobile/output/arkomobile-unsigned.ipa` |
+| 2 | 输入是自有流水线的 unsigned IPA | 通过 | 迭代 7 使用 `…/demo/output/demo-unsigned.ipa` |
 | 3 | 目标是一台已信任的 iPhone | 通过 | 迭代 7：USB iPhone UDID `00008150-000969E03C47401C` |
 | 4 | `muxdrome install <ipa>` 结束后，主屏有图标 | 通过 | 总场景核对 |
 | 5 | 冷启动进入启动页 | 通过 | 总场景核对 |

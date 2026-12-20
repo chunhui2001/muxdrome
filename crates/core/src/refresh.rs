@@ -306,24 +306,24 @@ mod tests {
     #[test]
     fn bundle_id_matches_exact_or_with_team_suffix() {
         assert!(bundle_id_matches(
-            "com.anonymous.arko-mobile.Y2N8B86PXV",
-            "com.anonymous.arko-mobile.Y2N8B86PXV"
+            "com.anonymous.demo.Y2N8B86PXV",
+            "com.anonymous.demo.Y2N8B86PXV"
         ));
         assert!(bundle_id_matches(
-            "com.anonymous.arko-mobile",
-            "com.anonymous.arko-mobile.Y2N8B86PXV"
+            "com.anonymous.demo",
+            "com.anonymous.demo.Y2N8B86PXV"
         ));
         assert!(!bundle_id_matches(
             "com.other.app",
-            "com.anonymous.arko-mobile.Y2N8B86PXV"
+            "com.anonymous.demo.Y2N8B86PXV"
         ));
         assert!(!bundle_id_matches(
-            "com.anonymous.arko",
-            "com.anonymous.arko-mobile.Y2N8B86PXV"
+            "com.anonymous.other",
+            "com.anonymous.demo.Y2N8B86PXV"
         ));
         assert!(!bundle_id_matches(
-            "com.anonymous.arko-mobile",
-            "com.anonymous.arko-mobile.extra.Y2N8B86PXV"
+            "com.anonymous.demo",
+            "com.anonymous.demo.extra.Y2N8B86PXV"
         ));
     }
 
