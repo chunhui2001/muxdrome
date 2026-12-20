@@ -59,12 +59,18 @@ GUI_PACKAGE ?= muxdrome-gui
 
 GUI_BUNDLE_ID ?= com.muxdrome.gui
 GUI_APP_NAME ?= MuxDrome
+# 本地测试可用 -（ad-hoc）；公开发布需指定 Developer ID 并设置 GUI_NOTARY_PROFILE。
+GUI_CODESIGN_IDENTITY ?= -
+GUI_NOTARY_PROFILE ?=
 GUI_APP_ICON ?= crates/gui/assets/AppIcon.icns
 CREATE_DMG   ?= create-dmg
 GUI_DMG_TARGET ?=
 GUI_DMG_OUTPUT ?=
 GUI_DMG_STAGING = target/dmg/$(GUI_DMG_TARGET)
-GUI_APP_CONTENTS = $(GUI_DMG_STAGING)/$(GUI_APP_NAME).app/Contents
+GUI_APP_PATH = $(GUI_DMG_STAGING)/$(GUI_APP_NAME).app
+GUI_APP_CONTENTS = $(GUI_APP_PATH)/Contents
+GUI_NOTARY_DIR = target/notary/$(GUI_DMG_TARGET)
+GUI_NOTARY_ZIP = $(GUI_NOTARY_DIR)/$(GUI_APP_NAME).zip
 
 RELEASE_ASSETS := $(CLI_ARCHIVE) $(CLI_ARCHIVE).sha256 \
 	$(GUI_ARCHIVE) $(GUI_ARCHIVE).sha256 \
@@ -201,7 +207,7 @@ _package-gui-dmg:
 		exit 1; \
 	}
 	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) --target $(GUI_DMG_TARGET)
-	rm -rf "$(GUI_DMG_STAGING)"
+	rm -rf "$(GUI_DMG_STAGING)" "$(GUI_NOTARY_DIR)"
 	mkdir -p "$(GUI_APP_CONTENTS)/MacOS" "$(GUI_APP_CONTENTS)/Resources"
 	cp "target/$(GUI_DMG_TARGET)/release/$(GUI_BIN)" "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"
 	cp "$(GUI_APP_ICON)" "$(GUI_APP_CONTENTS)/Resources/AppIcon.icns"
@@ -223,6 +229,16 @@ _package-gui-dmg:
 		'  <key>NSHighResolutionCapable</key><true/>' \
 		'</dict>' \
 		'</plist>' > "$(GUI_APP_CONTENTS)/Info.plist"
+	codesign --force --deep --options runtime --sign "$(GUI_CODESIGN_IDENTITY)" "$(GUI_APP_PATH)"
+	codesign --verify --verbose=4 "$(GUI_APP_PATH)"
+	@if [ -n "$(GUI_NOTARY_PROFILE)" ]; then \
+		set -e; \
+		mkdir -p "$(GUI_NOTARY_DIR)"; \
+		ditto -c -k --keepParent "$(GUI_APP_PATH)" "$(GUI_NOTARY_ZIP)"; \
+		xcrun notarytool submit "$(GUI_NOTARY_ZIP)" --keychain-profile "$(GUI_NOTARY_PROFILE)" --wait; \
+		xcrun notarytool staple "$(GUI_APP_PATH)"; \
+		stapler -v "$(GUI_APP_PATH)"; \
+	fi
 	mkdir -p "$(DIST)"
 	rm -f "$(GUI_DMG_OUTPUT)" "$(GUI_DMG_OUTPUT).sha256"
 	$(CREATE_DMG) --overwrite --skip-jenkins \
