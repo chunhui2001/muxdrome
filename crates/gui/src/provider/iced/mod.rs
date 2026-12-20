@@ -1225,6 +1225,13 @@ impl CompactApp {
                         color: Some(rgb(MUTED)),
                         font: None,
                     })
+                    .style(|_, _| text_editor::Style {
+                        background: iced::Background::Color(Color::TRANSPARENT),
+                        border: Border::default(),
+                        placeholder: rgb(MUTED),
+                        value: rgb(TEXT),
+                        selection: rgb(DROP_HOVER_BG),
+                    })
                     .on_action(Message::DoctorTextAction),
             );
         } else {
