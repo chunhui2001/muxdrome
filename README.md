@@ -31,7 +31,7 @@ Installing a local unsigned IPA usually requires re-signing it with an Apple dev
 
 - macOS is the supported development and GUI platform.
 - Rust **1.100.1**, pinned by `rust-toolchain.toml`.
-- Full Xcode and the Metal Toolchain for the default `gpui-kit` GUI. The `iced` GUI only requires the macOS Command Line Tools.
+- Full Xcode and the Metal Toolchain for the optional `gpui-kit` GUI. The default `iced` GUI only requires the macOS Command Line Tools.
 - A trusted iPhone or iPad and a working `usbmuxd` connection for device installation.
 - An explicitly configured Anisette URL for Apple ID connection workflows. muxdrome does not bundle a public Anisette service.
 - `create-dmg` is only needed when building the optional DMG packages.
@@ -84,11 +84,11 @@ Run `make run-cli ARGS="--help"` for command-specific options. Signed packages a
 ## GUI
 
 ```bash
-# Default gpui-kit shell
+# Default iced shell
 make run-gui
 
-# Alternative iced shell
-make run-gui GUI_PROVIDER=iced
+# Alternative gpui-kit shell
+make run-gui GUI_PROVIDER=gpui
 ```
 
 Build a release archive or an architecture-specific DMG with:
@@ -115,15 +115,15 @@ The DMG targets require `create-dmg` and the corresponding Rust target. GUI acce
     </tr>
   </thead>
   <tbody>
-    <tr><td>Phase 0 — Repository and docs</td><td>Completed</td><td>2026-12-13</td><td>Unreleased</td></tr>
-    <tr><td>Phase 1 — MVP CLI</td><td>Completed</td><td>2026-12-19</td><td>Unreleased</td></tr>
-    <tr><td>Phase 2 — Practical enhancements</td><td>Completed</td><td>2026-12-19</td><td>Unreleased</td></tr>
-    <tr><td>Phase 3 — Experience</td><td>In progress</td><td>Milestones through 2026-12-20</td><td>0.1.0 current; no release</td></tr>
+    <tr><td>Phase 0 — Repository and docs</td><td>Completed</td><td>2026-12-13</td><td>v0.1.0</td></tr>
+    <tr><td>Phase 1 — MVP CLI</td><td>Completed</td><td>2026-12-19</td><td>v0.1.0</td></tr>
+    <tr><td>Phase 2 — Practical enhancements</td><td>Completed</td><td>2026-12-19</td><td>v0.1.0</td></tr>
+    <tr><td>Phase 3 — Experience</td><td>In progress</td><td>Milestones through 2026-12-20</td><td>v0.1.0 released; work continues</td></tr>
     <tr><td>Phase 4 — Advanced</td><td>Planned</td><td>—</td><td>Future</td></tr>
   </tbody>
 </table>
 
-**Release history:** No Git tags or GitHub releases have been published yet. The current workspace version is `0.1.0`; completed Phase 1 and Phase 2 milestones are part of that development line. Phase 3 includes GUI selection and core work (2026-12-18), design confirmation (2026-12-19), and physical-device verification (2026-12-20). See the [HTML roadmap](docs/roadmap.html) for the complete status and remaining work.
+**Release history:** [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was published on 2026-12-20 with CLI/GUI archives and Apple Silicon/Intel GUI DMGs, including SHA-256 files. It contains the completed Phase 1 and Phase 2 milestones and the verified Phase 3 GUI work; Phase 3 remains in progress. See the [HTML roadmap](docs/roadmap.html) for the complete status and remaining work.
 
 ## Configuration and security
 

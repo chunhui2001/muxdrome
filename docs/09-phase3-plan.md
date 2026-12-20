@@ -54,7 +54,7 @@ muxdrome/
 ├── crates/
 │   ├── core/          # 共享库：config / devices / auth / sign / install / errors …
 │   ├── cli/           # 薄封装：clap → core
-│   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 gpui-kit，构建可选 iced → core（见 10-gui-tech-choice.md）
+│   ├── gui/           # common/ 无 UI 依赖；provider/ 下默认 iced，构建可选 gpui-kit → core（见 10-gui-tech-choice.md）
 │   └── daemon/        # 可选：定时 refresh 入口（本轮暂缓）
 ├── docs/
 │   ├── 10-gui-tech-choice.md   # 迭代 3 产出：选型结论

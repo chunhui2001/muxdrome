@@ -39,7 +39,7 @@
 - [x] Wi‑Fi 安装（依赖配对与网络条件）。core + CLI 已完成；GUI 安装目标在迭代 8 补勾
 - [ ] 后台 / 定时刷新守护（可选 launchd，暂缓）
 - [x] GUI 技术方案选型 → **gpui-kit**（次选裸 gpui；放弃原生感硬约束后再评估 iced / Tauri）见 [10-gui-tech-choice.md](10-gui-tech-choice.md)
-- [ ] 简单 GUI（默认 gpui-kit，构建可选 iced），复用同一库。交互与设计稿见 [12-gui-ux.md](12-gui-ux.md)
+- [ ] 简单 GUI（默认 iced，构建可选 gpui-kit），复用同一库。交互与设计稿见 [12-gui-ux.md](12-gui-ux.md)
 
 ## Phase 4 — 高级（按需）
 
@@ -108,3 +108,4 @@
 | 2026-12-19 | Phase 3 重排：刷新守护暂缓；GUI 按确认稿做迭代 6 壳与登录、7 设备下拉、8 签装、9 左上菜单 |
 | 2026-12-19 | Phase 3 迭代 6：紧凑壳与登录向导落地（自定义标题栏、OFF / ON、Anisette、2FA）；真账号窗口内连接 / 断开仍待补核 |
 | 2026-12-20 | Phase 3 迭代 8：GUI 真机 Sign / Install、主屏图标、冷启动和网络设备验证完成 |
+| 2026-12-20 | 发布 v0.1.0：CLI/GUI 归档及 Apple Silicon / Intel GUI DMG（含 SHA-256）上传 GitHub Release；相关文档与路线图同步 |

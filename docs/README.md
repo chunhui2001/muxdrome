@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 已完成。Phase 3 GUI 开发进行中（默认 gpui-kit，构建可选 iced），见 [09-phase3-plan.md](09-phase3-plan.md)。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
+> 状态：Phase 1 / Phase 2 已完成，[v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) 已于 2026-12-20 发布。Phase 3 GUI 开发进行中（默认 iced，构建可选 gpui-kit），见 [09-phase3-plan.md](09-phase3-plan.md)。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
 
 ## 文档索引
 
@@ -20,7 +20,7 @@
 8. [08-phase2-plan.md](08-phase2-plan.md) — Phase 2 小步迭代（覆盖、`--udid`、进度、refresh、脱敏 debug、撤销判定）、验收清单和验收指南
 9. [09-phase3-plan.md](09-phase3-plan.md) — Phase 3 小步迭代（Wi‑Fi 与迭代 6 紧凑壳已落地；下一步设备下拉；刷新守护暂缓）、验收清单和验收指南
 10. [10-gui-tech-choice.md](10-gui-tech-choice.md) — Phase 3 迭代 1 产出：GUI 选型结论（**gpui-kit**；候选含 egui / iced / Tauri / gpui）
-11. [11-gpui-build-env.md](11-gpui-build-env.md) — 在 macOS 上构建 GPUI 所需的 Xcode / Metal Toolchain、环境依赖与安装步骤。正式 GUI：`make run-gui`（默认 gpui）或 `make run-gui GUI_PROVIDER=iced`
+11. [11-gpui-build-env.md](11-gpui-build-env.md) — 在 macOS 上构建 GPUI 所需的 Xcode / Metal Toolchain、环境依赖与安装步骤。正式 GUI：`make run-gui`（默认 iced）或 `make run-gui GUI_PROVIDER=gpui`
 12. [12-gui-ux.md](12-gui-ux.md) — GUI 窗口、交互与设计稿（v0.17，已确认）。窗口实现按本文，顺序见 `09`。
 
 实现过程中若选型变更，请同步改 `03` / `05` / `09`，并在 `05` 里程碑表补一行。GUI 观感与操作以 `12` 为准。
@@ -40,7 +40,7 @@ muxdrome/
 ├── crates/
 │   ├── core/           # 共享库：config / devices / connect / sign / install / errors
 │   ├── cli/            # 薄封装：clap → core；终端密码 / 2FA / 满证询问
-│   └── gui/            # GUI：`common/` 无 UI 依赖；`provider/gpui/` / `provider/iced/` 各一底层。默认 gpui-kit，构建可选 iced；调用 muxdrome-core
+│   └── gui/            # GUI：`common/` 无 UI 依赖；`provider/gpui/` / `provider/iced/` 各一底层。默认 iced，构建可选 gpui-kit；调用 muxdrome-core
 ├── third_party/
 │   └── isideload/      # vendored：连接 Apple ID 账号 / 门户 / 重签 / 安装（可改源码）
 └── docs/               # 背景与设计文档（含 README.md）
@@ -57,7 +57,7 @@ make build-cli           # 调试构建 CLI
 make package-cli         # 发布构建并打包到 dist/
 make run-cli ARGS="doctor"      # 调试构建并运行（ARGS 原样传给 muxdrome-cli）
 make run-release-cli ARGS="certs"   # 运行 CLI 的 release 可执行文件
-make release-tag                # 推送当前分支、打 tag、创建 GitHub Release
+make release-tag                # 推送、打 tag，并创建包含 CLI/GUI 归档及双架构 DMG 的 GitHub Release
 
 # ARGS 示范
 make run-cli ARGS="--help"
@@ -75,16 +75,16 @@ make run-cli ARGS="install ~/.config/muxdrome/work/app-signed.ipa --udid 0000812
 make run-cli ARGS="refresh --list"                                             # 列出选定设备（USB 或 Wi‑Fi）上的用户 App
 make run-cli ARGS="refresh com.example.app.TEAMID --ipa ./app-unsigned.ipa"    # 重签并重装
 
-# GUI：构建时选壳。默认 GUI_PROVIDER=gpui（gpui-kit；需完整 Xcode、Metal Toolchain、rustc 1.100+，见 11-gpui-build-env.md）
+# GUI：构建时选壳。默认 GUI_PROVIDER=iced（本机 Command Line Tools 即可）
 make build-gui
 make run-gui
 make run-release-gui
 make package-gui
-# 或 iced（本机 Command Line Tools 即可）
-make build-gui GUI_PROVIDER=iced
-make run-gui GUI_PROVIDER=iced
-make run-release-gui GUI_PROVIDER=iced
-make package-gui GUI_PROVIDER=iced
+# 或 gpui（需完整 Xcode、Metal Toolchain、rustc 1.100+，见 11-gpui-build-env.md）
+make build-gui GUI_PROVIDER=gpui
+make run-gui GUI_PROVIDER=gpui
+make run-release-gui GUI_PROVIDER=gpui
+make package-gui GUI_PROVIDER=gpui
 ```
 
 关闭 GUI 窗口后进程退出。当前窗口是紧凑壳：自定义标题栏，会话缺失时 OFF 主屏，会话存在时 ON 主屏。点 OFF 直接进入登录界面（预填当前配置账号；可编辑 Apple ID / 掩码密码、Anisette URL、2FA）。保存的多账号选择仅在 CLI 中提供。点 ON 先确认再断开当前账号（对齐 `quit` 单账号）。密码只进钥匙串。设备下拉、Sign / Install、左上 doctor 菜单分别在迭代 7–9。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
@@ -105,7 +105,7 @@ make package-gui GUI_PROVIDER=iced
 
 `install` / `refresh` 也能装到 usbmuxd 列为 `network` 的设备。前置条件：设备曾用 USB 连过并「信任此电脑」，且在 Finder 里打开了「通过 Wi‑Fi 显示此设备」；手机解锁、与 Mac 同一局域网，`muxdrome devices` 能看到它。选择规则：带 `--udid` 时优先该设备的 USB 连接，没有就走网络；不带时，恰好一台 USB 设备就用它（忽略网络设备），没有 USB 设备时恰好一台网络设备就用它，否则提示用 `--udid` 选一台。签名包的描述文件必须包含目标 UDID（新设备先 `sign --udid`）。规则与失败文案见 [09-phase3-plan.md](09-phase3-plan.md) 迭代 1。
 
-版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。
+版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。该目标会构建并上传 CLI/GUI 归档、Apple Silicon / Intel GUI DMG 及 SHA-256。发布后需同步更新根 `README.md`、本文、`05-roadmap.md` 和 [roadmap.html](roadmap.html) 的发布状态。
 
 ## 日志与排障
 

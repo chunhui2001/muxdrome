@@ -50,7 +50,7 @@
 
 ## GUI 壳（Phase 3）
 
-正式 GUI 选型见 [10-gui-tech-choice.md](10-gui-tech-choice.md)：**默认 gpui-kit**（次选裸 gpui）。构建可用 `GUI_PROVIDER=iced` 换 iced 壳；放弃原生感硬约束后再评估 Tauri；本阶段不用 egui。业务仍只走共享 core，不在 UI 层复制门户 / 签名。`GUI_PROVIDER=gpui` 的构建环境见 [11-gpui-build-env.md](11-gpui-build-env.md)。
+正式 GUI 选型见 [10-gui-tech-choice.md](10-gui-tech-choice.md)：**gpui-kit**（次选裸 gpui）。当前构建默认使用 iced，也可用 `GUI_PROVIDER=gpui` 选择 gpui-kit；放弃原生感硬约束后再评估 Tauri；本阶段不用 egui。业务仍只走共享 core，不在 UI 层复制门户 / 签名。`GUI_PROVIDER=gpui` 的构建环境见 [11-gpui-build-env.md](11-gpui-build-env.md)。
 
 ## 与本仓库的关系
 
