@@ -66,6 +66,11 @@ GUI_DMG_OUTPUT ?=
 GUI_DMG_STAGING = target/dmg/$(GUI_DMG_TARGET)
 GUI_APP_CONTENTS = $(GUI_DMG_STAGING)/$(GUI_APP_NAME).app/Contents
 
+RELEASE_ASSETS := $(CLI_ARCHIVE) $(CLI_ARCHIVE).sha256 \
+	$(GUI_ARCHIVE) $(GUI_ARCHIVE).sha256 \
+	$(GUI_DMG_APPLE) $(GUI_DMG_APPLE).sha256 \
+	$(GUI_DMG_INTEL) $(GUI_DMG_INTEL).sha256
+
 .PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui \
 	package-gui-dmg-apple package-gui-dmg-intel _package-gui-dmg release-tag
 
@@ -242,10 +247,10 @@ release-tag: ## 推送、打 tag、创建 GitHub Release
 		echo "tag v$(VERSION) 已存在，先改 Cargo.toml 里的 version"; \
 		exit 1; \
 	fi
-	$(MAKE) package-cli
+	$(MAKE) package-cli package-gui package-gui-dmg-apple package-gui-dmg-intel
 	git push origin HEAD
 	git tag -a "v$(VERSION)" -m "muxdrome $(VERSION)"
 	git push origin "refs/tags/v$(VERSION)"
-	gh release create "v$(VERSION)" "$(CLI_ARCHIVE)" "$(CLI_ARCHIVE).sha256" \
+	gh release create "v$(VERSION)" $(RELEASE_ASSETS) \
 		--title "muxdrome $(VERSION)" \
 		--notes "muxdrome $(VERSION)"
