@@ -126,6 +126,7 @@ struct CompactApp {
     code: String,
     spin: f32,
     doctor_content: text_editor::Content,
+    about_content: text_editor::Content,
     sign_error_content: text_editor::Content,
     cert_copied: Option<usize>,
     cert_copy_feedback_until: Option<Instant>,
@@ -149,6 +150,7 @@ impl Default for CompactApp {
             code: String::new(),
             spin: 0.0,
             doctor_content: text_editor::Content::new(),
+            about_content: text_editor::Content::with_text(&copy::about_text()),
             sign_error_content: text_editor::Content::new(),
             cert_copied: None,
             cert_copy_feedback_until: None,
@@ -183,6 +185,7 @@ enum Message {
     IpaInspected(PathBuf, Result<muxdrome_core::IpaInspection, String>),
     CopyDoctor(String),
     DoctorTextAction(text_editor::Action),
+    AboutTextAction(text_editor::Action),
     CopyCert(usize, String),
     RequestRevoke(usize),
     ConfirmRevoke,
@@ -191,6 +194,7 @@ enum Message {
     ToggleMenu,
     OpenDocker,
     OpenCerts,
+    OpenAbout,
     BackFromMenuPage,
     ToggleDeviceDropdown,
     SelectDevice(String),
@@ -247,6 +251,7 @@ impl std::fmt::Debug for Message {
             Self::IpaInspected(_, _) => f.write_str("IpaInspected"),
             Self::CopyDoctor(_) => f.write_str("CopyDoctor"),
             Self::DoctorTextAction(_) => f.write_str("DoctorTextAction"),
+            Self::AboutTextAction(_) => f.write_str("AboutTextAction"),
             Self::CopyCert(_, _) => f.write_str("CopyCert"),
             Self::RequestRevoke(_) => f.write_str("RequestRevoke"),
             Self::ConfirmRevoke => f.write_str("ConfirmRevoke"),
@@ -255,6 +260,7 @@ impl std::fmt::Debug for Message {
             Self::ToggleMenu => f.write_str("ToggleMenu"),
             Self::OpenDocker => f.write_str("OpenDocker"),
             Self::OpenCerts => f.write_str("OpenCerts"),
+            Self::OpenAbout => f.write_str("OpenAbout"),
             Self::BackFromMenuPage => f.write_str("BackFromMenuPage"),
             Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
             Self::SelectDevice(_) => f.write_str("SelectDevice"),
@@ -600,6 +606,12 @@ impl CompactApp {
                 }
                 Task::none()
             }
+            Message::AboutTextAction(action) => {
+                if !action.is_edit() {
+                    self.about_content.perform(action);
+                }
+                Task::none()
+            }
             Message::ToggleMenu => {
                 self.doctor_copied = false;
                 self.doctor_copy_feedback_until = None;
@@ -617,6 +629,10 @@ impl CompactApp {
                 if self.app.open_certs() {
                     return self.start_certs_refresh();
                 }
+                Task::none()
+            }
+            Message::OpenAbout => {
+                self.app.open_about();
                 Task::none()
             }
             Message::BackFromMenuPage => {
@@ -797,6 +813,7 @@ impl CompactApp {
             Screen::IpaPreview => self.home(),
             Screen::Doctor => self.doctor(),
             Screen::Certs => self.certs(),
+            Screen::About => self.about(),
             Screen::ConfirmDisconnect => self.confirm(),
             Screen::Login => self.login(),
             Screen::Anisette => self.anisette(),
@@ -1594,8 +1611,26 @@ impl CompactApp {
         .on_press(Message::OpenCerts)
         .interaction(mouse::Interaction::Pointer)
         .into();
+        let about_item: Element<'_, Message> = mouse_area(
+            container(label(copy::MENU_ABOUT, FONT_SIZE))
+                .width(Fill)
+                .height(32.0)
+                .padding(Padding {
+                    left: 8.0,
+                    right: 8.0,
+                    ..Padding::default()
+                })
+                .align_y(Alignment::Center)
+                .style(|_| container::Style {
+                    background: Some(rgb(CARD).into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::OpenAbout)
+        .interaction(mouse::Interaction::Pointer)
+        .into();
         container(
-            column![docker_item, certs_item]
+            column![docker_item, certs_item, about_item]
                 .spacing(2.0)
                 .padding(4.0),
         )
@@ -1609,6 +1644,44 @@ impl CompactApp {
             },
             ..Default::default()
         })
+        .into()
+    }
+
+    fn about(&self) -> Element<'_, Message> {
+        column![
+            text_editor(&self.about_content)
+                .size(SMALL_SIZE)
+                .padding(0.0)
+                .wrapping(text::Wrapping::Word)
+                .highlight_with::<AboutHighlighter>((), |highlight, _| {
+                    match highlight {
+                        AboutHighlight::Title => iced_text::highlighter::Format {
+                            color: Some(rgb(TEXT)),
+                            font: Some(weight(Weight::Bold)),
+                        },
+                        AboutHighlight::Muted => iced_text::highlighter::Format {
+                            color: Some(rgb(MUTED)),
+                            font: None,
+                        },
+                    }
+                })
+                .style(|_, _| text_editor::Style {
+                    background: iced::Background::Color(Color::TRANSPARENT),
+                    border: Border::default(),
+                    placeholder: rgb(MUTED),
+                    value: rgb(TEXT),
+                    selection: rgb(DROP_HOVER_BG),
+                })
+                .on_action(Message::AboutTextAction),
+            Space::new().height(Fill).width(Fill),
+            row![mouse_area(label(copy::BACK, SMALL_SIZE).color(rgb(LINK)))
+                .on_press(Message::BackFromMenuPage)
+                .interaction(mouse::Interaction::Pointer)]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(GAP)
+        .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
+        .height(Fill)
         .into()
     }
 
@@ -2423,6 +2496,46 @@ fn icon_with_color(bytes: &'static [u8], size: f32, color: u32) -> Element<'stat
             color: Some(rgb(color)),
         })
         .into()
+}
+
+#[derive(Clone, Copy)]
+enum AboutHighlight {
+    Title,
+    Muted,
+}
+
+struct AboutHighlighter;
+
+impl iced_text::Highlighter for AboutHighlighter {
+    type Settings = ();
+    type Highlight = AboutHighlight;
+    type Iterator<'a>
+        = std::vec::IntoIter<(Range<usize>, Self::Highlight)>
+    where
+        Self: 'a;
+
+    fn new(_: &Self::Settings) -> Self {
+        Self
+    }
+
+    fn update(&mut self, _: &Self::Settings) {}
+
+    fn change_line(&mut self, _: usize) {}
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        let highlight = if line == copy::TITLE {
+            AboutHighlight::Title
+        } else if line == copy::VERSION || line == copy::ABOUT_DESCRIPTION {
+            AboutHighlight::Muted
+        } else {
+            return Vec::new().into_iter();
+        };
+        vec![(0..line.len(), highlight)].into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        usize::MAX
+    }
 }
 
 struct InfoHighlighter;

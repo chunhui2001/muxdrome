@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>muxdrome · Development roadmap</title>
+  <style>
+    :root {
+      --ink: #1d1d1f;
+      --muted: #6e6e73;
+      --line: #d2d2d6;
+      --paper: #f5f5f7;
+      --card: #ffffff;
+      --accent: #0a60d0;
+      --green: #248a3d;
+      --amber: #8a5a00;
+      --slate: #3a3a3c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { max-width: 1080px; margin: 0 auto; padding: 48px 24px 64px; }
+    .hero {
+      padding: 36px;
+      color: #fff;
+      background: linear-gradient(135deg, #3a3a3c, #1d1d1f);
+      border-radius: 24px;
+      box-shadow: 0 18px 45px rgba(29, 29, 31, .16);
+    }
+    .eyebrow { color: #b9c9e8; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { max-width: 760px; margin: 12px 0; font-size: clamp(28px, 4vw, 44px); line-height: 1.12; }
+    .lede { max-width: 760px; margin: 0; color: #e6e6e9; font-size: 17px; }
+    .summary { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+    .summary span { padding: 6px 11px; border: 1px solid #5a5a5e; border-radius: 999px; color: #f4f4f6; font-size: 12px; }
+    .section { margin-top: 38px; }
+    .section-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+    h2 { margin: 0; font-size: 23px; line-height: 1.25; }
+    h3 { margin: 8px 0 5px; font-size: 17px; line-height: 1.3; }
+    p { margin: 0; }
+    .section-head p, .note { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 14px; }
+    .card { padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+    .card p { color: var(--muted); font-size: 13px; }
+    .status { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+    .complete { color: var(--green); background: #eaf5ec; }
+    .progress { color: var(--accent); background: #eaf2ff; }
+    .planned { color: var(--muted); background: #f0f0f2; }
+    .deferred { color: var(--amber); background: #fff4df; }
+    .date { margin-top: 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .timeline { margin: 0; padding: 0 0 0 22px; list-style: none; border-left: 2px solid var(--line); }
+    .timeline li { position: relative; padding: 0 0 25px 22px; }
+    .timeline li::before { position: absolute; top: 5px; left: -29px; width: 10px; height: 10px; content: ""; background: var(--card); border: 2px solid var(--accent); border-radius: 50%; }
+    .timeline li.complete-item::before { border-color: var(--green); }
+    .timeline h3 { margin-top: 5px; }
+    .timeline p { max-width: 760px; color: var(--muted); }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 14px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); background: #fafafc; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+    tr:last-child td { border-bottom: 0; }
+    td:first-child { font-weight: 650; }
+    .note { margin-top: 12px; font-size: 13px; }
+    .remaining { margin: 0; padding-left: 20px; color: var(--muted); }
+    .remaining li { margin: 7px 0; }
+    footer { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 42px; padding-top: 20px; border-top: 1px solid var(--line); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media (max-width: 600px) {
+      main { padding: 20px 14px 40px; }
+      .hero { padding: 25px; border-radius: 18px; }
+      .section-head { display: block; }
+      .section-head p { margin-top: 7px; }
+      th, td { padding: 11px 12px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div class="eyebrow">muxdrome / product roadmap</div>
+    <h1>From a CLI foundation to a complete macOS experience</h1>
+    <p class="lede">Completed milestones, current GUI work, and release history for the Rust-based iOS sideloading toolkit.</p>
+    <div class="summary">
+      <span>Phase 1 complete</span>
+      <span>Phase 2 complete</span>
+      <span>Phase 3 in progress</span>
+      <span>Current version 0.1.0</span>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>Phase roadmap</h2>
+      <p>Status as of 2026-12-20</p>
+    </div>
+    <div class="grid">
+      <article class="card">
+        <span class="status complete">Completed</span>
+        <h3>Phase 0 · Repository and docs</h3>
+        <p>Workspace, architecture, background, and open-source references.</p>
+        <p class="date">Completed 2026-12-13</p>
+      </article>
+      <article class="card">
+        <span class="status complete">Completed</span>
+        <h3>Phase 1 · MVP CLI</h3>
+        <p>Apple ID connection, signing, certificates, and USB installation.</p>
+        <p class="date">Completed 2026-12-19</p>
+      </article>
+      <article class="card">
+        <span class="status complete">Completed</span>
+        <h3>Phase 2 · Practical enhancements</h3>
+        <p>Device selection, progress, refresh, redaction, and certificate decisions.</p>
+        <p class="date">Completed 2026-12-19</p>
+      </article>
+      <article class="card">
+        <span class="status progress">In progress</span>
+        <h3>Phase 3 · Experience</h3>
+        <p>Compact GUI, device selection, signing and installation. Real Apple ID checks and Settings remain.</p>
+        <p class="date">Current development line: 0.1.0</p>
+      </article>
+      <article class="card">
+        <span class="status planned">Planned</span>
+        <h3>Phase 4 · Advanced</h3>
+        <p>Optional injection, extension removal, and additional platform integrations.</p>
+        <p class="date">Target: future release</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>Milestone timeline</h2>
+      <p>Completed dates are recorded from the project milestone log.</p>
+    </div>
+    <ol class="timeline">
+      <li class="complete-item">
+        <span class="status complete">Completed</span>
+        <div class="date">2026-12-13</div>
+        <h3>Repository and documentation foundation</h3>
+        <p>Initial workspace, project naming, and core documentation.</p>
+      </li>
+      <li class="complete-item">
+        <span class="status complete">Completed</span>
+        <div class="date">2026-12-18</div>
+        <h3>GUI selection, core extraction, and scaffold</h3>
+        <p>gpui-kit selected; shared muxdrome-core and both GUI providers established.</p>
+      </li>
+      <li class="complete-item">
+        <span class="status complete">Completed</span>
+        <div class="date">2026-12-19</div>
+        <h3>Phase 1 and Phase 2 acceptance complete</h3>
+        <p>CLI signing, installation, refresh, progress, redaction, and certificate workflows passed their completion checks.</p>
+      </li>
+      <li class="complete-item">
+        <span class="status complete">Completed</span>
+        <div class="date">2026-12-19</div>
+        <h3>Compact GUI design confirmed</h3>
+        <p>GUI UX design v0.19 recorded in the design document.</p>
+      </li>
+      <li class="complete-item">
+        <span class="status complete">Completed</span>
+        <div class="date">2026-12-20</div>
+        <h3>Physical-device GUI verification</h3>
+        <p>GUI Sign / Install, home-screen icon, cold start, and network-device verification completed.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>Release history</h2>
+      <p>No public release has been tagged yet.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Version / milestone</th><th>State</th><th>Release information</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0.1.0</td><td>Current development version</td><td>No Git tag or GitHub release as of 2026-12-20</td></tr>
+          <tr><td>Phase 1 and Phase 2</td><td>Completed 2026-12-19</td><td>Included in the current 0.1.0 development line; not publicly released</td></tr>
+          <tr><td>Previous public releases</td><td>None found</td><td>Verified against Git tags and the GitHub Releases API</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Completed milestones are tracked independently from publication. A version is considered released only when a tag and GitHub release exist.</p>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>Remaining work</h2>
+      <p>Items that are not marked complete.</p>
+    </div>
+    <ul class="remaining">
+      <li>Validate real Apple ID connection, 2FA, and disconnect flows in the GUI.</li>
+      <li>Complete remaining GUI acceptance cases, including codesign inspection and negative paths.</li>
+      <li>Verify long device lists, window widening, and width restoration.</li>
+      <li>Implement and verify the Settings page.</li>
+      <li>Optional launchd refresh daemon remains deferred; Phase 4 features remain planned.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <a href="../README.md">Project README</a>
+    <a href="05-roadmap.md">Full milestone log</a>
+    <a href="09-phase3-plan.md">Phase 3 plan</a>
+  </footer>
+</main>
+</body>
+</html>

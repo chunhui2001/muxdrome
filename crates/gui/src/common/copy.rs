@@ -65,6 +65,15 @@ pub const ANISETTE_FAIL: &str = "❌";
 // Menu items
 pub const MENU_DOCKER: &str = "Docker";
 pub const MENU_CERTS: &str = "Certs";
+pub const MENU_ABOUT: &str = "About";
+
+// About page
+pub const ABOUT_DESCRIPTION: &str =
+    "A compact companion for Apple ID accounts and signing/installing IPA packages on your devices.";
+
+pub fn about_text() -> String {
+    format!("{}\n{}\n\n{}", TITLE, VERSION, ABOUT_DESCRIPTION)
+}
 
 // Certs page
 pub const CERTS_TITLE: &str = "Certificates";

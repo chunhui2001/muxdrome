@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">muxdrome application icon</title>
+  <desc id="desc">A white M-shaped connection symbol with a blue multiplexing node on a charcoal rounded square.</desc>
+  <defs>
+    <linearGradient id="background" x1="160" y1="96" x2="864" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3A3A3C"/>
+      <stop offset="1" stop-color="#1D1D1F"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#background)"/>
+  <rect x="36" y="36" width="952" height="952" rx="216" fill="none" stroke="#5A5A5E" stroke-width="4" opacity="0.65"/>
+  <path d="M288 704V320L512 544L736 320V704" fill="none" stroke="#FFFFFF" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="544" r="62" fill="#0A60D0" stroke="#FFFFFF" stroke-width="14"/>
+  <circle cx="512" cy="544" r="15" fill="#FFFFFF"/>
+  <circle cx="792" cy="232" r="28" fill="#248A3D" stroke="#3A3A3C" stroke-width="12"/>
+</svg>

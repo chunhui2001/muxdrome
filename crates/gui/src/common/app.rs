@@ -32,6 +32,7 @@ pub enum Screen {
     IpaPreview,
     Doctor,
     Certs,
+    About,
     ConfirmDisconnect,
     Login,
     Anisette,
@@ -41,7 +42,9 @@ pub enum Screen {
 impl Screen {
     pub fn height(self, two_factor_methods: bool) -> f32 {
         match self {
-            Self::Home | Self::Doctor | Self::Certs | Self::ConfirmDisconnect => HOME_HEIGHT,
+            Self::Home | Self::Doctor | Self::Certs | Self::About | Self::ConfirmDisconnect => {
+                HOME_HEIGHT
+            }
             Self::IpaPreview => IPA_PREVIEW_HEIGHT,
             Self::Anisette => TALL_HEIGHT,
             Self::TwoFactor if two_factor_methods => TALL_HEIGHT,
@@ -184,7 +187,7 @@ impl GuiApp {
             return;
         }
         // Menu is just an overlay; it does not change the current screen.
-        // Returning from Doctor/Certs is only via the Back button.
+        // Returning from Doctor/Certs/About is only via the Back button.
         self.menu_open = !self.menu_open;
     }
 
@@ -205,6 +208,14 @@ impl GuiApp {
         self.certs_loaded = false;
         self.certs_error = None;
         true
+    }
+
+    pub fn open_about(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.menu_open = false;
+        self.screen = Screen::About;
     }
 
     pub fn back_from_menu_page(&mut self) {
@@ -1696,6 +1707,20 @@ mod tests {
     }
 
     #[test]
+    fn open_about_from_menu() {
+        let mut app = GuiApp::new();
+
+        app.toggle_menu();
+        app.open_about();
+
+        assert!(!app.menu_open);
+        assert_eq!(app.screen, Screen::About);
+
+        app.back_from_menu_page();
+        assert_eq!(app.screen, Screen::Home);
+    }
+
+    #[test]
     fn toggling_menu_does_not_leave_doctor_or_certs_page() {
         let mut app = GuiApp::new();
 
@@ -1800,6 +1825,7 @@ mod tests {
         assert_eq!(Screen::IpaPreview.height(false), 313.0);
         assert_eq!(Screen::Doctor.height(false), 300.0);
         assert_eq!(Screen::Certs.height(false), 300.0);
+        assert_eq!(Screen::About.height(false), 300.0);
         assert_eq!(Screen::ConfirmDisconnect.height(false), 300.0);
         assert_eq!(Screen::Login.height(false), 340.0);
         assert_eq!(Screen::TwoFactor.height(false), 340.0);

@@ -490,6 +490,7 @@ impl Render for CompactPage {
             Screen::IpaPreview => root.child(self.ipa_preview(cx)),
             Screen::Doctor => root.child(self.doctor(cx)),
             Screen::Certs => root.child(self.certs(cx)),
+            Screen::About => root.child(self.about(cx)),
             Screen::ConfirmDisconnect => root.child(self.confirm(cx)),
             Screen::Login => root.child(self.login(cx)),
             Screen::Anisette => root.child(self.anisette(cx)),
@@ -1137,6 +1138,90 @@ impl CompactPage {
                         this.sync_window_size(window, cx);
                         cx.notify();
                     })),
+            )
+            .child(
+                div()
+                    .id("menu-about")
+                    .h(px(32.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(CONTROL_RADIUS - 2.))
+                    .cursor_pointer()
+                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_ABOUT))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.app.open_about();
+                        this.sync_window_size(window, cx);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn about(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = copy::about_text();
+        let title_end = copy::TITLE.len();
+        let version_start = title_end + 1;
+        let version_end = version_start + copy::VERSION.len();
+        let description_start = version_end + 2;
+        let highlights = vec![
+            (
+                0..title_end,
+                HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                },
+            ),
+            (
+                version_start..version_end,
+                HighlightStyle {
+                    color: Some(rgb(MUTED).into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                description_start..text.len(),
+                HighlightStyle {
+                    color: Some(rgb(MUTED).into()),
+                    ..Default::default()
+                },
+            ),
+        ];
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .p(px(CONTENT_PAD_X))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(rgb(TEXT))
+                    .child(SelectableText::new("about-text", text).highlights(highlights)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_start()
+                    .child(
+                        div()
+                            .id("about-back")
+                            .pl(px(8.))
+                            .py(px(4.))
+                            .cursor_pointer()
+                            .text_color(rgb(LINK))
+                            .child(div().text_size(px(SMALL_SIZE)).child(copy::BACK))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.app.back_from_menu_page();
+                                this.sync_window_size(window, cx);
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 

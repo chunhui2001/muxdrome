@@ -9,6 +9,8 @@
 #   make run-gui              调试构建并启动 GUI 窗口
 #   make run-release-gui      发布构建并启动 GUI 窗口
 #   make package-gui          发布构建，并把 GUI 二进制打成 dist/ 归档
+#   make package-gui-dmg-apple  发布构建 Apple Silicon GUI，并打成 DMG
+#   make package-gui-dmg-intel  发布构建 Intel GUI，并打成 DMG
 #   make release-tag          推送当前分支、打 tag、创建 GitHub Release
 #
 # ARGS 示范：
@@ -25,8 +27,8 @@
 CARGO       ?= cargo
 
 # gpui = gpui-kit shell (default). iced = iced shell.
-GUI_PROVIDER         ?= gpui
-# GUI_PROVIDER         ?= iced
+# GUI_PROVIDER         ?= gpui
+GUI_PROVIDER         ?= iced
 
 ifeq ($(filter $(GUI_PROVIDER),gpui iced),)
 $(error GUI_PROVIDER must be gpui or iced)
@@ -45,13 +47,26 @@ CLI_BIN     ?= muxdrome-cli
 GUI_BIN     ?= muxdrome-gui
 
 CLI_ARCHIVE := $(DIST)/$(CLI_BIN)-$(VERSION)-$(HOST).tar.gz
-GUI_ARCHIVE := $(DIST)/$(GUI_BIN)-$(GUI_PROVIDER)-$(VERSION)-$(HOST).tar.gz
+GUI_ARCHIVE := $(DIST)/$(GUI_BIN)-$(VERSION)-$(HOST).tar.gz
+
+GUI_DMG_APPLE := $(DIST)/$(GUI_BIN)-$(VERSION)-apple-silicon.dmg
+GUI_DMG_INTEL := $(DIST)/$(GUI_BIN)-$(VERSION)-intel.dmg
+
 RELEASE_CLI_BIN := target/release/$(CLI_BIN)
 RELEASE_GUI_BIN := target/release/$(GUI_BIN)
 CLI_PACKAGE ?= muxdrome-cli
 GUI_PACKAGE ?= muxdrome-gui
 
-.PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui release-tag
+GUI_BUNDLE_ID ?= com.muxdrome.gui
+GUI_APP_ICON ?= crates/gui/assets/AppIcon.icns
+CREATE_DMG   ?= create-dmg
+GUI_DMG_TARGET ?=
+GUI_DMG_OUTPUT ?=
+GUI_DMG_STAGING = target/dmg/$(GUI_DMG_TARGET)
+GUI_APP_CONTENTS = $(GUI_DMG_STAGING)/$(GUI_BIN).app/Contents
+
+.PHONY: help update build-cli package-cli run-cli run-release-cli build-gui run-gui run-release-gui package-gui \
+	package-gui-dmg-apple package-gui-dmg-intel _package-gui-dmg release-tag
 
 .DEFAULT_GOAL := help
 
@@ -67,6 +82,8 @@ help: ## 显示快捷指令
 	@echo '  make run-gui GUI_PROVIDER=gpui|iced          调试构建并启动 GUI 窗口'
 	@echo '  make run-release-gui GUI_PROVIDER=gpui|iced  发布构建并启动 GUI 窗口'
 	@echo '  make package-gui GUI_PROVIDER=gpui|iced      发布构建并打包到 $(GUI_ARCHIVE)'
+	@echo '  make package-gui-dmg-apple                  发布构建 Apple Silicon GUI 并打包到 $(GUI_DMG_APPLE)'
+	@echo '  make package-gui-dmg-intel                  发布构建 Intel GUI 并打包到 $(GUI_DMG_INTEL)'
 	@echo '  make release-tag                    推送当前分支、打 v$(VERSION) tag，并创建 GitHub Release'
 	@echo ''
 	@echo 'ARGS 示范（run-cli / run-release-cli 通用）：'
@@ -90,6 +107,9 @@ help: ## 显示快捷指令
 	@echo '  make run-release-gui GUI_PROVIDER=iced'
 	@echo '  make package-gui'
 	@echo '  make package-gui GUI_PROVIDER=gpui'
+	@echo '  make package-gui-dmg-apple'
+	@echo '  make package-gui-dmg-intel'
+	@echo '  make package-gui-dmg-intel GUI_PROVIDER=iced'
 	@echo ''
 	@echo '当前版本 $(VERSION)  目标 $(HOST)'
 
@@ -152,6 +172,62 @@ package-gui:
 	shasum -a 256 $(GUI_ARCHIVE) > $(GUI_ARCHIVE).sha256
 	@echo "packed $(GUI_ARCHIVE)"
 	@cat $(GUI_ARCHIVE).sha256
+
+## 发布构建并打包 GUI DMG。两个目标分别支持 Apple Silicon 和 Intel。
+# GUI_PROVIDER 与 package-gui 相同；create-dmg 可通过 CREATE_DMG 指定。
+package-gui-dmg-apple: ## 打包 Apple Silicon (arm64) GUI DMG
+	@$(MAKE) --no-print-directory _package-gui-dmg GUI_DMG_TARGET=aarch64-apple-darwin GUI_DMG_OUTPUT=$(GUI_DMG_APPLE)
+
+package-gui-dmg-intel: ## 打包 Intel (x86_64) GUI DMG
+	@$(MAKE) --no-print-directory _package-gui-dmg GUI_DMG_TARGET=x86_64-apple-darwin GUI_DMG_OUTPUT=$(GUI_DMG_INTEL)
+
+_package-gui-dmg:
+	@test -n "$(GUI_DMG_TARGET)" && test -n "$(GUI_DMG_OUTPUT)" || { \
+		echo "内部目标需要 GUI_DMG_TARGET 和 GUI_DMG_OUTPUT"; \
+		exit 1; \
+	}
+	@command -v $(CREATE_DMG) >/dev/null 2>&1 || { \
+		echo "缺少 $(CREATE_DMG)，请先安装：brew install create-dmg"; \
+		exit 1; \
+	}
+	@rustup target list --installed 2>/dev/null | grep -qx "$(GUI_DMG_TARGET)" || { \
+		echo "缺少 Rust target $(GUI_DMG_TARGET)，请先执行：rustup target add $(GUI_DMG_TARGET)"; \
+		exit 1; \
+	}
+	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) --target $(GUI_DMG_TARGET)
+	rm -rf "$(GUI_DMG_STAGING)"
+	mkdir -p "$(GUI_APP_CONTENTS)/MacOS" "$(GUI_APP_CONTENTS)/Resources"
+	cp "target/$(GUI_DMG_TARGET)/release/$(GUI_BIN)" "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"
+	cp "$(GUI_APP_ICON)" "$(GUI_APP_CONTENTS)/Resources/AppIcon.icns"
+	@printf '%s\n' \
+		'<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0">' \
+		'<dict>' \
+		'  <key>CFBundleDevelopmentRegion</key><string>en</string>' \
+		'  <key>CFBundleExecutable</key><string>$(GUI_BIN)</string>' \
+		'  <key>CFBundleIconFile</key><string>AppIcon</string>' \
+		'  <key>CFBundleIdentifier</key><string>$(GUI_BUNDLE_ID)</string>' \
+		'  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>' \
+		'  <key>CFBundleName</key><string>$(GUI_BIN)</string>' \
+		'  <key>CFBundleDisplayName</key><string>$(GUI_BIN)</string>' \
+		'  <key>CFBundlePackageType</key><string>APPL</string>' \
+		'  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
+		'  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
+		'  <key>NSHighResolutionCapable</key><true/>' \
+		'</dict>' \
+		'</plist>' > "$(GUI_APP_CONTENTS)/Info.plist"
+	mkdir -p "$(DIST)"
+	rm -f "$(GUI_DMG_OUTPUT)" "$(GUI_DMG_OUTPUT).sha256"
+	$(CREATE_DMG) --overwrite --skip-jenkins \
+		--volname "$(GUI_BIN) $(VERSION)" \
+		--volicon "$(CURDIR)/$(GUI_APP_ICON)" \
+		--window-size 600 300 --icon-size 100 \
+		--app-drop-link 450 120 --hide-extension "$(GUI_BIN).app" \
+		"$(CURDIR)/$(GUI_DMG_OUTPUT)" "$(CURDIR)/$(GUI_DMG_STAGING)"
+	shasum -a 256 "$(GUI_DMG_OUTPUT)" > "$(GUI_DMG_OUTPUT).sha256"
+	@echo "packed $(GUI_DMG_OUTPUT)"
+	@cat "$(GUI_DMG_OUTPUT).sha256"
 
 # 用 Cargo.toml 里的 version 打 release。改版本后再执行。
 # 先检查再打包，避免工作区不干净或 tag 已存在时白做一次发布构建。
