@@ -680,9 +680,20 @@ impl CompactApp {
         container(column![self.titlebar(), body])
             .width(Fill)
             .height(Fill)
+            .padding(Padding {
+                top: WINDOW_BORDER_TOP_WIDTH,
+                right: WINDOW_BORDER_WIDTH,
+                bottom: WINDOW_BORDER_WIDTH,
+                left: WINDOW_BORDER_WIDTH,
+            })
             .style(move |_| container::Style {
                 background: Some(rgb(BODY).into()),
                 text_color: Some(rgb(TEXT)),
+                border: Border {
+                    color: rgb(SOFT_BLACK),
+                    width: WINDOW_BORDER_WIDTH,
+                    radius: WINDOW_RADIUS.into(),
+                },
                 ..Default::default()
             })
             .into()
@@ -705,7 +716,7 @@ impl CompactApp {
         .height(BAR_HEIGHT)
         .align_y(Alignment::Center)
         .style(move |_| container::Style {
-            background: Some(rgb(CHROME).into()),
+            background: Some(rgb(SOFT_BLACK).into()),
             text_color: Some(rgb(WHITE)),
             ..Default::default()
         });

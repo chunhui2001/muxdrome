@@ -413,6 +413,11 @@ impl Render for CompactPage {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .rounded(px(WINDOW_RADIUS))
+            .border_x(px(WINDOW_BORDER_WIDTH))
+            .border_b(px(WINDOW_BORDER_WIDTH))
+            .border_t(px(WINDOW_BORDER_TOP_WIDTH))
+            .border_color(rgb(SOFT_BLACK))
             .bg(rgb(BODY))
             .text_color(rgb(TEXT))
             .text_size(px(FONT_SIZE))
@@ -441,7 +446,7 @@ impl CompactPage {
             .flex_row()
             .items_center()
             .px(px(BAR_PAD_X))
-            .bg(rgb(CHROME))
+            .bg(rgb(SOFT_BLACK))
             .text_color(rgb(WHITE))
             .on_mouse_down(
                 MouseButton::Left,

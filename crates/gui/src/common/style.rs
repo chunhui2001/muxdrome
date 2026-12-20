@@ -22,6 +22,12 @@ pub const LINE_HEIGHT: f32 = 1.35;
 
 /// Window corner radius. The mockup uses 10; macOS system windows are larger.
 pub const WINDOW_RADIUS: f32 = 6.0;
+/// Width of the soft-black frame around the whole window.
+pub const WINDOW_BORDER_WIDTH: f32 = 5.0;
+/// Top edge of the frame is narrower than the other sides.
+pub const WINDOW_BORDER_TOP_WIDTH: f32 = 3.0;
+/// Soft charcoal for the window frame and title bar.
+pub const SOFT_BLACK: u32 = 0x3a3a3c;
 
 pub const BAR_HEIGHT: f32 = 28.0;
 pub const BAR_PAD_X: f32 = 8.0;
