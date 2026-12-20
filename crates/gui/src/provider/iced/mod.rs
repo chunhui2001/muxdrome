@@ -425,7 +425,10 @@ impl CompactApp {
                 if poll.prompt_changed {
                     self.sync_drafts();
                 }
-                if self.app.anisette_checking() || self.app.anisette_probes_pending() {
+                if self.app.anisette_checking()
+                    || self.app.anisette_probes_pending()
+                    || self.app.signing
+                {
                     self.spin = (self.spin + 0.28) % std::f32::consts::TAU;
                 }
                 if self.app.device_dropdown_open {
@@ -973,18 +976,13 @@ impl CompactApp {
                 .push(self.sign_error());
         }
         if show_sign_button {
-            preview_content = preview_content.push(Space::new().height(GAP)).push(
-                btn_regular(
-                    if self.app.signing {
-                        copy::SIGNING
-                    } else {
-                        copy::SIGN
-                    },
-                    Tone::Primary,
-                    self.app.can_sign_ipa().then_some(Message::Sign),
-                )
-                .width(Fill),
-            );
+            preview_content = preview_content
+                .push(Space::new().height(GAP))
+                .push(sign_ipa_button(
+                    self.app.signing,
+                    self.app.can_sign_ipa(),
+                    self.spin,
+                ));
         }
         let mut home_content: Element<'_, Message> = container(preview_content)
             .padding([CONTENT_PAD_Y, CONTENT_PAD_X])
@@ -1127,6 +1125,7 @@ impl CompactApp {
             row![
                 label(file_name, FONT_SIZE)
                     .font(weight(Weight::Semibold))
+                    .color(rgb(if self.app.signing { OFF_GRAY } else { TEXT }))
                     .width(Fill)
                     .wrapping(text::Wrapping::None),
                 clear_button,
@@ -1757,6 +1756,41 @@ fn anisette_continue(checking: bool, spin: f32) -> Element<'static, Message> {
     ]
     .spacing(GAP)
     .into()
+}
+
+fn sign_ipa_button(signing: bool, can_sign: bool, spin: f32) -> Element<'static, Message> {
+    if signing {
+        button(
+            container(
+                row![
+                    spinner(spin, WHITE, SPINNER_SIZE),
+                    label(copy::SIGNING, FONT_SIZE).font(font_set().text),
+                ]
+                .spacing(SELECT_GAP)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .height(Fill)
+            .center(Fill),
+        )
+        .height(CONTROL_HEIGHT)
+        .padding(0)
+        .style(|_, _| button::Style {
+            background: Some(rgb(CHROME).into()),
+            text_color: rgb(WHITE),
+            border: Border {
+                radius: CONTROL_RADIUS.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .width(Fill)
+        .into()
+    } else {
+        btn_regular(copy::SIGN, Tone::Primary, can_sign.then_some(Message::Sign))
+            .width(Fill)
+            .into()
+    }
 }
 
 fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {

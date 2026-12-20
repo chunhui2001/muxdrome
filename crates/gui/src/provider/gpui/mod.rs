@@ -601,22 +601,11 @@ impl CompactPage {
             );
         }
         if show_sign_button {
-            main = main.child(
-                btn(
-                    "sign-ipa",
-                    if self.app.signing {
-                        copy::SIGNING
-                    } else {
-                        copy::SIGN
-                    },
-                    Tone::Primary,
-                    self.app.can_sign_ipa(),
-                    cx.listener(|this, _, _, cx| this.start_sign(cx)),
-                )
-                .flex_none()
-                .font_weight(FontWeight(400.))
-                .w_full(),
-            );
+            main = main.child(sign_ipa_button(
+                self.app.signing,
+                self.app.can_sign_ipa(),
+                cx,
+            ));
         }
         if self.app.device_dropdown_open {
             main = main.child(self.device_dropdown(cx));
@@ -662,6 +651,7 @@ impl CompactPage {
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(if self.app.signing { OFF_GRAY } else { TEXT }))
                 .child(file_name),
         );
         let header = if self.app.selected_ipa.is_some() {
@@ -1701,6 +1691,41 @@ fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<
                 this.app.submit_anisette();
                 cx.notify();
             }))
+    }
+}
+
+fn sign_ipa_button(
+    signing: bool,
+    can_sign: bool,
+    cx: &mut Context<CompactPage>,
+) -> Stateful<Div> {
+    if signing {
+        div()
+            .id("sign-ipa")
+            .h(px(CONTROL_HEIGHT))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(SELECT_GAP))
+            .w_full()
+            .rounded(px(CONTROL_RADIUS))
+            .font_weight(FontWeight(400.))
+            .bg(rgb(CHROME))
+            .text_color(rgb(WHITE))
+            .child(spinner())
+            .child(copy::SIGNING)
+    } else {
+        btn(
+            "sign-ipa",
+            copy::SIGN,
+            Tone::Primary,
+            can_sign,
+            cx.listener(|this, _, _, cx| this.start_sign(cx)),
+        )
+        .flex_none()
+        .font_weight(FontWeight(400.))
+        .w_full()
     }
 }
 
