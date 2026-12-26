@@ -111,3 +111,4 @@
 | 2026-12-20 | 发布 v0.1.0：CLI/GUI 归档及 Apple Silicon / Intel GUI DMG（含 SHA-256）上传 GitHub Release；相关文档与路线图同步 |
 | 2026-12-26 | 撤回 v0.1.0 并重发：GUI DMG 改为 ad-hoc 签名（去掉 hardened runtime），修复 macOS 安装时「文件已损坏」 |
 | 2026-12-26 | 发布 v0.1.1：汉堡菜单与展开面板融成标题栏页签（iced / gpui）；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
+| 2026-12-26 | 发布 v0.1.2：Apple ID 登录在 GSA 身份拒绝后按 Anisette 备选轮换重试；X-Xcode-Version 对齐 client_info；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
