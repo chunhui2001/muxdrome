@@ -498,7 +498,9 @@ impl Render for CompactPage {
         };
         // Overlay the hamburger menu dropdown when open
         if self.app.menu_open {
-            root = root.child(self.menu_dropdown(cx));
+            root = root
+                .child(self.menu_dropdown(cx))
+                .child(self.hamburger_overlay(cx));
         }
         // Overlay the revoke confirmation dialog when open
         if let Some(index) = self.app.revoke_confirm {
@@ -518,7 +520,6 @@ impl CompactPage {
             .flex()
             .flex_row()
             .items_center()
-            .pl(px(BAR_LEFT_PAD))
             .bg(rgb(SOFT_BLACK))
             .text_color(rgb(WHITE))
             .on_mouse_down(
@@ -529,32 +530,11 @@ impl CompactPage {
             )
             .child(
                 div()
-                    .id("menu")
-                    .w(px(BAR_BUTTON_WIDTH))
                     .h(px(BAR_HEIGHT))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .bg(rgb(if self.app.menu_open { LINE } else { SOFT_BLACK }))
-                    .child(
-                        svg()
-                            .data(icons::MENU)
-                            .w(px(BAR_ICON_SIZE))
-                            .h(px(BAR_ICON_SIZE))
-                            .text_color(rgb(if self.app.menu_open { SOFT_BLACK } else { WHITE })),
-                    )
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.app.toggle_menu();
-                            this.doctor_copied = false;
-                            cx.notify();
-                        }),
-                    ),
+                    .pt(px(MENU_BUTTON_TOP))
+                    .ml(px(MENU_LEFT))
+                    .mr(px(MENU_SHIFT_X))
+                    .child(self.hamburger_button(cx, false)),
             )
             .child(
                 div()
@@ -1089,73 +1069,150 @@ impl CompactPage {
         body
     }
 
+    fn hamburger_button(&self, cx: &mut Context<Self>, overlay: bool) -> impl IntoElement {
+        let edge = if self.app.menu_open {
+            MENU_BORDER
+        } else {
+            SOFT_BLACK
+        };
+        let bw = MENU_BORDER_WIDTH;
+        let inner_h = MENU_BUTTON_SIZE - bw;
+        let mut button = div()
+            .id(if overlay { "menu-overlay" } else { "menu" })
+            .w(px(MENU_BUTTON_SIZE))
+            .h(px(MENU_BUTTON_SIZE))
+            .flex()
+            .flex_col()
+            .rounded(px(MENU_RADIUS))
+            .bg(rgb(SOFT_BLACK))
+            .child(div().w(px(MENU_BUTTON_SIZE)).h(px(bw)).bg(rgb(edge)))
+            .child(
+                div()
+                    .w(px(MENU_BUTTON_SIZE))
+                    .h(px(inner_h))
+                    .flex()
+                    .flex_row()
+                    .child(div().w(px(bw)).h(px(inner_h)).bg(rgb(edge)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(inner_h))
+                            .flex()
+                            .items_start()
+                            .justify_center()
+                            .pt(px(MENU_ICON_PAD_TOP))
+                            .child(
+                                svg()
+                                    .data(icons::MENU)
+                                    .w(px(BAR_ICON_SIZE))
+                                    .h(px(BAR_ICON_SIZE))
+                                    .text_color(rgb(WHITE)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(bw))
+                            .h(px(inner_h))
+                            .flex()
+                            .flex_col()
+                            .child(div().w(px(bw)).flex_1().bg(rgb(edge)))
+                            .child(
+                                div()
+                                    .w(px(bw))
+                                    .h(px(MENU_RIGHT_CAP))
+                                    .bg(rgb(SOFT_BLACK)),
+                            ),
+                    ),
+            );
+        if overlay {
+            button = button
+                .absolute()
+                .top(px(MENU_BUTTON_TOP))
+                .left(px(MENU_LEFT));
+        }
+        // Overlay is the only click target while open, so the title-bar copy
+        // does not toggle twice on the same click.
+        if overlay || !self.app.menu_open {
+            button = button.cursor_pointer().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.app.toggle_menu();
+                    this.doctor_copied = false;
+                    cx.notify();
+                }),
+            );
+        }
+        button
+    }
+
+    fn hamburger_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hamburger_button(cx, true)
+    }
+
     fn menu_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("hamburger-menu")
             .absolute()
-            .top(px(BAR_HEIGHT))
-            .left(px(WINDOW_BORDER_WIDTH))
-            .w(px(160.))
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgb(SOFT_BLACK))
-            .bg(rgb(CARD))
+            .top(px(MENU_DROPDOWN_TOP))
+            .left(px(MENU_LEFT))
+            .right(px(0.))
+            .rounded(px(MENU_RADIUS))
+            .border(px(MENU_BORDER_WIDTH))
+            .border_color(rgb(MENU_BORDER))
+            .bg(rgb(SOFT_BLACK))
+            .text_color(rgb(WHITE))
             .p(px(4.))
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(
-                div()
-                    .id("menu-docker")
-                    .h(px(32.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .rounded(px(CONTROL_RADIUS - 2.))
-                    .cursor_pointer()
-                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_DOCKER))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app.open_doctor();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id("menu-certs")
-                    .h(px(32.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .rounded(px(CONTROL_RADIUS - 2.))
-                    .cursor_pointer()
-                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_CERTS))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.app.open_certs() {
-                            this.start_certs_refresh(cx);
-                        }
-                        this.sync_window_size(window, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id("menu-about")
-                    .h(px(32.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .rounded(px(CONTROL_RADIUS - 2.))
-                    .cursor_pointer()
-                    .child(div().text_size(px(FONT_SIZE)).child(copy::MENU_ABOUT))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.app.open_about();
-                        this.sync_window_size(window, cx);
-                        cx.notify();
-                    })),
-            )
+            .child(Self::menu_item(cx, "menu-docker", copy::MENU_DOCKER, |this, _, cx| {
+                this.app.open_doctor();
+                cx.notify();
+            }))
+            .child(Self::menu_item(
+                cx,
+                "menu-certs",
+                copy::MENU_CERTS,
+                |this, window, cx| {
+                    if this.app.open_certs() {
+                        this.start_certs_refresh(cx);
+                    }
+                    this.sync_window_size(window, cx);
+                    cx.notify();
+                },
+            ))
+            .child(Self::menu_item(
+                cx,
+                "menu-about",
+                copy::MENU_ABOUT,
+                |this, window, cx| {
+                    this.app.open_about();
+                    this.sync_window_size(window, cx);
+                    cx.notify();
+                },
+            ))
+    }
+
+    fn menu_item(
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .h(px(32.))
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(MENU_HOVER_BG)))
+            .child(div().text_size(px(FONT_SIZE)).child(label))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                on_click(this, window, cx);
+            }))
     }
 
     fn about(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -34,6 +34,37 @@ pub const BAR_LEFT_PAD: f32 = 2.0;
 pub const BAR_BUTTON_WIDTH: f32 = 22.0;
 pub const BAR_ICON_SIZE: f32 = 18.0;
 pub const BAR_TITLE_SIZE: f32 = 12.0;
+/// Soft charcoal for the open hamburger button and its dropdown border.
+pub const MENU_BORDER: u32 = 0x78787a;
+/// Hover fill on hamburger menu rows (slightly lighter than SOFT_BLACK).
+pub const MENU_HOVER_BG: u32 = 0x4e4e50;
+/// Width of that charcoal border (px).
+pub const MENU_BORDER_WIDTH: f32 = 1.0;
+/// Square size of the hamburger control (inset in the 28px title bar).
+pub const MENU_BUTTON_SIZE: f32 = 24.0;
+/// Dropdown overlaps the title-bar bottom edge by this many px so the
+/// hamburger's black fill covers the panel's top border.
+pub const MENU_OVERLAP_Y: f32 = 4.0;
+/// Extra leftward shift of the hamburger tab and dropdown together.
+pub const MENU_SHIFT_X: f32 = 2.0;
+/// Left edge of the hamburger and dropdown (may overlap the window frame).
+pub const MENU_LEFT: f32 = BAR_LEFT_PAD - MENU_SHIFT_X;
+/// Extra downward shift of the hamburger tab and dropdown together.
+pub const MENU_SHIFT_Y: f32 = 2.0;
+/// Top inset of the 24px hamburger in the 28px title bar.
+pub const MENU_BUTTON_TOP: f32 = (BAR_HEIGHT - MENU_BUTTON_SIZE) / 2.0 + MENU_SHIFT_Y;
+/// Dropdown top (hamburger stays at MENU_BUTTON_TOP; panel is 2px higher).
+pub const MENU_DROPDOWN_TOP: f32 = BAR_HEIGHT - MENU_OVERLAP_Y;
+/// Black cap on the hamburger's right edge so it meets the menu top border.
+pub const MENU_RIGHT_CAP: f32 =
+    MENU_BUTTON_TOP + MENU_BUTTON_SIZE - MENU_DROPDOWN_TOP - MENU_BORDER_WIDTH;
+/// Sharp corners so the overlap actually covers the title-bar seam.
+pub const MENU_RADIUS: f32 = 0.0;
+/// Shift the hamburger glyph toward the top border (px).
+pub const MENU_ICON_NUDGE_Y: f32 = 2.0;
+/// Top inset of the 18px glyph in the cell under the top strip.
+pub const MENU_ICON_PAD_TOP: f32 =
+    (MENU_BUTTON_SIZE - MENU_BORDER_WIDTH - BAR_ICON_SIZE) / 2.0 - MENU_ICON_NUDGE_Y;
 
 pub const CONTENT_PAD_X: f32 = 12.0;
 pub const CONTENT_PAD_Y: f32 = 8.0;

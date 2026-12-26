@@ -829,10 +829,15 @@ impl CompactApp {
                     .align_x(Alignment::Start)
                     .align_y(Alignment::Start)
                     .padding(Padding {
-                        top: BAR_HEIGHT,
-                        left: WINDOW_BORDER_WIDTH,
+                        top: MENU_DROPDOWN_TOP,
+                        left: MENU_LEFT,
                         ..Padding::default()
-                    })
+                    }),
+                container(hamburger_button(true, true)).padding(Padding {
+                    top: MENU_BUTTON_TOP,
+                    left: MENU_LEFT,
+                    ..Padding::default()
+                }),
             ]
             .width(Fill)
             .height(Fill)
@@ -875,25 +880,16 @@ impl CompactApp {
     }
 
     fn titlebar(&self) -> Element<'_, Message> {
-        let menu_highlighted = self.app.menu_open;
-        let menu_button = container(
-            icon_with_color(
-                icons::MENU,
-                BAR_ICON_SIZE,
-                if menu_highlighted { SOFT_BLACK } else { WHITE },
-            ),
-        )
-        .width(BAR_BUTTON_WIDTH)
-        .height(BAR_HEIGHT)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(move |_| container::Style {
-            background: Some(rgb(if menu_highlighted { LINE } else { SOFT_BLACK }).into()),
-            ..Default::default()
-        });
         let bar = container(
             row![
-                mouse_area(menu_button).on_press(Message::ToggleMenu),
+                container(hamburger_button(self.app.menu_open, !self.app.menu_open)).padding(
+                    Padding {
+                        top: MENU_BUTTON_TOP,
+                        left: MENU_LEFT,
+                        right: MENU_SHIFT_X,
+                        ..Padding::default()
+                    }
+                ),
                 label(copy::TITLE, BAR_TITLE_SIZE)
                     .font(weight(Weight::Semibold))
                     .width(Fill)
@@ -905,7 +901,7 @@ impl CompactApp {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
-                left: BAR_LEFT_PAD,
+                left: 0.0,
             }),
         )
         .width(Fill)
@@ -1575,72 +1571,23 @@ impl CompactApp {
     }
 
     fn menu_dropdown(&self) -> Element<'_, Message> {
-        let docker_item: Element<'_, Message> = mouse_area(
-            container(label(copy::MENU_DOCKER, FONT_SIZE))
-                .width(Fill)
-                .height(32.0)
-                .padding(Padding {
-                    left: 8.0,
-                    right: 8.0,
-                    ..Padding::default()
-                })
-                .align_y(Alignment::Center)
-                .style(|_| container::Style {
-                    background: Some(rgb(CARD).into()),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::OpenDocker)
-        .interaction(mouse::Interaction::Pointer)
-        .into();
-        let certs_item: Element<'_, Message> = mouse_area(
-            container(label(copy::MENU_CERTS, FONT_SIZE))
-                .width(Fill)
-                .height(32.0)
-                .padding(Padding {
-                    left: 8.0,
-                    right: 8.0,
-                    ..Padding::default()
-                })
-                .align_y(Alignment::Center)
-                .style(|_| container::Style {
-                    background: Some(rgb(CARD).into()),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::OpenCerts)
-        .interaction(mouse::Interaction::Pointer)
-        .into();
-        let about_item: Element<'_, Message> = mouse_area(
-            container(label(copy::MENU_ABOUT, FONT_SIZE))
-                .width(Fill)
-                .height(32.0)
-                .padding(Padding {
-                    left: 8.0,
-                    right: 8.0,
-                    ..Padding::default()
-                })
-                .align_y(Alignment::Center)
-                .style(|_| container::Style {
-                    background: Some(rgb(CARD).into()),
-                    ..Default::default()
-                }),
-        )
-        .on_press(Message::OpenAbout)
-        .interaction(mouse::Interaction::Pointer)
-        .into();
         container(
-            column![docker_item, certs_item, about_item]
-                .spacing(2.0)
-                .padding(4.0),
+            column![
+                menu_item(copy::MENU_DOCKER, Message::OpenDocker),
+                menu_item(copy::MENU_CERTS, Message::OpenCerts),
+                menu_item(copy::MENU_ABOUT, Message::OpenAbout),
+            ]
+            .spacing(2.0)
+            .padding(4.0),
         )
-        .width(160.0)
+        .width(Fill)
         .style(|_| container::Style {
-            background: Some(rgb(CARD).into()),
+            background: Some(rgb(SOFT_BLACK).into()),
+            text_color: Some(rgb(WHITE)),
             border: Border {
-                color: rgb(SOFT_BLACK),
-                width: 1.0,
-                radius: CONTROL_RADIUS.into(),
+                color: rgb(MENU_BORDER),
+                width: MENU_BORDER_WIDTH,
+                radius: MENU_RADIUS.into(),
             },
             ..Default::default()
         })
@@ -2166,6 +2113,95 @@ fn bar_button<'a>(icon: &'static [u8], align_x: Alignment) -> Element<'a, Messag
         .align_x(align_x)
         .align_y(Alignment::Center)
         .into()
+}
+
+fn menu_edge(color: u32) -> container::Style {
+    container::Style {
+        background: Some(rgb(color).into()),
+        ..Default::default()
+    }
+}
+
+fn hamburger_button(open: bool, interactive: bool) -> Element<'static, Message> {
+    let edge = if open { MENU_BORDER } else { SOFT_BLACK };
+    let icon = container(icon_with_color(icons::MENU, BAR_ICON_SIZE, WHITE))
+        .width(Fill)
+        .height(Fill)
+        .padding(Padding {
+            top: MENU_ICON_PAD_TOP,
+            ..Padding::default()
+        })
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Start);
+    let w = MENU_BORDER_WIDTH;
+    let chrome = column![
+        container(Space::new().width(Fill).height(w))
+            .width(Fill)
+            .height(w)
+            .style(move |_| menu_edge(edge)),
+        row![
+            container(Space::new().width(w).height(Fill))
+                .width(w)
+                .height(Fill)
+                .style(move |_| menu_edge(edge)),
+            icon,
+            column![
+                container(Space::new().width(w).height(Fill))
+                    .width(w)
+                    .height(Fill)
+                    .style(move |_| menu_edge(edge)),
+                container(Space::new().width(w).height(MENU_RIGHT_CAP))
+                    .width(w)
+                    .height(MENU_RIGHT_CAP)
+                    .style(|_| menu_edge(SOFT_BLACK)),
+            ]
+            .width(w),
+        ]
+        .height(Fill),
+    ];
+    let button = container(chrome)
+        .width(MENU_BUTTON_SIZE)
+        .height(MENU_BUTTON_SIZE)
+        .style(|_| container::Style {
+            background: Some(rgb(SOFT_BLACK).into()),
+            ..Default::default()
+        });
+    if interactive {
+        mouse_area(button).on_press(Message::ToggleMenu).into()
+    } else {
+        button.into()
+    }
+}
+
+fn menu_item(label_text: &'static str, message: Message) -> Element<'static, Message> {
+    button(
+        container(label(label_text, FONT_SIZE).color(rgb(WHITE)))
+            .width(Fill)
+            .height(Fill)
+            .padding(Padding {
+                left: 8.0,
+                right: 8.0,
+                ..Padding::default()
+            })
+            .align_x(Alignment::Start)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(32.0)
+    .padding(0)
+    .on_press(message)
+    .style(|_, status| {
+        let hovered = matches!(
+            status,
+            button::Status::Hovered | button::Status::Pressed
+        );
+        button::Style {
+            background: hovered.then(|| rgb(MENU_HOVER_BG).into()),
+            text_color: rgb(WHITE),
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
 fn spaced_label<'a>(content: &'static str, color: u32) -> Element<'a, Message> {
