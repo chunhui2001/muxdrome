@@ -110,3 +110,4 @@
 | 2026-12-20 | Phase 3 迭代 8：GUI 真机 Sign / Install、主屏图标、冷启动和网络设备验证完成 |
 | 2026-12-20 | 发布 v0.1.0：CLI/GUI 归档及 Apple Silicon / Intel GUI DMG（含 SHA-256）上传 GitHub Release；相关文档与路线图同步 |
 | 2026-12-26 | 撤回 v0.1.0 并重发：GUI DMG 改为 ad-hoc 签名（去掉 hardened runtime），修复 macOS 安装时「文件已损坏」 |
+| 2026-12-26 | 发布 v0.1.1：汉堡菜单与展开面板融成标题栏页签（iced / gpui）；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
