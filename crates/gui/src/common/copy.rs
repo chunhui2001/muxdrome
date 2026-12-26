@@ -73,6 +73,8 @@ pub const MENU_LOGS: &str = "Logs";
 pub const MENU_ABOUT: &str = "About";
 pub const LOGS_TITLE: &str = "Logs";
 pub const LOGS_EMPTY: &str = "Waiting for log lines…";
+pub const LOGS_COPY: &str = "Copy";
+pub const LOGS_CLEAR: &str = "Clear";
 
 // About page
 pub const ABOUT_DESCRIPTION: &str =

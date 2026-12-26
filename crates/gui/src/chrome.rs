@@ -55,6 +55,18 @@ pub fn start_resize(window: &dyn raw_window_handle::HasWindowHandle, edge: Resiz
     let _ = (window, edge);
 }
 
+/// True while the Logs window is in the native mouse-tracking resize loop.
+pub fn is_resizing() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_resizing()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
     x: f64,
@@ -169,6 +181,10 @@ mod macos {
     const STEP_NS: i64 = 45_000_000;
     static SHAKING: AtomicBool = AtomicBool::new(false);
     static RESIZING: AtomicBool = AtomicBool::new(false);
+
+    pub fn is_resizing() -> bool {
+        RESIZING.load(Ordering::SeqCst)
+    }
 
     pub fn shake(window: &dyn HasWindowHandle) {
         let Some(ns_window) = ns_window(window) else {
@@ -293,6 +309,11 @@ mod tests {
             w: 400.0,
             h: 300.0,
         }
+    }
+
+    #[test]
+    fn is_resizing_is_false_outside_the_drag_loop() {
+        assert!(!is_resizing());
     }
 
     #[test]

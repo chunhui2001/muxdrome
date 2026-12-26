@@ -66,6 +66,7 @@ impl LogRing {
     }
 
     fn push(&mut self, mut entry: LogEntry) {
+        entry.message = strip_ansi(&entry.message);
         if entry.message.is_empty() {
             return;
         }
@@ -102,6 +103,22 @@ pub fn snapshot() -> (u64, Vec<DisplayLine>) {
     lock_ring().snapshot()
 }
 
+/// Empty the Logs window ring. Seq starts again at 1.
+pub fn clear() {
+    let mut ring = lock_ring();
+    ring.lines.clear();
+    ring.next_seq = 1;
+    ring.generation = ring.generation.wrapping_add(1);
+}
+
+/// Body of the line with `seq`, if it is still on screen.
+pub fn line_body(lines: &[DisplayLine], seq: u64) -> Option<String> {
+    lines
+        .iter()
+        .find(|line| line.seq == seq)
+        .map(DisplayLine::body)
+}
+
 /// Inclusive row range in the Logs window (click, Shift-click, select all).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LineSelection {
@@ -133,6 +150,7 @@ impl LineSelection {
         }
     }
 
+    #[cfg(any(test, feature = "gpui"))]
     pub fn is_empty(&self) -> bool {
         self.anchor.is_none()
     }
@@ -195,6 +213,18 @@ impl LineSelection {
     }
 }
 
+/// Pixel slack when deciding the scrollbar is at the bottom.
+pub const SCROLL_BOTTOM_SLACK: f32 = 4.0;
+
+/// True when the vertical thumb is at (or within slack of) the end.
+///
+/// `offset_from_top` is how far the viewport has moved down from the start.
+/// `max_scroll` is `content_height - viewport_height` (zero if content fits).
+pub fn scrollbar_at_bottom(offset_from_top: f32, max_scroll: f32) -> bool {
+    let max = max_scroll.max(0.0);
+    max <= SCROLL_BOTTOM_SLACK || offset_from_top >= max - SCROLL_BOTTOM_SLACK
+}
+
 /// Digit count for the gutter, at least 4.
 pub fn gutter_digits(max_seq: u64) -> usize {
     let digits = if max_seq == 0 {
@@ -206,6 +236,7 @@ pub fn gutter_digits(max_seq: u64) -> usize {
 }
 
 /// Byte range of the level token on a body line, if any.
+#[cfg(any(test, feature = "gpui"))]
 pub fn level_span(line: &str) -> Option<(std::ops::Range<usize>, Level)> {
     let mut parts = line.split_whitespace();
     let _time = parts.next()?;
@@ -223,7 +254,24 @@ pub fn level_span(line: &str) -> Option<(std::ops::Range<usize>, Level)> {
 }
 
 fn format_body_line(time: &str, level: Level, module: &str, message: &str) -> String {
-    format!("{time}  {level:<5}  {module:<MODULE_WIDTH$}  {message}")
+    format!(
+        "{time}  {level:<5}  {module:<MODULE_WIDTH$}  {}",
+        strip_ansi(message)
+    )
+}
+
+/// Drop CSI color/style sequences (`ESC[…m`). The Logs window is not a TTY.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            while chars.next().is_some_and(|c| c != 'm') {}
+            continue;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn short_module(path: &str) -> String {
@@ -266,7 +314,7 @@ pub fn init() {
                 time: clock_hms_millis(&ts.to_string()),
                 level: record.level(),
                 module: record.module_path().unwrap_or("-").to_string(),
-                message: record.args().to_string(),
+                message: strip_ansi(&record.args().to_string()),
             });
             writeln!(
                 buf,
@@ -325,6 +373,24 @@ mod tests {
     }
 
     #[test]
+    fn clear_empties_ring_and_bumps_generation() {
+        with_ring(|| {
+            push_message("one");
+            let (gen, lines) = snapshot();
+            assert_eq!(lines.len(), 1);
+            clear();
+            let (next, lines) = snapshot();
+            assert!(lines.is_empty());
+            assert_ne!(next, gen);
+            push_message("two");
+            let (_, lines) = snapshot();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].seq, 1);
+            assert!(lines[0].body().contains("two"));
+        });
+    }
+
+    #[test]
     fn body_omits_seq_and_file() {
         let line = DisplayLine {
             seq: 12,
@@ -359,6 +425,15 @@ mod tests {
     }
 
     #[test]
+    fn scrollbar_at_bottom_follows_only_near_the_end() {
+        assert!(scrollbar_at_bottom(0.0, 0.0));
+        assert!(scrollbar_at_bottom(0.0, 3.0));
+        assert!(scrollbar_at_bottom(196.0, 200.0));
+        assert!(!scrollbar_at_bottom(100.0, 200.0));
+        assert!(!scrollbar_at_bottom(0.0, 200.0));
+    }
+
+    #[test]
     fn gutter_digits_are_at_least_four_then_grow() {
         assert_eq!(gutter_digits(12), 4);
         assert_eq!(gutter_digits(9999), 4);
@@ -388,6 +463,30 @@ mod tests {
     #[test]
     fn clock_strips_rfc3339_to_hms() {
         assert_eq!(clock_hms_millis("2026-12-26T22:31:04.120Z"), "22:31:04.120");
+    }
+
+    #[test]
+    fn strip_ansi_keeps_cjk() {
+        assert_eq!(
+            strip_ansi("team \u{1b}[32m张 春晖\u{1b}[0m id Y2N8B86PXV"),
+            "team 张 春晖 id Y2N8B86PXV"
+        );
+        assert_eq!(strip_ansi("plain"), "plain");
+        assert_eq!(strip_ansi("\u{1b}[0m"), "");
+    }
+
+    #[test]
+    fn ring_strips_ansi_from_message() {
+        with_ring(|| {
+            push_message("team \u{1b}[32m张 春晖\u{1b}[0m id Y2N8B86PXV");
+            let (_, lines) = snapshot();
+            assert_eq!(lines[0].message, "team 张 春晖 id Y2N8B86PXV");
+            let body = lines[0].body();
+            assert!(body.contains("张 春晖"));
+            assert!(!body.contains("[32m"));
+            assert!(!body.contains("[0m"));
+            assert!(!body.contains('\u{1b}'));
+        });
     }
 
     fn selection_lines() -> Vec<DisplayLine> {

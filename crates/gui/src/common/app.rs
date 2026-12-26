@@ -108,6 +108,8 @@ pub struct GuiApp {
     anisette_probe_armed: bool,
     pending_email: Option<String>,
     pending_password: Option<String>,
+    retry_password: Option<String>,
+    anisette_auto_submit: bool,
     user_cancelled: bool,
     last_device_search: Option<Instant>,
 }
@@ -164,6 +166,8 @@ impl Default for GuiApp {
             anisette_probe_armed: false,
             pending_email: None,
             pending_password: None,
+            retry_password: None,
+            anisette_auto_submit: false,
             user_cancelled: false,
             last_device_search: None,
         }
@@ -190,17 +194,46 @@ impl GuiApp {
         }
     }
 
+    /// True while a connect/sign worker is in flight and not waiting for the user.
+    fn menu_blocked(&self) -> bool {
+        self.busy && self.prompt.is_none()
+    }
+
+    fn wizard_screen_from_prompt(&self) -> Option<Screen> {
+        Some(match self.prompt.as_ref()? {
+            Prompt::Anisette { .. } => Screen::Anisette,
+            Prompt::TwoFactor { .. } => Screen::TwoFactor,
+            Prompt::Password { .. }
+            | Prompt::ConnectAccount { .. }
+            | Prompt::ExistingAccount { .. } => Screen::Login,
+            Prompt::Text { .. } => return None,
+        })
+    }
+
     pub fn toggle_menu(&mut self) {
-        if self.busy {
-            return;
-        }
-        // Menu is just an overlay; it does not change the current screen.
-        // Returning from Doctor/Certs/About is only via the Back button.
+        // Overlay only; Logs is a separate window. Doctor/About/Certs stay
+        // blocked while a worker is in flight so the wizard screen is not lost.
         self.menu_open = !self.menu_open;
     }
 
+    pub fn close_menu(&mut self) {
+        self.menu_open = false;
+    }
+
+    pub fn menu_doctor_enabled(&self) -> bool {
+        !self.menu_blocked()
+    }
+
+    pub fn menu_about_enabled(&self) -> bool {
+        !self.menu_blocked()
+    }
+
+    pub fn menu_certs_enabled(&self) -> bool {
+        !self.busy && !self.certs_loading && !self.revoking
+    }
+
     pub fn open_doctor(&mut self) {
-        if self.busy {
+        if self.menu_blocked() {
             return;
         }
         self.menu_open = false;
@@ -208,7 +241,7 @@ impl GuiApp {
     }
 
     pub fn open_certs(&mut self) -> bool {
-        if self.busy {
+        if self.busy || self.certs_loading || self.revoking {
             return false;
         }
         self.menu_open = false;
@@ -219,7 +252,7 @@ impl GuiApp {
     }
 
     pub fn open_about(&mut self) {
-        if self.busy {
+        if self.menu_blocked() {
             return;
         }
         self.menu_open = false;
@@ -227,6 +260,10 @@ impl GuiApp {
     }
 
     pub fn back_from_menu_page(&mut self) {
+        if let Some(screen) = self.wizard_screen_from_prompt() {
+            self.screen = screen;
+            return;
+        }
         self.screen = if self.selected_ipa.is_some() {
             Screen::IpaPreview
         } else {
@@ -235,10 +272,13 @@ impl GuiApp {
     }
 
     pub fn begin_certs_refresh(&mut self) -> bool {
-        if self.certs_loading {
+        if self.certs_loading || self.busy || self.revoking {
             return false;
         }
         self.certs_loading = true;
+        self.bridge.reset();
+        self.prompt = None;
+        self.prompt_key.clear();
         true
     }
 
@@ -248,6 +288,14 @@ impl GuiApp {
     ) {
         self.certs_loading = false;
         self.certs_loaded = true;
+        self.prompt = None;
+        self.prompt_key.clear();
+        self.screen = Screen::Certs;
+        if self.user_cancelled {
+            self.user_cancelled = false;
+            self.certs_error = None;
+            return;
+        }
         match result {
             Ok(certs) => {
                 self.certs = certs;
@@ -255,14 +303,14 @@ impl GuiApp {
             }
             Err(error) => {
                 self.certs.clear();
-                self.certs_error = Some(error);
+                self.certs_error = Some(window_error(&error));
             }
         }
     }
 
     /// Request revoke confirmation for the certificate at `index`.
     pub fn request_revoke(&mut self, index: usize) -> bool {
-        if self.busy || self.revoking {
+        if self.busy || self.revoking || self.certs_loading {
             return false;
         }
         if index >= self.certs.len() {
@@ -278,7 +326,7 @@ impl GuiApp {
 
     /// Begin the revoke request. Returns the serial number to revoke.
     pub fn begin_revoke(&mut self) -> Option<String> {
-        if self.busy || self.revoking {
+        if self.busy || self.revoking || self.certs_loading {
             return None;
         }
         let index = self.revoke_confirm?;
@@ -289,11 +337,21 @@ impl GuiApp {
         }
         self.revoke_confirm = None;
         self.revoking = true;
+        self.bridge.reset();
+        self.prompt = None;
+        self.prompt_key.clear();
         Some(serial)
     }
 
     pub fn finish_revoke(&mut self, result: Result<(), String>) {
         self.revoking = false;
+        self.prompt = None;
+        self.prompt_key.clear();
+        self.screen = Screen::Certs;
+        if self.user_cancelled {
+            self.user_cancelled = false;
+            return;
+        }
         match result {
             Ok(()) => {
                 self.certs_error = None;
@@ -301,7 +359,7 @@ impl GuiApp {
                 self.certs_loaded = false;
             }
             Err(error) => {
-                self.certs_error = Some(error);
+                self.certs_error = Some(window_error(&error));
             }
         }
     }
@@ -501,12 +559,14 @@ impl GuiApp {
             return;
         }
         self.error = None;
+        self.retry_password = None;
+        self.anisette_auto_submit = false;
         self.screen = Screen::Home;
     }
 
     /// LOGIN: start core connect and auto-answer account / password prompts.
     pub fn begin_login(&mut self, email: String, password: String) -> Option<GuiBridge> {
-        if self.busy {
+        if self.busy || self.certs_loading || self.revoking {
             return None;
         }
         let email = email.trim().to_string();
@@ -520,6 +580,7 @@ impl GuiApp {
         }
         self.login_email = email.clone();
         self.pending_email = Some(email);
+        self.retry_password = Some(password.clone());
         self.pending_password = Some(password);
         self.busy = true;
         self.error = None;
@@ -543,14 +604,18 @@ impl GuiApp {
         self.two_factor_methods = false;
         if self.user_cancelled {
             self.user_cancelled = false;
+            self.retry_password = None;
+            self.anisette_auto_submit = false;
             self.error = None;
             self.screen = Screen::Login;
             return;
         }
-        self.anisette_extras.clear();
-        self.anisette_draft.clear();
         match result {
             Ok(()) => {
+                self.retry_password = None;
+                self.anisette_auto_submit = false;
+                self.anisette_extras.clear();
+                self.anisette_draft.clear();
                 self.error = None;
                 self.screen = Screen::Home;
             }
@@ -561,6 +626,10 @@ impl GuiApp {
                     self.screen = Screen::Anisette;
                     self.anisette_probe_armed = true;
                 } else {
+                    self.retry_password = None;
+                    self.anisette_auto_submit = false;
+                    self.anisette_extras.clear();
+                    self.anisette_draft.clear();
                     self.screen = Screen::Login;
                 }
             }
@@ -849,7 +918,7 @@ impl GuiApp {
                 }
             }
         }
-        if self.busy {
+        if self.busy || self.certs_loading || self.revoking {
             let next = self.bridge.take_prompt();
             if let Some(prompt) = next.as_ref() {
                 if self.try_auto_answer(prompt) {
@@ -905,6 +974,11 @@ impl GuiApp {
                 } else {
                     false
                 }
+            }
+            Prompt::Anisette { .. } if self.anisette_auto_submit => {
+                self.anisette_auto_submit = false;
+                self.bridge.submit_text(self.anisette_extras.join("\n"));
+                true
             }
             Prompt::Text { prompt } if self.signing && prompt.contains("Connect now?") => {
                 self.bridge.submit_text("y".into());
@@ -1072,22 +1146,41 @@ impl GuiApp {
         self.submit_text(extras);
     }
 
-    pub fn submit_anisette(&mut self) {
-        if self.anisette_checking()
-            || self.anisette_pending_extra.is_some()
-            || !matches!(self.prompt, Some(Prompt::Anisette { .. }))
-        {
-            return;
+    /// Continue on the Anisette page. Returns a new connect bridge when retrying
+    /// after a failed connect (the worker prompt is already gone).
+    pub fn submit_anisette(&mut self) -> Option<GuiBridge> {
+        if self.anisette_checking() || self.anisette_pending_extra.is_some() {
+            return None;
         }
-        if !self.anisette_draft.trim().is_empty() {
-            self.anisette_continue_after_add = true;
-            self.add_anisette_extra();
-            if self.anisette_pending_extra.is_none() {
-                self.anisette_continue_after_add = false;
+        if matches!(self.prompt, Some(Prompt::Anisette { .. })) {
+            if !self.anisette_draft.trim().is_empty() {
+                self.anisette_continue_after_add = true;
+                self.add_anisette_extra();
+                if self.anisette_pending_extra.is_none() {
+                    self.anisette_continue_after_add = false;
+                }
+                return None;
             }
-            return;
+            self.finish_anisette_submit();
+            return None;
         }
-        self.finish_anisette_submit();
+        self.retry_connect_from_anisette()
+    }
+
+    fn retry_connect_from_anisette(&mut self) -> Option<GuiBridge> {
+        if self.busy || self.screen != Screen::Anisette {
+            return None;
+        }
+        let password = self.retry_password.clone()?;
+        let email = self.login_email.clone();
+        self.anisette_auto_submit = true;
+        let bridge = self.begin_login(email, password)?;
+        self.screen = Screen::Anisette;
+        Some(bridge)
+    }
+
+    pub fn should_keep_login_password(&self) -> bool {
+        self.retry_password.is_some()
     }
 
     /// Login request is in flight. A password retry prompt is waiting for input.
@@ -1234,6 +1327,12 @@ impl GuiApp {
     }
 
     pub fn cancel_connect(&mut self) {
+        if self.certs_loading || self.revoking {
+            self.user_cancelled = true;
+            self.bridge.cancel();
+            self.clear_prompt();
+            return;
+        }
         if !self.busy {
             self.back_from_wizard();
             return;
@@ -1296,7 +1395,7 @@ impl GuiApp {
 
 fn message_looks_like_anisette(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("anisette")
+    lower.contains("anisette") || message == muxdrome_core::GSA_UNAVAILABLE
 }
 
 /// Result of requesting an install from the shell.
@@ -1783,6 +1882,58 @@ mod tests {
 
         app.toggle_menu();
         assert!(!app.menu_open);
+
+        app.toggle_menu();
+        assert!(app.menu_open);
+        app.close_menu();
+        assert!(!app.menu_open);
+        app.close_menu();
+        assert!(!app.menu_open);
+    }
+
+    fn anisette_prompt() -> Prompt {
+        Prompt::Anisette {
+            current: None,
+            suggestions: Vec::new(),
+            extras: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn hamburger_opens_while_anisette_prompt_is_waiting() {
+        let mut app = GuiApp::new();
+        app.busy = true;
+        app.screen = Screen::Anisette;
+        app.prompt = Some(anisette_prompt());
+        app.toggle_menu();
+        assert!(app.menu_open);
+        app.open_doctor();
+        assert_eq!(app.screen, Screen::Doctor);
+        app.back_from_menu_page();
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(!app.open_certs());
+        assert!(app.menu_doctor_enabled());
+        assert!(app.menu_about_enabled());
+        assert!(!app.menu_certs_enabled());
+    }
+
+    #[test]
+    fn hamburger_opens_while_connect_is_in_flight() {
+        let mut app = GuiApp::new();
+        app.busy = true;
+        app.screen = Screen::Anisette;
+        app.toggle_menu();
+        assert!(app.menu_open);
+        app.open_doctor();
+        assert_eq!(app.screen, Screen::Anisette);
+        app.open_about();
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(!app.open_certs());
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(app.menu_open);
+        assert!(!app.menu_doctor_enabled());
+        assert!(!app.menu_about_enabled());
+        assert!(!app.menu_certs_enabled());
     }
 
     #[test]
@@ -1807,6 +1958,63 @@ mod tests {
         assert!(app.open_certs());
         assert!(!app.menu_open);
         assert_eq!(app.screen, Screen::Certs);
+    }
+
+    #[test]
+    fn finish_certs_refresh_returns_to_certs_from_two_factor() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::TwoFactor;
+        app.certs_loading = true;
+        app.finish_certs_refresh(Err(
+            "login failed: verification code failed; run muxdrome connect again".into(),
+        ));
+        assert_eq!(app.screen, Screen::Certs);
+        assert!(!app.certs_loading);
+        assert_eq!(
+            app.certs_error.as_deref(),
+            Some("login failed: verification code failed. Try again.")
+        );
+    }
+
+    #[test]
+    fn begin_login_is_blocked_while_certs_load() {
+        let mut app = GuiApp::new();
+        app.certs_loading = true;
+        assert!(app
+            .begin_login("dev@example.com".into(), "secret".into())
+            .is_none());
+    }
+
+    #[test]
+    fn finish_revoke_returns_to_certs_from_two_factor() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::TwoFactor;
+        app.revoking = true;
+        app.certs_loaded = true;
+        app.finish_revoke(Err(
+            "login failed: verification code failed; run muxdrome connect again".into(),
+        ));
+        assert_eq!(app.screen, Screen::Certs);
+        assert!(!app.revoking);
+        assert!(app.certs_loaded);
+        assert_eq!(
+            app.certs_error.as_deref(),
+            Some("login failed: verification code failed. Try again.")
+        );
+    }
+
+    #[test]
+    fn cancel_connect_aborts_certs_two_factor() {
+        let mut app = GuiApp::new();
+        app.certs_loading = true;
+        app.screen = Screen::TwoFactor;
+        app.cancel_connect();
+        assert!(app.user_cancelled);
+        assert_eq!(app.screen, Screen::TwoFactor);
+        app.finish_certs_refresh(Err("cancelled".into()));
+        assert_eq!(app.screen, Screen::Certs);
+        assert!(!app.certs_loading);
+        assert!(app.certs_error.is_none());
     }
 
     #[test]
@@ -2003,6 +2211,44 @@ mod tests {
         assert!(app.anisette_checking());
         app.submit_anisette();
         assert!(app.anisette_checking());
+    }
+
+    #[test]
+    fn continue_after_anisette_failure_restarts_connect() {
+        let mut app = GuiApp::new();
+        assert!(app
+            .begin_login("dev@example.com".into(), "secret".into())
+            .is_some());
+        app.finish_connect(Err(
+            "Could not connect using any Anisette server:\n  - https://ani.iloader.app".into(),
+        ));
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(!app.busy);
+        assert!(app.should_keep_login_password());
+        let retry = app.submit_anisette();
+        assert!(retry.is_some());
+        assert!(app.busy);
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(app.anisette_checking());
+    }
+
+    #[test]
+    fn gsa_unavailable_keeps_anisette_screen() {
+        let mut app = GuiApp::new();
+        assert!(app
+            .begin_login("dev@example.com".into(), "secret".into())
+            .is_some());
+        app.finish_connect(Err(muxdrome_core::GSA_UNAVAILABLE.into()));
+        assert_eq!(app.screen, Screen::Anisette);
+        assert!(app.should_keep_login_password());
+    }
+
+    #[test]
+    fn continue_without_prompt_or_password_is_noop() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::Anisette;
+        assert!(app.submit_anisette().is_none());
+        assert!(!app.busy);
     }
 
     #[test]

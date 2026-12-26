@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use iced::advanced::text as iced_text;
 use iced::font::Weight;
+use iced::widget::scrollable::Viewport;
 use iced::widget::text::Shaping;
 use iced::widget::{
     button, canvas, column, container, mouse_area, row, scrollable, stack, svg, text, text_editor,
@@ -38,6 +39,7 @@ struct FontSet {
     text: Font,
     button: Font,
     toggle: Font,
+    log: Font,
 }
 
 static FONTS: OnceLock<FontSet> = OnceLock::new();
@@ -47,6 +49,7 @@ const DEVICE_OPTION_GAP: f32 = 2.0;
 const DEVICE_OPTION_HEIGHT: f32 = 46.0;
 const DEVICE_OPTION_MARK_WIDTH: f32 = 14.0;
 const MAX_VISIBLE_DEVICE_OPTIONS: usize = 10;
+const LOG_SCROLL_ID: &str = "log-scroll";
 
 fn font_set() -> &'static FontSet {
     FONTS
@@ -89,6 +92,7 @@ pub fn run() -> anyhow::Result<()> {
         text: loaded.text,
         button: loaded.button,
         toggle: loaded.toggle,
+        log: loaded.log,
     });
     ::iced::daemon(CompactApp::boot, CompactApp::update, CompactApp::view)
         .title(CompactApp::title)
@@ -137,7 +141,10 @@ struct CompactApp {
     log_lines: Vec<logging::DisplayLine>,
     log_generation: u64,
     log_selection: logging::LineSelection,
+    log_follow_bottom: bool,
     log_modifiers: keyboard::Modifiers,
+    log_cursor: Point,
+    log_context: Option<(Option<u64>, Point)>,
     last_height: f32,
     email: String,
     password: String,
@@ -166,7 +173,10 @@ impl Default for CompactApp {
             log_lines: Vec::new(),
             log_generation: 0,
             log_selection: logging::LineSelection::default(),
+            log_follow_bottom: true,
             log_modifiers: keyboard::Modifiers::default(),
+            log_cursor: Point::ORIGIN,
+            log_context: None,
             last_height: crate::common::HOME_HEIGHT,
             email: String::new(),
             password: String::new(),
@@ -217,15 +227,22 @@ enum Message {
     CancelRevoke,
     RevokeFinished(Result<(), String>),
     ToggleMenu,
+    CloseMenu,
     OpenDocker,
     OpenCerts,
     OpenLogs,
     LogWindowReady(window::Id),
     WindowClosed(window::Id),
     OpenAbout,
+    LogScrolled(Viewport),
     SelectLogLine(u64),
     SelectAllLogs(window::Id),
     CopyLogs(window::Id),
+    LogCursor(window::Id, Point),
+    OpenLogContext(Option<u64>),
+    CloseLogContext,
+    CopyLogLine,
+    ClearLogs,
     LogModifiers(keyboard::Modifiers),
     BackFromMenuPage,
     ToggleDeviceDropdown,
@@ -294,15 +311,22 @@ impl std::fmt::Debug for Message {
             Self::CancelRevoke => f.write_str("CancelRevoke"),
             Self::RevokeFinished(_) => f.write_str("RevokeFinished"),
             Self::ToggleMenu => f.write_str("ToggleMenu"),
+            Self::CloseMenu => f.write_str("CloseMenu"),
             Self::OpenDocker => f.write_str("OpenDocker"),
             Self::OpenCerts => f.write_str("OpenCerts"),
             Self::OpenLogs => f.write_str("OpenLogs"),
             Self::LogWindowReady(_) => f.write_str("LogWindowReady"),
             Self::WindowClosed(_) => f.write_str("WindowClosed"),
             Self::OpenAbout => f.write_str("OpenAbout"),
+            Self::LogScrolled(_) => f.write_str("LogScrolled"),
             Self::SelectLogLine(_) => f.write_str("SelectLogLine"),
             Self::SelectAllLogs(_) => f.write_str("SelectAllLogs"),
             Self::CopyLogs(_) => f.write_str("CopyLogs"),
+            Self::LogCursor(_, _) => f.write_str("LogCursor"),
+            Self::OpenLogContext(_) => f.write_str("OpenLogContext"),
+            Self::CloseLogContext => f.write_str("CloseLogContext"),
+            Self::CopyLogLine => f.write_str("CopyLogLine"),
+            Self::ClearLogs => f.write_str("ClearLogs"),
             Self::LogModifiers(_) => f.write_str("LogModifiers"),
             Self::BackFromMenuPage => f.write_str("BackFromMenuPage"),
             Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
@@ -365,6 +389,9 @@ impl CompactApp {
                 iced::Event::Window(window::Event::FilesHoveredLeft) => {
                     Some(Message::FileHoverEnded)
                 }
+                iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    Some(Message::LogCursor(id, position))
+                }
                 iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                     Some(Message::LogModifiers(modifiers))
                 }
@@ -409,7 +436,10 @@ impl CompactApp {
         if !self.app.begin_certs_refresh() {
             return Task::none();
         }
-        Task::perform(certs_on_worker(), Message::CertsLoaded)
+        Task::perform(
+            certs_on_worker(self.app.bridge.clone()),
+            Message::CertsLoaded,
+        )
     }
 
     fn start_ipa_inspection(&mut self, path: PathBuf) -> Task<Message> {
@@ -593,8 +623,7 @@ impl CompactApp {
                 if self.app.begin_device_refresh() {
                     return Task::perform(devices_on_worker(), Message::DevicesLoaded);
                 }
-                self.sync_log_lines();
-                Task::none()
+                self.sync_log_lines()
             }
             Message::OpenWizard => {
                 self.app.open_connect_wizard();
@@ -702,6 +731,12 @@ impl CompactApp {
                 self.app.toggle_menu();
                 Task::none()
             }
+            Message::CloseMenu => {
+                self.doctor_copied = false;
+                self.doctor_copy_feedback_until = None;
+                self.app.close_menu();
+                Task::none()
+            }
             Message::OpenDocker => {
                 self.app.open_doctor();
                 if self.app.screen == Screen::Doctor {
@@ -716,7 +751,7 @@ impl CompactApp {
                 Task::none()
             }
             Message::OpenLogs => {
-                self.app.menu_open = false;
+                self.app.close_menu();
                 self.open_log_window()
             }
             Message::LogWindowReady(id) => window::run(id, |handle| {
@@ -731,12 +766,22 @@ impl CompactApp {
             Message::WindowClosed(id) => {
                 if self.log_window_id == Some(id) {
                     self.log_window_id = None;
+                    self.log_context = None;
                     Task::none()
                 } else if self.window_id == Some(id) {
                     self.close_all_windows()
                 } else {
                     Task::none()
                 }
+            }
+            Message::LogScrolled(viewport) => {
+                let view = viewport.bounds().height;
+                let content = viewport.content_bounds().height;
+                self.log_follow_bottom = logging::scrollbar_at_bottom(
+                    viewport.absolute_offset().y,
+                    (content - view).max(0.0),
+                );
+                Task::none()
             }
             Message::SelectLogLine(seq) => {
                 if self.log_modifiers.shift() {
@@ -758,6 +803,42 @@ impl CompactApp {
                 } else {
                     Task::none()
                 }
+            }
+            Message::LogCursor(id, position) => {
+                if self.log_window_id == Some(id) {
+                    self.log_cursor = position;
+                }
+                Task::none()
+            }
+            Message::OpenLogContext(seq) => {
+                if let Some(seq) = seq {
+                    self.log_selection.click(seq);
+                }
+                self.log_context = Some((seq, self.log_cursor));
+                Task::none()
+            }
+            Message::CloseLogContext => {
+                self.log_context = None;
+                Task::none()
+            }
+            Message::CopyLogLine => {
+                let text = self
+                    .log_context
+                    .and_then(|(seq, _)| seq)
+                    .and_then(|seq| logging::line_body(&self.log_lines, seq))
+                    .unwrap_or_default();
+                self.log_context = None;
+                if text.is_empty() {
+                    Task::none()
+                } else {
+                    iced::clipboard::write(text)
+                }
+            }
+            Message::ClearLogs => {
+                self.log_context = None;
+                self.log_selection = logging::LineSelection::default();
+                logging::clear();
+                self.sync_log_lines()
             }
             Message::LogModifiers(modifiers) => {
                 self.log_modifiers = modifiers;
@@ -791,7 +872,10 @@ impl CompactApp {
             Message::ConfirmRevoke => {
                 if let Some(serial) = self.app.begin_revoke() {
                     return Task::perform(
-                        crate::common::status::revoke_cert_on_worker(serial),
+                        crate::common::status::revoke_cert_on_worker(
+                            serial,
+                            self.app.bridge.clone(),
+                        ),
                         Message::RevokeFinished,
                     );
                 }
@@ -799,8 +883,9 @@ impl CompactApp {
             }
             Message::RevokeFinished(result) => {
                 self.app.finish_revoke(result);
-                if self.app.screen == Screen::Certs && !self.app.revoking {
-                    // Refresh the list after revoke.
+                if !self.app.certs_loaded && self.app.screen == Screen::Certs && !self.app.revoking
+                {
+                    // Refresh the list after a successful revoke.
                     return self.start_certs_refresh();
                 }
                 Task::none()
@@ -866,7 +951,9 @@ impl CompactApp {
             }
             Message::ConnectFinished(result) => {
                 self.app.finish_connect(result);
-                self.hide_password();
+                if !self.app.should_keep_login_password() {
+                    self.hide_password();
+                }
                 self.code.clear();
                 self.start_refresh()
             }
@@ -889,9 +976,14 @@ impl CompactApp {
             }
             Message::SubmitAnisette => {
                 self.app.anisette_draft = self.anisette.clone();
-                self.app.submit_anisette();
+                let retry = self.app.submit_anisette();
                 self.anisette = self.app.anisette_draft.clone();
-                Task::none()
+                match retry {
+                    Some(bridge) => {
+                        Task::perform(connect_on_worker(bridge), Message::ConnectFinished)
+                    }
+                    None => Task::none(),
+                }
             }
             Message::CodeChanged(value) => {
                 self.code = value;
@@ -943,10 +1035,11 @@ impl CompactApp {
         if let Some(id) = self.log_window_id {
             return window::gain_focus(id);
         }
-        self.sync_log_lines();
+        self.log_follow_bottom = true;
+        let follow = self.sync_log_lines();
         let (id, opened) = window::open(log_window_settings());
         self.log_window_id = Some(id);
-        opened.map(Message::LogWindowReady)
+        Task::batch([follow, opened.map(Message::LogWindowReady)])
     }
 
     fn close_all_windows(&mut self) -> Task<Message> {
@@ -961,14 +1054,23 @@ impl CompactApp {
         Task::batch(tasks)
     }
 
-    fn sync_log_lines(&mut self) {
+    fn sync_log_lines(&mut self) -> Task<Message> {
         let (generation, lines) = logging::snapshot();
         if generation == self.log_generation {
-            return;
+            return Task::none();
         }
         self.log_generation = generation;
         self.log_selection.retain(&lines);
+        if let Some((Some(seq), _)) = self.log_context {
+            if logging::line_body(&lines, seq).is_none() {
+                self.log_context = None;
+            }
+        }
         self.log_lines = lines;
+        if !self.log_follow_bottom {
+            return Task::none();
+        }
+        iced::widget::operation::snap_to_end(LOG_SCROLL_ID)
     }
 
     fn sync_drafts(&mut self) {
@@ -1009,16 +1111,14 @@ impl CompactApp {
         let mut content: Element<'_, Message> = if self.app.menu_open {
             stack![
                 base_content,
-                container(self.menu_dropdown())
-                    .width(Fill)
-                    .height(Fill)
-                    .align_x(Alignment::Start)
-                    .align_y(Alignment::Start)
-                    .padding(Padding {
-                        top: MENU_DROPDOWN_TOP,
-                        left: MENU_LEFT,
-                        ..Padding::default()
-                    }),
+                mouse_area(Space::new().width(Fill).height(Fill))
+                    .on_press(Message::CloseMenu)
+                    .interaction(mouse::Interaction::Idle),
+                container(self.menu_dropdown()).padding(Padding {
+                    top: MENU_DROPDOWN_TOP,
+                    left: MENU_LEFT,
+                    ..Padding::default()
+                }),
                 container(hamburger_button(true, true)).padding(Padding {
                     top: MENU_BUTTON_TOP,
                     left: MENU_LEFT,
@@ -1109,97 +1209,123 @@ impl CompactApp {
                 },
                 ..Default::default()
             });
-        stack![frame, log_resize_overlay()]
+        if let Some((seq, point)) = self.log_context {
+            stack![
+                frame,
+                log_resize_overlay(),
+                log_context_overlay(point, seq.is_some())
+            ]
             .width(Fill)
             .height(Fill)
             .into()
+        } else {
+            stack![frame, log_resize_overlay()]
+                .width(Fill)
+                .height(Fill)
+                .into()
+        }
     }
 
     fn log_body(&self) -> Element<'_, Message> {
-        if self.log_lines.is_empty() {
-            return container(
+        let wrapping = if crate::chrome::is_resizing() {
+            text::Wrapping::None
+        } else {
+            text::Wrapping::WordOrGlyph
+        };
+        let inner: Element<'_, Message> = if self.log_lines.is_empty() {
+            container(
                 label(copy::LOGS_EMPTY, SMALL_SIZE)
-                    .font(Font::MONOSPACE)
+                    .font(font_set().log)
+                    .shaping(log_line_shaping(copy::LOGS_EMPTY))
                     .color(rgb(MUTED)),
             )
             .width(Fill)
             .height(Fill)
             .padding(8.0)
-            .into();
-        }
-        let digits =
-            logging::gutter_digits(self.log_lines.last().map(|line| line.seq).unwrap_or(0));
-        let gutter_width = log_gutter_width(digits);
-        let mut rows = column![];
-        for line in &self.log_lines {
-            let selected = self.log_selection.contains(&self.log_lines, line.seq);
-            let seq_color = if selected { TEXT } else { MUTED };
-            let body_color = match line.level {
-                log::Level::Error => DANGER,
-                _ => TEXT,
-            };
-            let gutter_bg = if selected {
-                DROP_HOVER_BG
-            } else {
-                LOG_GUTTER_BG
-            };
-            let body_bg = if selected { DROP_HOVER_BG } else { BODY };
-            let gutter = container(
-                label(line.seq.to_string(), SMALL_SIZE)
-                    .font(Font::MONOSPACE)
-                    .color(rgb(seq_color))
-                    .width(Fill)
-                    .align_x(Alignment::End),
-            )
-            .width(gutter_width)
-            .height(Fill)
-            .padding(Padding {
-                top: 1.0,
-                right: 6.0,
-                bottom: 1.0,
-                left: 6.0,
-            })
-            .style(move |_| container::Style {
-                background: Some(rgb(gutter_bg).into()),
-                ..Default::default()
-            });
-            let rule = container(Space::new().width(1.0).height(Fill))
-                .width(1.0)
-                .style(|_| container::Style {
-                    background: Some(rgb(LINE).into()),
+            .into()
+        } else {
+            let digits =
+                logging::gutter_digits(self.log_lines.last().map(|line| line.seq).unwrap_or(0));
+            let gutter_width = log_gutter_width(digits);
+            let mut rows = column![];
+            for line in &self.log_lines {
+                let selected = self.log_selection.contains(&self.log_lines, line.seq);
+                let seq_color = if selected { TEXT } else { MUTED };
+                let body_color = match line.level {
+                    log::Level::Error => DANGER,
+                    _ => TEXT,
+                };
+                let gutter_bg = if selected {
+                    LOG_GUTTER_SELECTED_BG
+                } else {
+                    LOG_GUTTER_BG
+                };
+                let body_bg = if selected { DROP_HOVER_BG } else { BODY };
+                let gutter = container(
+                    label(line.seq.to_string(), SMALL_SIZE)
+                        .font(font_set().log)
+                        .color(rgb(seq_color))
+                        .width(Fill)
+                        .align_x(Alignment::End),
+                )
+                .width(gutter_width)
+                .height(Fill)
+                .padding(Padding {
+                    top: 1.0,
+                    right: 6.0,
+                    bottom: 1.0,
+                    left: 6.0,
+                })
+                .style(move |_| container::Style {
+                    background: Some(rgb(gutter_bg).into()),
                     ..Default::default()
                 });
-            let body = container(
-                label(line.body(), SMALL_SIZE)
-                    .font(Font::MONOSPACE)
-                    .color(rgb(body_color))
-                    .wrapping(text::Wrapping::WordOrGlyph)
-                    .width(Fill),
-            )
-            .width(Fill)
-            .padding(Padding {
-                top: 1.0,
-                right: 8.0,
-                bottom: 1.0,
-                left: 8.0,
-            })
-            .style(move |_| container::Style {
-                background: Some(rgb(body_bg).into()),
-                ..Default::default()
-            });
-            rows = rows.push(
-                mouse_area(
-                    row![gutter, rule, body]
-                        .width(Fill)
-                        .align_y(Alignment::Start),
+                let rule = container(Space::new().width(1.0).height(Fill))
+                    .width(1.0)
+                    .style(|_| container::Style {
+                        background: Some(rgb(LINE).into()),
+                        ..Default::default()
+                    });
+                let body_text = line.body();
+                let shaping = log_line_shaping(&body_text);
+                let body = container(
+                    label(body_text, SMALL_SIZE)
+                        .font(font_set().log)
+                        .shaping(shaping)
+                        .color(rgb(body_color))
+                        .wrapping(wrapping)
+                        .width(Fill),
                 )
-                .on_press(Message::SelectLogLine(line.seq)),
-            );
-        }
-        scrollable(rows)
-            .anchor_bottom()
-            .width(Fill)
-            .height(Fill)
+                .width(Fill)
+                .padding(Padding {
+                    top: 1.0,
+                    right: 8.0,
+                    bottom: 1.0,
+                    left: 8.0,
+                })
+                .style(move |_| container::Style {
+                    background: Some(rgb(body_bg).into()),
+                    ..Default::default()
+                });
+                rows = rows.push(
+                    mouse_area(
+                        row![gutter, rule, body]
+                            .width(Fill)
+                            .align_y(Alignment::Start),
+                    )
+                    .on_press(Message::SelectLogLine(line.seq))
+                    .on_right_press(Message::OpenLogContext(Some(line.seq))),
+                );
+            }
+            scrollable(rows)
+                .id(LOG_SCROLL_ID)
+                .on_scroll(Message::LogScrolled)
+                .width(Fill)
+                .height(Fill)
+                .into()
+        };
+        mouse_area(inner)
+            .on_right_press(Message::OpenLogContext(None))
             .into()
     }
 
@@ -1892,10 +2018,22 @@ impl CompactApp {
     fn menu_dropdown(&self) -> Element<'_, Message> {
         container(
             column![
-                menu_item(copy::MENU_DOCKER, Message::OpenDocker),
-                menu_item(copy::MENU_CERTS, Message::OpenCerts),
-                menu_item(copy::MENU_LOGS, Message::OpenLogs),
-                menu_item(copy::MENU_ABOUT, Message::OpenAbout),
+                menu_item(
+                    copy::MENU_DOCKER,
+                    Message::OpenDocker,
+                    self.app.menu_doctor_enabled(),
+                ),
+                menu_item(
+                    copy::MENU_CERTS,
+                    Message::OpenCerts,
+                    self.app.menu_certs_enabled(),
+                ),
+                menu_item(copy::MENU_LOGS, Message::OpenLogs, true),
+                menu_item(
+                    copy::MENU_ABOUT,
+                    Message::OpenAbout,
+                    self.app.menu_about_enabled(),
+                ),
             ]
             .spacing(2.0)
             .padding(4.0),
@@ -2399,6 +2537,14 @@ fn label<'a>(content: impl text::IntoFragment<'a>, size: f32) -> text::Text<'a> 
     text(content).size(size).line_height(LINE_HEIGHT)
 }
 
+fn log_line_shaping(text: &str) -> Shaping {
+    if text.bytes().any(|b| b > 127) {
+        Shaping::Advanced
+    } else {
+        Shaping::Basic
+    }
+}
+
 fn emoji<'a>(glyph: &'static str, size: f32) -> text::Text<'a> {
     label(glyph, size).shaping(Shaping::Advanced)
 }
@@ -2503,9 +2649,102 @@ fn hamburger_button(open: bool, interactive: bool) -> Element<'static, Message> 
     }
 }
 
-fn menu_item(label_text: &'static str, message: Message) -> Element<'static, Message> {
+fn log_context_overlay(point: Point, show_copy: bool) -> Element<'static, Message> {
+    let mut items = column![].spacing(2.0).padding(4.0);
+    if show_copy {
+        items = items.push(log_context_item(
+            icons::COPY,
+            copy::LOGS_COPY,
+            Message::CopyLogLine,
+        ));
+    }
+    items = items.push(log_context_item(
+        icons::TRASH,
+        copy::LOGS_CLEAR,
+        Message::ClearLogs,
+    ));
+    let panel = container(items).width(120.0).style(|_| container::Style {
+        background: Some(rgb(CARD).into()),
+        text_color: Some(rgb(TEXT)),
+        border: Border {
+            color: rgb(LINE),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    });
+    column![
+        dismiss_log_context_space(Fill, point.y.max(0.0)),
+        row![
+            dismiss_log_context_space(point.x.max(0.0), Fill),
+            panel,
+            dismiss_log_context_space(Fill, Fill),
+        ]
+        .align_y(Alignment::Start),
+        dismiss_log_context_space(Fill, Fill),
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn dismiss_log_context_space<'a>(
+    width: impl Into<iced::Length>,
+    height: impl Into<iced::Length>,
+) -> Element<'a, Message> {
+    mouse_area(Space::new().width(width).height(height))
+        .on_press(Message::CloseLogContext)
+        .on_right_press(Message::CloseLogContext)
+        .into()
+}
+
+fn log_context_item(
+    icon: &'static [u8],
+    label_text: &'static str,
+    message: Message,
+) -> Element<'static, Message> {
     button(
-        container(label(label_text, FONT_SIZE).color(rgb(WHITE)))
+        container(
+            row![
+                icon_with_color(icon, 12.0, MUTED),
+                label(label_text, SMALL_SIZE).color(rgb(TEXT)),
+            ]
+            .spacing(6.0)
+            .align_y(Alignment::Center),
+        )
+        .width(Fill)
+        .height(Fill)
+        .padding(Padding {
+            left: 8.0,
+            right: 8.0,
+            ..Padding::default()
+        })
+        .align_x(Alignment::Start)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(28.0)
+    .padding(0)
+    .on_press(message)
+    .style(|_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hovered.then(|| rgb(DROP_HOVER_BG).into()),
+            text_color: rgb(TEXT),
+            ..Default::default()
+        }
+    })
+    .into()
+}
+
+fn menu_item(
+    label_text: &'static str,
+    message: Message,
+    enabled: bool,
+) -> Element<'static, Message> {
+    let color = if enabled { WHITE } else { OFF_GRAY };
+    let button = button(
+        container(label(label_text, FONT_SIZE).color(rgb(color)))
             .width(Fill)
             .height(Fill)
             .padding(Padding {
@@ -2519,16 +2758,20 @@ fn menu_item(label_text: &'static str, message: Message) -> Element<'static, Mes
     .width(Fill)
     .height(32.0)
     .padding(0)
-    .on_press(message)
-    .style(|_, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    .style(move |_, status| {
+        let hovered =
+            enabled && matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: hovered.then(|| rgb(MENU_HOVER_BG).into()),
-            text_color: rgb(WHITE),
+            text_color: rgb(color),
             ..Default::default()
         }
-    })
-    .into()
+    });
+    if enabled {
+        button.on_press(message).into()
+    } else {
+        button.into()
+    }
 }
 
 fn spaced_label<'a>(content: &'static str, color: u32) -> Element<'a, Message> {
@@ -3067,6 +3310,25 @@ mod info_highlighter_tests {
 }
 
 #[cfg(test)]
+mod log_shaping_tests {
+    use super::{log_line_shaping, Shaping};
+
+    #[test]
+    fn ascii_uses_basic_shaping() {
+        assert_eq!(
+            log_line_shaping("22:31:04.120  INFO  login  hello"),
+            Shaping::Basic
+        );
+        assert_eq!(log_line_shaping("12"), Shaping::Basic);
+    }
+
+    #[test]
+    fn cjk_uses_advanced_shaping() {
+        assert_eq!(log_line_shaping("team 张 春晖 id X"), Shaping::Advanced);
+    }
+}
+
+#[cfg(test)]
 mod log_copy_tests {
     use super::*;
 
@@ -3104,6 +3366,14 @@ mod log_copy_tests {
         assert!(text.contains("one"));
         assert!(text.contains("two"));
         assert!(text.contains('\n'));
+    }
+
+    #[test]
+    fn copy_line_body_is_that_row_only() {
+        let lines = sample_lines();
+        let text = logging::line_body(&lines, 12).unwrap();
+        assert!(text.contains("two"));
+        assert!(!text.contains("one"));
     }
 }
 

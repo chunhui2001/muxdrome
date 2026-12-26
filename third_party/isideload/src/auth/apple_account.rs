@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::util::callbacks::TwoFactorCallback;
 use crate::{
@@ -277,7 +278,7 @@ err_429_retries={:?} danger_debug={} two_factor_callback={}",
                 LoginState::NeedsLogin => {
                     debug!("Logging in again...");
                     self.login_state = self
-                        .login_inner(password)
+                        .login_again(password)
                         .await
                         .context("Failed to login again")?;
                 }
@@ -338,6 +339,31 @@ err_429_retries={:?} danger_debug={} two_factor_callback={}",
             .get_string("token")?;
 
         Ok(pet)
+    }
+
+    /// After 2FA, GSA is hit again. Retry 503s on the same identity.
+    async fn login_again(&mut self, password: &str) -> Result<LoginState, Report> {
+        let total = LOGIN_AGAIN_GSA_BACKOFFS.len() + 1;
+        let mut attempt = 1;
+        loop {
+            match self.login_inner(password).await {
+                Ok(state) => return Ok(state),
+                Err(err)
+                    if looks_like_gsa_temporarily_unavailable(&err.to_string())
+                        && attempt < total =>
+                {
+                    let delay = LOGIN_AGAIN_GSA_BACKOFFS[attempt - 1];
+                    warn!(
+                        "Apple login temporarily unavailable after 2FA (attempt {attempt}/{total}); \
+retrying in {}s",
+                        delay.as_secs()
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     async fn login_inner(&mut self, password: &str) -> Result<LoginState, Report> {
@@ -717,6 +743,51 @@ err_429_retries={:?} danger_debug={} two_factor_callback={}",
     }
 }
 
+/// Immediate attempt plus these delays: 3 tries, 2s then 4s.
+const LOGIN_AGAIN_GSA_BACKOFFS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
+
+fn looks_like_gsa_temporarily_unavailable(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("service temporarily unavailable") {
+        return true;
+    }
+    lower.contains("503")
+        && (lower.contains("grandslam")
+            || lower.contains("gsa.apple.com")
+            || lower.contains("http status"))
+}
+
+/// After 2FA, `NeedsLogin` re-hits GSA. A 503 is transient; retry the same
+/// identity instead of bubbling out (which would restart login and re-prompt).
+#[cfg(test)]
+async fn retry_login_again_on_gsa<T, E, F, Fut>(backoffs: &[Duration], mut op: F) -> Result<T, E>
+where
+    E: std::fmt::Display,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    let total = backoffs.len() + 1;
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err)
+                if looks_like_gsa_temporarily_unavailable(&err.to_string()) && attempt < total =>
+            {
+                let delay = backoffs[attempt - 1];
+                warn!(
+                    "Apple login temporarily unavailable after 2FA (attempt {attempt}/{total}); \
+retrying in {}s",
+                    delay.as_secs()
+                );
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 impl std::fmt::Display for AppleAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Apple Account: ")?;
@@ -748,5 +819,71 @@ pub(crate) fn censor_email(email: &str) -> String {
         }
     } else {
         "***".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_gsa_503_after_failed_to_login_again() {
+        let report = "\
+Failed to login again
+ ● Failed to send initial login request
+ ● Received error response from grandslam
+ ● HTTP status server error (503 Service Temporarily Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)
+";
+        assert!(looks_like_gsa_temporarily_unavailable(report));
+        assert!(!looks_like_gsa_temporarily_unavailable(
+            "Auth error -20970: Your account information was entered incorrectly"
+        ));
+    }
+
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("tokio test runtime")
+            .block_on(fut)
+    }
+
+    #[test]
+    fn retry_login_again_succeeds_after_gsa_503() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let result = block_on(retry_login_again_on_gsa(&backoffs, || {
+            calls += 1;
+            let current = calls;
+            async move {
+                if current < 3 {
+                    Err(
+                        "HTTP status server error (503 Service Temporarily Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)"
+                            .to_string(),
+                    )
+                } else {
+                    Ok("logged-in")
+                }
+            }
+        }));
+        assert_eq!(result.unwrap(), "logged-in");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn retry_login_again_does_not_retry_other_errors() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let err = block_on(retry_login_again_on_gsa(&backoffs, || {
+            calls += 1;
+            async {
+                Err::<(), String>(
+                    "Auth error -20970: Your account information was entered incorrectly".into(),
+                )
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(err.contains("-20970"), "{err}");
     }
 }

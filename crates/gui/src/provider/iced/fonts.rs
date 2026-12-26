@@ -66,22 +66,29 @@ pub struct Fonts {
     pub text: Font,
     pub button: Font,
     pub toggle: Font,
+    pub log: Font,
 }
 
 impl Fonts {
     pub fn load() -> Self {
+        let log = named(crate::common::log_font::FAMILY, Weight::Normal);
+        let noto = Cow::Borrowed(crate::common::log_font::BYTES);
         match build() {
-            Ok(data) => Self {
-                data,
-                text: named(TEXT_FAMILY, Weight::Normal),
-                button: named(BUTTON_FAMILY, Weight::Bold),
-                toggle: named(TOGGLE_FAMILY, Weight::Bold),
-            },
+            Ok(mut data) => {
+                data.push(noto);
+                Self {
+                    data,
+                    text: named(TEXT_FAMILY, Weight::Normal),
+                    button: named(BUTTON_FAMILY, Weight::Bold),
+                    toggle: named(TOGGLE_FAMILY, Weight::Bold),
+                    log,
+                }
+            }
             Err(err) => {
                 log::warn!("system font instances unavailable, using default: {err}");
                 let system = named("System Font", Weight::Normal);
                 Self {
-                    data: Vec::new(),
+                    data: vec![noto],
                     text: system,
                     button: Font {
                         weight: Weight::Semibold,
@@ -91,6 +98,7 @@ impl Fonts {
                         weight: Weight::Bold,
                         ..system
                     },
+                    log,
                 }
             }
         }

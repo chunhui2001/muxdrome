@@ -22,11 +22,12 @@ anisette = "remote-v3"
 # https://anisette.example 是占位符，不是公共服务。
 # 公共服务器都是社区运营的，不是 Apple 提供的。2026-10 起 Apple 拒绝用 Android 库生成的证明，旧地址常常连接 Apple ID 账号失败。
 # 写进本机 config.toml，不要改这个示例文件。连接时先探测 /v3/client_info，再按 anisette_url → anisette_urls → 内置 Suggested 换下一个；成功的地址写回 anisette_url，该地址的身份单独存在钥匙串，换服务器不会清掉上一台的凭证。extras 用来加另一台 Mac-ADI v3 主机，不是每次点选服务器。
-# 2026-12-26 的建议顺序（当时 /v3/client_info 都返回 HTTP 200；这只说明服务器活着，不代表 Apple 会接受这次连接 Apple ID 账号）：
+# 2026-12-27 的建议顺序（当时 /v3/client_info 都返回 HTTP 200；这只说明服务器活着，不代表 Apple 会接受这次连接 Apple ID 账号）：
 #   1. https://ani.iloader.app          isideload 库里的默认地址
-#   2. https://new.ani.sidestore.io     仍在现用名单
-#   3. https://ani3.stikstore.app       仍在 iloader 现用名单
-#   4. https://mac-ani.jkcoxson.com     较新 client_info；2026-12 Apple -29004 较多
+#   2. https://ani2.iloader.app         iloader 第二台 Mac-ADI
+#   3. https://new.ani.sidestore.io     仍在现用名单
+#   4. https://ani3.stikstore.app       仍在 iloader 现用名单
+#   5. https://mac-ani.jkcoxson.com     较新 client_info；2026-12 Apple -29004 较多
 # https://ani.jkcoxson.com 和 https://ani2.stikstore.app 先别用：iloader 已从选项里拿掉，大约一半时间能用，而且短信验证码不可用。
 # SideStore 的完整推荐名单：https://servers.sidestore.io/servers.json （含 ani.sidestore.io 等旧服务器，名单会变）。
 # 这些公开地址可以免费连接：不用注册，也不用 API 密钥。机器费用由运营者自己承担，所以会宕机、限流，或从名单里消失。

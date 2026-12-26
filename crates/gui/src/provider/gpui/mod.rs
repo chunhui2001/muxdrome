@@ -1,5 +1,6 @@
 //! gpui-kit provider: compact window, Apple ID connect / quit.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -10,8 +11,8 @@ use gpui_kit::{
     div, px, relative, rgb, size, svg, AnyElement, AnyWindowHandle, App, AppContext, Bounds,
     ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, ExternalPaths,
     FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, PathPromptOptions, QuitMode, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, TaskExt, TimedTransformation, TitlebarOptions,
+    ParentElement, PathPromptOptions, Pixels, Point, QuitMode, Render, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, TaskExt, TimedTransformation, TitlebarOptions,
     Transformation, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
@@ -19,7 +20,7 @@ use muxdrome_core::TwoFactorCallbackResponse;
 use crate::common::app::{GuiApp, Screen, WINDOW_WIDTH};
 use crate::common::copy;
 use crate::common::icons;
-use crate::common::interact::Prompt;
+use crate::common::interact::{GuiBridge, Prompt};
 use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
 use crate::common::logging;
 use crate::common::signing::sign_ipa_on_worker;
@@ -34,6 +35,12 @@ pub fn run() -> anyhow::Result<()> {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
+            if let Err(err) = cx
+                .text_system()
+                .add_fonts(vec![Cow::Borrowed(crate::common::log_font::BYTES)])
+            {
+                log::warn!("could not register log font: {err}");
+            }
             let bounds = Bounds::centered(
                 None,
                 size(px(WINDOW_WIDTH), px(crate::common::HOME_HEIGHT)),
@@ -325,6 +332,10 @@ impl CompactPage {
         };
         self.mask_password_field(window, cx);
         cx.notify();
+        self.spawn_connect(bridge, cx);
+    }
+
+    fn spawn_connect(&mut self, bridge: GuiBridge, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -332,7 +343,7 @@ impl CompactPage {
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_connect(result);
-                this.clear_password_on_render = true;
+                this.clear_password_on_render = !this.app.should_keep_login_password();
                 this.refresh(cx);
             })
             .ok();
@@ -413,7 +424,7 @@ impl CompactPage {
     }
 
     fn open_logs(&mut self, cx: &mut Context<Self>) {
-        self.app.menu_open = false;
+        self.app.close_menu();
         if let Some(handle) = self.log_window.as_ref() {
             if handle
                 .update(cx, |_, window, _cx| {
@@ -557,6 +568,7 @@ impl Render for CompactPage {
         // Overlay the hamburger menu dropdown when open
         if self.app.menu_open {
             root = root
+                .child(self.menu_dismiss_overlay(cx))
                 .child(self.menu_dropdown(cx))
                 .child(self.hamburger_overlay(cx));
         }
@@ -1199,6 +1211,22 @@ impl CompactPage {
         self.hamburger_button(cx, true)
     }
 
+    fn menu_dismiss_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("menu-dismiss")
+            .absolute()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.app.close_menu();
+                    this.doctor_copied = false;
+                    cx.notify();
+                }),
+            )
+    }
+
     fn menu_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("hamburger-menu")
@@ -1219,6 +1247,7 @@ impl CompactPage {
                 cx,
                 "menu-docker",
                 copy::MENU_DOCKER,
+                self.app.menu_doctor_enabled(),
                 |this, _, cx| {
                     this.app.open_doctor();
                     cx.notify();
@@ -1228,6 +1257,7 @@ impl CompactPage {
                 cx,
                 "menu-certs",
                 copy::MENU_CERTS,
+                self.app.menu_certs_enabled(),
                 |this, window, cx| {
                     if this.app.open_certs() {
                         this.start_certs_refresh(cx);
@@ -1240,6 +1270,7 @@ impl CompactPage {
                 cx,
                 "menu-logs",
                 copy::MENU_LOGS,
+                true,
                 |this, _, cx| {
                     this.open_logs(cx);
                     cx.notify();
@@ -1249,6 +1280,7 @@ impl CompactPage {
                 cx,
                 "menu-about",
                 copy::MENU_ABOUT,
+                self.app.menu_about_enabled(),
                 |this, window, cx| {
                     this.app.open_about();
                     this.sync_window_size(window, cx);
@@ -1261,21 +1293,33 @@ impl CompactPage {
         cx: &mut Context<Self>,
         id: &'static str,
         label: &'static str,
+        enabled: bool,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
-        div()
+        let color = if enabled { WHITE } else { OFF_GRAY };
+        let item = div()
             .id(id)
             .h(px(32.))
             .px(px(8.))
             .flex()
             .flex_row()
             .items_center()
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(MENU_HOVER_BG)))
-            .child(div().text_size(px(FONT_SIZE)).child(label))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                on_click(this, window, cx);
-            }))
+            .child(
+                div()
+                    .text_size(px(FONT_SIZE))
+                    .text_color(rgb(color))
+                    .child(label),
+            );
+        if enabled {
+            item.cursor_pointer()
+                .hover(|style| style.bg(rgb(MENU_HOVER_BG)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_click(this, window, cx);
+                }))
+                .into_any_element()
+        } else {
+            item.into_any_element()
+        }
     }
 
     fn about(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1460,11 +1504,12 @@ impl CompactPage {
         if !self.app.begin_certs_refresh() {
             return;
         }
+        let bridge = self.app.bridge.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { certs_on_worker().await })
+                .spawn(async move { certs_on_worker(bridge).await })
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_certs_refresh(result);
@@ -1480,16 +1525,20 @@ impl CompactPage {
             cx.notify();
             return;
         };
+        let bridge = self.app.bridge.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { crate::common::status::revoke_cert_on_worker(serial).await })
-                .await;
+            let result =
+                cx.background_executor()
+                    .spawn(async move {
+                        crate::common::status::revoke_cert_on_worker(serial, bridge).await
+                    })
+                    .await;
             this.update(cx, |this, cx| {
                 this.app.finish_revoke(result);
                 cx.notify();
-                if this.app.screen == Screen::Certs && !this.app.revoking {
+                if !this.app.certs_loaded && this.app.screen == Screen::Certs && !this.app.revoking
+                {
                     this.start_certs_refresh(cx);
                 }
             })
@@ -2520,12 +2569,15 @@ fn anisette_continue(
             .on_click(cx.listener(|this, _, window, cx| {
                 let url = this.anisette_input.read(cx).value().to_string();
                 this.app.anisette_draft = url;
-                this.app.submit_anisette();
+                let retry = this.app.submit_anisette();
                 let draft = this.app.anisette_draft.clone();
                 this.anisette_input.update(cx, |input, cx| {
                     input.set_value(draft, window, cx);
                 });
                 this.synced_anisette_draft = Some(this.app.anisette_draft.clone());
+                if let Some(bridge) = retry {
+                    this.spawn_connect(bridge, cx);
+                }
                 cx.notify();
             }))
     } else {
@@ -2643,6 +2695,7 @@ struct LogPage {
     lines: Vec<logging::DisplayLine>,
     generation: u64,
     line_selection: logging::LineSelection,
+    context_menu: Option<(Option<u64>, Point<Pixels>)>,
     selection: TextSelectionHandle,
     scroll: ScrollHandle,
     _keys: gpui_kit::Subscription,
@@ -2672,6 +2725,7 @@ impl LogPage {
             lines: Vec::new(),
             generation: 0,
             line_selection: logging::LineSelection::default(),
+            context_menu: None,
             selection: TextSelectionHandle::new("", cx),
             scroll: ScrollHandle::new(),
             _keys: keys,
@@ -2705,10 +2759,158 @@ impl LogPage {
         if generation == self.generation {
             return;
         }
+        let offset = self.scroll.offset();
+        let max = self.scroll.max_offset();
+        let follow = logging::scrollbar_at_bottom(-f32::from(offset.y), f32::from(max.y));
         self.generation = generation;
         self.line_selection.retain(&lines);
+        if let Some((Some(seq), _)) = self.context_menu {
+            if logging::line_body(&lines, seq).is_none() {
+                self.context_menu = None;
+            }
+        }
         self.lines = lines;
-        self.scroll.scroll_to_bottom();
+        if follow {
+            self.scroll.scroll_to_bottom();
+        }
+    }
+
+    fn open_context(&mut self, seq: Option<u64>, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let Some(seq) = seq {
+            self.line_selection.click(seq);
+        }
+        self.context_menu = Some((seq, event.position));
+        cx.notify();
+    }
+
+    fn close_context(&mut self, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        cx.notify();
+    }
+
+    fn copy_context_line(&mut self, cx: &mut Context<Self>) {
+        if let Some((Some(seq), _)) = self.context_menu.take() {
+            if let Some(text) = logging::line_body(&self.lines, seq) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+        cx.notify();
+    }
+
+    fn clear_logs(&mut self, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.line_selection = logging::LineSelection::default();
+        logging::clear();
+        self.sync_lines();
+        cx.notify();
+    }
+
+    fn log_context_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((seq, position)) = self.context_menu else {
+            return div().into_any_element();
+        };
+        let mut items: Vec<AnyElement> = Vec::new();
+        if seq.is_some() {
+            items.push(
+                self.log_context_item(cx, "log-copy", icons::COPY, copy::LOGS_COPY, |this, cx| {
+                    this.copy_context_line(cx);
+                })
+                .into_any_element(),
+            );
+        }
+        items.push(
+            self.log_context_item(
+                cx,
+                "log-clear",
+                icons::TRASH,
+                copy::LOGS_CLEAR,
+                |this, cx| {
+                    this.clear_logs(cx);
+                },
+            )
+            .into_any_element(),
+        );
+        div()
+            .id("log-context-overlay")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("log-context-scrim")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_context(cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_context(cx);
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("log-context-menu")
+                    .absolute()
+                    .left(position.x)
+                    .top(position.y)
+                    .w(px(120.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(CARD))
+                    .text_color(rgb(TEXT))
+                    .p(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(items),
+            )
+            .into_any_element()
+    }
+
+    fn log_context_item(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        icon: &'static [u8],
+        label: &'static str,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(DROP_HOVER_BG)))
+            .child(
+                svg()
+                    .data(icon)
+                    .w(px(12.))
+                    .h(px(12.))
+                    .text_color(rgb(MUTED)),
+            )
+            .child(
+                div()
+                    .text_size(px(SMALL_SIZE))
+                    .text_color(rgb(TEXT))
+                    .child(label),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                on_click(this, cx);
+            }))
     }
 
     fn log_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2717,7 +2919,13 @@ impl LogPage {
             .flex_1()
             .w_full()
             .text_size(px(SMALL_SIZE))
-            .font_family("Menlo");
+            .font_family(crate::common::log_font::FAMILY)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.open_context(None, event, cx);
+                }),
+            );
         if self.lines.is_empty() {
             return body
                 .p(px(8.))
@@ -2751,6 +2959,12 @@ impl LogPage {
                     .flex()
                     .flex_row()
                     .items_stretch()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.open_context(Some(seq), event, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .id(("log-gutter", seq))
@@ -2762,7 +2976,7 @@ impl LogPage {
                             .justify_end()
                             .items_start()
                             .bg(rgb(if selected {
-                                DROP_HOVER_BG
+                                LOG_GUTTER_SELECTED_BG
                             } else {
                                 LOG_GUTTER_BG
                             }))
@@ -2780,18 +2994,36 @@ impl LogPage {
                                     }
                                     cx.notify();
                                 }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    this.open_context(Some(seq), event, cx);
+                                }),
                             ),
                     )
-                    .child(
-                        div()
+                    .child({
+                        let text_row = div()
+                            .id(("log-text-row", seq))
                             .flex_1()
                             .min_w(px(0.))
                             .w_full()
                             .px(px(8.))
-                            .py(px(1.))
-                            .whitespace_normal()
+                            .py(px(1.));
+                        let text_row = if crate::chrome::is_resizing() {
+                            text_row.whitespace_nowrap()
+                        } else {
+                            text_row.whitespace_normal()
+                        };
+                        text_row
                             .bg(rgb(if selected { DROP_HOVER_BG } else { BODY }))
                             .text_color(rgb(level_color))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    this.open_context(Some(seq), event, cx);
+                                }),
+                            )
                             .child(
                                 SelectableText::with_handle(
                                     ("log-text", seq),
@@ -2800,8 +3032,8 @@ impl LogPage {
                                 )
                                 .document_order(seq)
                                 .highlights(highlights),
-                            ),
-                    )
+                            )
+                    })
             }))
     }
 }
@@ -2870,6 +3102,7 @@ impl Render for LogPage {
                     ),
             )
             .child(self.log_body(cx))
+            .child(self.log_context_overlay(cx))
             .child(log_resize_hit(
                 "log-resize-n",
                 crate::chrome::ResizeEdge::North,
@@ -2966,6 +3199,7 @@ fn log_resize_hit(
         cx.listener(move |_, _, window, cx| {
             cx.stop_propagation();
             crate::chrome::start_resize(window, edge);
+            cx.notify();
         }),
     )
 }

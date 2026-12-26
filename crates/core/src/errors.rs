@@ -77,6 +77,9 @@ pub const INVALID_IPA: &str = "invalid IPA: package is not a readable iOS app ar
 /// Anisette server unreachable or misconfigured.
 pub const ANISETTE_UNAVAILABLE: &str = "Anisette is unavailable; check anisette_url and try again";
 
+/// Apple GSA HTTP 503 / temporarily unavailable (not an identity reject).
+pub const GSA_UNAVAILABLE: &str = "Apple login is temporarily unavailable; muxdrome will retry";
+
 /// Apple GSA -29004: the fake Mac identity was refused (not the Apple ID).
 pub const IDENTITY_MISMATCH: &str =
     "Apple rejected this device identity; muxdrome will try a new one";
@@ -191,6 +194,18 @@ pub fn looks_like_identity_mismatch(message: &str) -> bool {
     lower.contains("-29004")
         || lower.contains("environment mismatch")
         || lower.starts_with("apple rejected this device identity")
+}
+
+/// Apple GSA HTTP 503 / Service Temporarily Unavailable on GsService2.
+pub fn looks_like_gsa_unavailable(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("service temporarily unavailable") {
+        return true;
+    }
+    lower.contains("503")
+        && (lower.contains("grandslam")
+            || lower.contains("gsa.apple.com")
+            || lower.contains("http status"))
 }
 
 /// Shared with `connect` so password / account rejection wording stays one place.
@@ -377,6 +392,15 @@ mod tests {
             classify_certs_like("verification code incorrect"),
             Some(verification_failed("certs"))
         );
+    }
+
+    #[test]
+    fn table_gsa_unavailable() {
+        let sample = "HTTP status server error (503 Service Temporarily Unavailable) \
+for url (https://gsa.apple.com/grandslam/GsService2)";
+        assert!(looks_like_gsa_unavailable(sample));
+        assert!(!looks_like_identity_mismatch(sample));
+        assert!(!looks_like_password_rejection(sample));
     }
 
     #[test]

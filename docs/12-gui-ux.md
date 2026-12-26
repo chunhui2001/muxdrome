@@ -108,7 +108,7 @@ open docs/assets/gui-ux/mockups.html
 - 输入框获得焦点时，不画外边框阴影。
 - 输入框与上方说明文字的间距是 2px。`Suggested` 与下方备选列表使用同一间距。这些说明文字相对输入框左边框内缩 2px。
 - 两套壳共用 `crates/gui/src/common/style.rs` 里的颜色、字号和尺寸。数值来自 [assets/gui-ux/mockups.html](assets/gui-ux/mockups.html)：正文 13px、行高 1.35；标题栏高 28、菜单与关闭 14px、标题 12px / 600；开关高 42、边框 1.5px、标签 22px / 700 / 字距 1px；设备行高 32、圆角 8、间距 6；投放区边框 1.5px 虚线、圆角 10；底栏高 26、字号 11。断开确认页是盖住主屏的底栏面板，左右边距 10，按钮沉底。
-- 字体使用系统 SF。iced 在启动时从 `/System/Library/Fonts/SFNS.ttf` 生成静态实例，缓存在 `~/Library/Caches/muxdrome/fonts/`。
+- 字体使用系统 SF。iced 在启动时从 `/System/Library/Fonts/SFNS.ttf` 生成静态实例，缓存在 `~/Library/Caches/muxdrome/fonts/`。Logs 窗口用仓库内 `JetBrainsMapleMono-Regular.ttf`（SIL OFL，无连字）。
 - 界面文案先用英文。CLI 固定错误保留原意；其中的 `run muxdrome …` 换成窗口里的下一步。本文用中文说明操作。
 
 ## 第一次启动
@@ -190,9 +190,10 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 - 若配置缺少上次成功的 Anisette URL，LOGIN 之后进入 Anisette 页，用来添加自定义备选，不是点选内置服务器。Sign 时若缺少 URL，也进入这一页；点 **Continue** 后回到当前包预览，再点 Sign。这一路上的 **Back** 回到当前包预览。
 - Anisette 页列出内置 Suggested（只展示 + `/v3/client_info` 预检对勾，不可点选）。URL 框用来加自己的服务器：点 **Add** 探测通过后出现在 Suggested 上面，可删。**Continue** 不要求填写；无自定义也走内置列表。预检进行中，每一项右侧显示旋转加载图标。预检通过的右侧换成 ✅，不通的换成 ❌。点 **Continue** 后，按钮保留 Continue，左侧出现旋转加载图标，直到 worker 收下 extras。备选顺序与 `suggested_anisette_urls()` 一致：
   1. `https://ani.iloader.app`
-  2. `https://new.ani.sidestore.io`
-  3. `https://ani3.stikstore.app`
-  4. `https://mac-ani.jkcoxson.com`
+  2. `https://ani2.iloader.app`
+  3. `https://new.ani.sidestore.io`
+  4. `https://ani3.stikstore.app`
+  5. `https://mac-ani.jkcoxson.com`
 - 连接过程中先探测 `/v3/client_info`，再按 `anisette_url` → 用户 extras → 内置 Suggested 自动换下一个；每个 URL 的身份单独保存在钥匙串，换服务器不会清掉上一台。成功的地址写回 `anisette_url`。GUI 保持 Connecting…，不另开选择页。extras 用来加另一台 Mac-ADI v3 主机，不是每次点选服务器。
 - 设置页改 Anisette 时同样是添加备选，不是点选 Suggested。
 - 需要 2FA 时进入验证码页：Submit / Resend / Cancel。三个按钮沉底显示在窗口底部同一行，位于版本号上方。这一页不放 Back。点 **Cancel** 就是返回：登录流程回到登录页，并保留已填 Apple ID；Sign 过程中的 2FA 回到签名前的预览。
@@ -272,12 +273,12 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 
 Doctor 页面文本可选择并复制；灰色复制图标将整段状态报告复制到系统剪贴板，点击后变绿 300 毫秒作为反馈。Apple ID 保持脱敏。
 
-同一菜单进入 **Certificates**、**Settings**、**Logs**。证书和设置按迭代 9 做，窗口用 360×420。**Logs** 打开独立窗口，实时显示与 stderr 相同的日志；两个窗口可分别拖动，关掉主窗口时日志窗口一并退出。内容超出可视高度时贴底滚动；过长的单行会换行；行号与正文同一行对齐；正文与行号用等宽字体。单击选一行，Shift 单击连选，Ctrl/Cmd+A 全选，复制写出选中行。菜单里不出现密码、token、p12。
+同一菜单进入 **Certificates**、**Settings**、**Logs**。证书和设置按迭代 9 做，窗口用 360×420。**Logs** 打开独立窗口，实时显示与 stderr 相同的日志（窗口正文是剥掉 ANSI 的纯文本，终端 stderr 仍可着色）；两个窗口可分别拖动，关掉主窗口时日志窗口一并退出。内容超出可视高度且滚动条已在底部时才贴底跟随；过长的单行会换行；行号与正文同一行对齐；行号与正文用仓库内的 JetBrains Maple Mono Regular（等宽无连字，汉字约两格 ASCII）。单击选一行，Shift 单击连选，Ctrl/Cmd+A 全选，复制写出选中行。点在一行上右键可 **Copy** 该行正文或 **Clear** 全部日志；点在空白处只出 **Clear**。菜单里不出现密码、token、p12。连接或 Anisette Continue loading 时汉堡仍可打开并点 **Logs**；Doctor / About / Certificates 要等 worker 停下，避免离开正在转圈的向导页。不可用项用灰色字，hover 不变色、不可点。
 
-- 证书页和设置页的 **Back** 沉底。证书页未连接账号时，提示先连接，并提供 **Connect Apple ID**。
+- 证书页和设置页的 **Back** 沉底。证书页未连接账号时，提示先连接，并提供 **Connect Apple ID**。列证书或撤销若 Apple 要新的验证码，走和登录相同的 2FA 页，填完回到证书列表。
 - 设置页可点当前账号去切换。Anisette URL 改完后点 **Save** 写回 `config.toml`。备选项与登录 Anisette 页一样显示主机名，点一项把完整 URL 填入输入框，不立刻保存。
 
-再点一次汉堡，或点关闭区域，回到主屏。
+再点一次汉堡，或点菜单外任意区域，收起下拉。点关闭区域回到主屏。
 
 ## 操作一览
 
@@ -325,7 +326,7 @@ Doctor 页面文本可选择并复制；灰色复制图标将整段状态报告�
 | 签名或安装点 Cancel | 中止当前任务，回到当前包的预览页 |
 | 安装成功 | 显示包名和设备名，可再选包 |
 | 失败 | 显示固定错误和下一步 |
-| 点汉堡 | 显示 doctor 摘要 |
+| 点汉堡 | 打开菜单。连接进行中可开 Logs，Doctor / About / Certs 等 worker 停下 |
 | 点右上角关闭 | 窗口关闭，进程退出 |
 
 ## 和现有迭代的关系

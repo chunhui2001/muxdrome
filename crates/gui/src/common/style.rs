@@ -32,6 +32,8 @@ pub const SOFT_BLACK: u32 = 0x3a3a3c;
 pub const LOG_FRAME: u32 = 0x5c5c60;
 /// Logs gutter behind the line numbers (slightly darker than [`BODY`]).
 pub const LOG_GUTTER_BG: u32 = 0xe4e4e7;
+/// Selected gutter: darker gray, not the log-body [`DROP_HOVER_BG`].
+pub const LOG_GUTTER_SELECTED_BG: u32 = 0xd5d5da;
 
 pub const BAR_HEIGHT: f32 = 28.0;
 pub const BAR_LEFT_PAD: f32 = 2.0;

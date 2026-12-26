@@ -12,6 +12,7 @@ pub mod icons;
 pub mod install;
 pub mod interact;
 pub mod ipa;
+pub mod log_font;
 pub mod logging;
 pub mod signing;
 pub mod status;

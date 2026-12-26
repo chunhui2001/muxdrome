@@ -1,6 +1,7 @@
 //! Apple ID connect with injectable 2FA. Does not sign or install.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,8 +21,8 @@ use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Backoff delays when `attempt_login` fails with `ANISETTE_UNAVAILABLE`.
-/// Total attempts = 1 + len (3 attempts: immediate, +2s, +4s).
+/// Backoff delays when `attempt_login` fails with `ANISETTE_UNAVAILABLE`
+/// or `GSA_UNAVAILABLE`. Total attempts = 1 + len (3: immediate, +2s, +4s).
 const ANISETTE_RETRY_BACKOFFS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4)];
 
 /// New Anisette identities to try after Apple GSA -29004 on one URL, then hop.
@@ -31,6 +32,7 @@ const IDENTITY_RETRY_ATTEMPTS: usize = 2;
 /// Always tried as fallbacks; connect can add extra URLs in front of this list.
 const SUGGESTED_ANISETTE_URLS: &[&str] = &[
     "https://ani.iloader.app",
+    "https://ani2.iloader.app",
     "https://new.ani.sidestore.io",
     "https://ani3.stikstore.app",
     "https://mac-ani.jkcoxson.com",
@@ -128,7 +130,8 @@ pub async fn attempt_login(
     let extras = extras_from_config(config_path);
     let urls = anisette_url_failover_list(anisette_url, &extras);
     let mut tried = Vec::new();
-    let mut saw_identity_mismatch = false;
+    let saw_identity_mismatch = Arc::new(AtomicBool::new(false));
+    let two_factor_started = Arc::new(AtomicBool::new(false));
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
         log::info!(
@@ -142,12 +145,17 @@ pub async fn attempt_login(
             tried.push(url.clone());
             continue;
         }
-        match retry_anisette_with_backoff(url, ANISETTE_RETRY_BACKOFFS, || {
+        match retry_anisette_with_backoff(url, ANISETTE_RETRY_BACKOFFS, &two_factor_started, || {
+            let saw_identity_mismatch = saw_identity_mismatch.clone();
             retry_identity_mismatch(
                 url,
                 IDENTITY_RETRY_ATTEMPTS,
-                || reset_ani_state(url),
-                || attempt_login_once(email, url, password, io.clone()),
+                move || {
+                    saw_identity_mismatch.store(true, Ordering::SeqCst);
+                    reset_ani_state(url);
+                },
+                &two_factor_started,
+                || attempt_login_once(email, url, password, io.clone(), two_factor_started.clone()),
             )
         })
         .await
@@ -158,11 +166,17 @@ pub async fn attempt_login(
                 }
                 return Ok(account);
             }
-            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
-                log::warn!("anisette_url {url} failed: {err}");
-                tried.push(url.clone());
+            Err(err) => {
+                let mut saw = saw_identity_mismatch.load(Ordering::SeqCst);
+                if hop_after_login_error(&err, &mut saw, two_factor_started.load(Ordering::SeqCst))
+                {
+                    saw_identity_mismatch.store(saw, Ordering::SeqCst);
+                    log::warn!("anisette_url {url} failed: {err}");
+                    tried.push(url.clone());
+                } else {
+                    return Err(err);
+                }
             }
-            Err(err) => return Err(err),
         }
     }
     Err(failover_exhausted(&tried))
@@ -239,7 +253,7 @@ where
         );
         match op(url, IDENTITY_RETRY_ATTEMPTS).await {
             Ok(value) => return Ok((value, url.clone())),
-            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
+            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch, false) => {
                 log::warn!("anisette_url {url} failed: {err}");
                 tried.push(url.clone());
             }
@@ -278,7 +292,7 @@ where
         }
         match op(url, IDENTITY_RETRY_ATTEMPTS).await {
             Ok(value) => return Ok((value, url.clone())),
-            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
+            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch, false) => {
                 log::warn!("anisette_url {url} failed: {err}");
                 tried.push(url.clone());
             }
@@ -306,12 +320,20 @@ fn persist_winning_url(path: &Path, started: &str, winner: &str) {
 
 /// After Apple already refused the device identity in this walk, a later
 /// "incorrect account" is treated as another identity hop, not a password prompt.
-fn hop_after_login_error(err: &str, saw_identity_mismatch: &mut bool) -> bool {
+/// Once 2FA has started, stay on this Anisette URL: hopping would re-prompt.
+fn hop_after_login_error(
+    err: &str,
+    saw_identity_mismatch: &mut bool,
+    two_factor_started: bool,
+) -> bool {
+    if two_factor_started {
+        return false;
+    }
     if looks_like_identity_mismatch(err) {
         *saw_identity_mismatch = true;
         return true;
     }
-    if err == crate::errors::ANISETTE_UNAVAILABLE {
+    if err == crate::errors::ANISETTE_UNAVAILABLE || err == crate::errors::GSA_UNAVAILABLE {
         return true;
     }
     if *saw_identity_mismatch && looks_like_password_rejection(err) {
@@ -338,6 +360,7 @@ async fn attempt_login_once(
     anisette_url: &str,
     password: &str,
     io: Arc<dyn Interact>,
+    two_factor_started: Arc<AtomicBool>,
 ) -> Result<AppleAccount, String> {
     let provider = RemoteV3AnisetteProvider::new(
         anisette_url,
@@ -350,6 +373,7 @@ async fn attempt_login_once(
     AppleAccount::builder(email)
         .anisette_provider(provider)
         .login(password, move |params| {
+            two_factor_started.store(true, Ordering::SeqCst);
             let io = io.clone();
             async move { io.two_factor(params) }
         })
@@ -370,6 +394,7 @@ async fn retry_identity_mismatch<T, F, Fut>(
     _anisette_url: &str,
     attempts: usize,
     mut reset: impl FnMut(),
+    two_factor_started: &AtomicBool,
     mut op: F,
 ) -> Result<T, String>
 where
@@ -381,7 +406,7 @@ where
         match op().await {
             Ok(value) => return Ok(value),
             Err(err) if looks_like_identity_mismatch(&err) => {
-                if attempt >= attempts {
+                if two_factor_started.load(Ordering::SeqCst) || attempt >= attempts {
                     return Err(err);
                 }
                 log::warn!(
@@ -399,6 +424,7 @@ trying a new Anisette identity"
 async fn retry_anisette_with_backoff<T, F, Fut>(
     anisette_url: &str,
     backoffs: &[Duration],
+    two_factor_started: &AtomicBool,
     mut op: F,
 ) -> Result<T, String>
 where
@@ -410,18 +436,28 @@ where
     loop {
         match op().await {
             Ok(value) => return Ok(value),
-            Err(err) if err == crate::errors::ANISETTE_UNAVAILABLE => {
+            Err(err)
+                if retryable_unavailable(&err) && !two_factor_started.load(Ordering::SeqCst) =>
+            {
                 if let Some(&delay) = backoffs.get(attempt - 1) {
-                    log::warn!(
-                        "Anisette unavailable at {anisette_url} (attempt {attempt}/{total}); \
+                    if err == crate::errors::GSA_UNAVAILABLE {
+                        log::warn!(
+                            "Apple login temporarily unavailable (attempt {attempt}/{total}); \
 retrying in {}s",
-                        delay.as_secs()
-                    );
+                            delay.as_secs()
+                        );
+                    } else {
+                        log::warn!(
+                            "Anisette unavailable at {anisette_url} (attempt {attempt}/{total}); \
+retrying in {}s",
+                            delay.as_secs()
+                        );
+                    }
                     tokio::time::sleep(delay).await;
                     attempt += 1;
                     continue;
                 }
-                return Err(crate::errors::ANISETTE_UNAVAILABLE.to_string());
+                return Err(err);
             }
             Err(err) => return Err(err),
         }
@@ -792,7 +828,10 @@ fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
 
 fn classify_login_error_from_detail(detail: &str) -> String {
     let message = classify_login_error(detail);
-    if looks_like_identity_mismatch(&message) || looks_like_password_rejection(&message) {
+    if looks_like_identity_mismatch(&message)
+        || looks_like_password_rejection(&message)
+        || message == crate::errors::GSA_UNAVAILABLE
+    {
         log::warn!("connect detail: {detail}");
     } else {
         log::debug!("connect detail: {detail}");
@@ -800,10 +839,17 @@ fn classify_login_error_from_detail(detail: &str) -> String {
     message
 }
 
+fn retryable_unavailable(err: &str) -> bool {
+    err == crate::errors::ANISETTE_UNAVAILABLE || err == crate::errors::GSA_UNAVAILABLE
+}
+
 fn classify_login_error(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if looks_like_identity_mismatch(text) {
         return crate::errors::IDENTITY_MISMATCH.to_string();
+    }
+    if crate::errors::looks_like_gsa_unavailable(text) {
+        return crate::errors::GSA_UNAVAILABLE.to_string();
     }
     if looks_like_anisette(&lower) {
         return crate::errors::ANISETTE_UNAVAILABLE.to_string();
@@ -919,6 +965,38 @@ GrandSlam error during initial login request
         assert!(!looks_like_password_rejection(
             "Apple ID password or account rejected: This action could not be completed due to possible environment mismatch."
         ));
+    }
+
+    #[test]
+    fn gsa_http_503_is_temporarily_unavailable_not_identity() {
+        let report = "\
+Failed to log in to Apple ID
+ ● Failed to send initial login request
+ ● Received error response from grandslam
+ ● HTTP status server error (503 Service Temporarily Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)
+";
+        let message = classify_login_error(report);
+        assert_eq!(message, crate::errors::GSA_UNAVAILABLE);
+        assert!(!looks_like_identity_mismatch(&message));
+        assert!(!looks_like_password_rejection(&message));
+        assert!(!looks_like_identity_mismatch(report));
+    }
+
+    #[test]
+    fn failed_to_login_again_503_is_gsa_unavailable() {
+        let report = "\
+Failed to login again
+ ● Failed to send initial login request
+ ● Received error response from grandslam
+ ● HTTP status server error (503 Service Temporarily Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)
+";
+        assert_eq!(classify_login_error(report), crate::errors::GSA_UNAVAILABLE);
+    }
+
+    #[test]
+    fn suggested_urls_include_ani2() {
+        assert!(SUGGESTED_ANISETTE_URLS.contains(&"https://ani2.iloader.app"));
+        assert_eq!(SUGGESTED_ANISETTE_URLS[1], "https://ani2.iloader.app");
     }
 
     #[test]
@@ -1062,17 +1140,22 @@ GrandSlam error during initial login request
     async fn retry_anisette_succeeds_after_transient_failure() {
         let mut calls = 0usize;
         let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
-        let result = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
-            calls += 1;
-            let current = calls;
-            async move {
-                if current < 3 {
-                    Err(crate::errors::ANISETTE_UNAVAILABLE.to_string())
-                } else {
-                    Ok("ok")
+        let result = retry_anisette_with_backoff(
+            "https://ani.iloader.app",
+            &backoffs,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                let current = calls;
+                async move {
+                    if current < 3 {
+                        Err(crate::errors::ANISETTE_UNAVAILABLE.to_string())
+                    } else {
+                        Ok("ok")
+                    }
                 }
-            }
-        })
+            },
+        )
         .await;
         assert_eq!(result.unwrap(), "ok");
         assert_eq!(calls, 3);
@@ -1082,10 +1165,15 @@ GrandSlam error during initial login request
     async fn retry_anisette_exhausted_lists_alternatives() {
         let mut calls = 0usize;
         let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
-        let err = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
-            calls += 1;
-            async { Err::<(), String>(crate::errors::ANISETTE_UNAVAILABLE.to_string()) }
-        })
+        let err = retry_anisette_with_backoff(
+            "https://ani.iloader.app",
+            &backoffs,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::ANISETTE_UNAVAILABLE.to_string()) }
+            },
+        )
         .await
         .unwrap_err();
         assert_eq!(calls, 3);
@@ -1100,6 +1188,7 @@ GrandSlam error during initial login request
             "https://ani.iloader.app",
             6,
             || resets += 1,
+            &AtomicBool::new(false),
             || {
                 calls += 1;
                 let current = calls;
@@ -1125,6 +1214,7 @@ GrandSlam error during initial login request
             "https://ani.iloader.app",
             3,
             || {},
+            &AtomicBool::new(false),
             || {
                 calls += 1;
                 async { Err::<(), String>(crate::errors::IDENTITY_MISMATCH.to_string()) }
@@ -1176,22 +1266,95 @@ GrandSlam error during initial login request
         let mut saw = false;
         assert!(!hop_after_login_error(
             crate::errors::PASSWORD_REJECTED,
-            &mut saw
+            &mut saw,
+            false
         ));
         assert!(!saw);
         assert!(hop_after_login_error(
             crate::errors::IDENTITY_MISMATCH,
-            &mut saw
+            &mut saw,
+            false
         ));
         assert!(saw);
         assert!(hop_after_login_error(
             "Apple ID password or account rejected: Your account information was entered incorrectly",
-            &mut saw
+            &mut saw,
+            false
         ));
         assert!(!hop_after_login_error(
             crate::errors::verification_failed("connect").as_str(),
-            &mut saw
+            &mut saw,
+            false
         ));
+    }
+
+    #[test]
+    fn hop_after_login_error_gsa_unavailable_without_identity() {
+        let mut saw = false;
+        assert!(hop_after_login_error(
+            crate::errors::GSA_UNAVAILABLE,
+            &mut saw,
+            false
+        ));
+        assert!(!saw);
+        assert!(hop_after_login_error(
+            crate::errors::ANISETTE_UNAVAILABLE,
+            &mut saw,
+            false
+        ));
+        assert!(!saw);
+    }
+
+    #[test]
+    fn hop_after_login_error_stops_after_two_factor() {
+        let mut saw = false;
+        assert!(!hop_after_login_error(
+            crate::errors::GSA_UNAVAILABLE,
+            &mut saw,
+            true
+        ));
+        assert!(!hop_after_login_error(
+            crate::errors::IDENTITY_MISMATCH,
+            &mut saw,
+            true
+        ));
+        assert!(!saw);
+        assert!(!hop_after_login_error(
+            "Apple ID password or account rejected: Your account information was entered incorrectly",
+            &mut saw,
+            true
+        ));
+    }
+
+    #[tokio::test]
+    async fn walk_urls_hops_on_gsa_unavailable() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let mut seen = Vec::new();
+        let result = walk_anisette_urls(&urls, |url, _| {
+            seen.push(url.to_string());
+            let url = url.to_string();
+            async move {
+                if url.contains("iloader") {
+                    Err(crate::errors::GSA_UNAVAILABLE.to_string())
+                } else {
+                    Ok("ok")
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.0, "ok");
+        assert_eq!(result.1, "https://new.ani.sidestore.io");
+        assert_eq!(
+            seen,
+            vec![
+                "https://ani.iloader.app".to_string(),
+                "https://new.ani.sidestore.io".to_string(),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1273,14 +1436,137 @@ GrandSlam error during initial login request
     async fn retry_anisette_does_not_retry_other_errors() {
         let mut calls = 0usize;
         let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
-        let err = retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, || {
-            calls += 1;
-            async { Err::<(), String>(crate::errors::PASSWORD_REJECTED.to_string()) }
-        })
+        let err = retry_anisette_with_backoff(
+            "https://ani.iloader.app",
+            &backoffs,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::PASSWORD_REJECTED.to_string()) }
+            },
+        )
         .await
         .unwrap_err();
         assert_eq!(calls, 1);
         assert_eq!(err, crate::errors::PASSWORD_REJECTED);
+    }
+
+    #[tokio::test]
+    async fn retry_gsa_unavailable_succeeds_after_backoff() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let result = retry_anisette_with_backoff(
+            "https://ani.iloader.app",
+            &backoffs,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                let current = calls;
+                async move {
+                    if current < 3 {
+                        Err(crate::errors::GSA_UNAVAILABLE.to_string())
+                    } else {
+                        Ok("ok")
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(calls, 3);
+    }
+
+    #[tokio::test]
+    async fn retry_identity_does_not_reset_on_gsa_unavailable() {
+        let mut calls = 0usize;
+        let mut resets = 0usize;
+        let err = retry_identity_mismatch(
+            "https://ani.iloader.app",
+            IDENTITY_RETRY_ATTEMPTS,
+            || resets += 1,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::GSA_UNAVAILABLE.to_string()) }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(resets, 0);
+        assert_eq!(err, crate::errors::GSA_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn identity_reset_marks_saw_so_later_password_hops() {
+        let mut saw = false;
+        let mut calls = 0usize;
+        let err = retry_identity_mismatch(
+            "https://ani.iloader.app",
+            IDENTITY_RETRY_ATTEMPTS,
+            || saw = true,
+            &AtomicBool::new(false),
+            || {
+                calls += 1;
+                let current = calls;
+                async move {
+                    if current == 1 {
+                        Err::<(), String>(crate::errors::IDENTITY_MISMATCH.to_string())
+                    } else {
+                        Err(crate::errors::GSA_UNAVAILABLE.to_string())
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 2);
+        assert_eq!(err, crate::errors::GSA_UNAVAILABLE);
+        assert!(saw);
+        assert!(hop_after_login_error(&err, &mut saw, false));
+        assert!(hop_after_login_error(
+            "Apple ID password or account rejected: Your account information was entered incorrectly",
+            &mut saw,
+            false
+        ));
+    }
+
+    #[tokio::test]
+    async fn retry_identity_does_not_reset_after_two_factor() {
+        let mut calls = 0usize;
+        let mut resets = 0usize;
+        let two_factor = AtomicBool::new(true);
+        let err = retry_identity_mismatch(
+            "https://ani.iloader.app",
+            IDENTITY_RETRY_ATTEMPTS,
+            || resets += 1,
+            &two_factor,
+            || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::IDENTITY_MISMATCH.to_string()) }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(resets, 0);
+        assert_eq!(err, crate::errors::IDENTITY_MISMATCH);
+    }
+
+    #[tokio::test]
+    async fn retry_anisette_does_not_restart_after_two_factor() {
+        let mut calls = 0usize;
+        let backoffs = [Duration::from_millis(1), Duration::from_millis(1)];
+        let two_factor = AtomicBool::new(true);
+        let err =
+            retry_anisette_with_backoff("https://ani.iloader.app", &backoffs, &two_factor, || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::GSA_UNAVAILABLE.to_string()) }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(err, crate::errors::GSA_UNAVAILABLE);
     }
 
     #[test]

@@ -39,98 +39,11 @@ pub struct CertificateInfo {
     pub is_local: bool,
 }
 
-/// List development certificates for the configured Apple ID without prompting.
-/// Returns an error if there is no logged-in account or the login fails.
-pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
-    let (path, cfg) = config::load()?;
-    let email = cfg
-        .apple_id
-        .clone()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
-
-    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
-
-    let Some(password) = credentials::load_password(&email)? else {
-        return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
-    };
-
-    let anisette_url = cfg
-        .anisette_url
-        .filter(|value| !value.is_empty())
-        .unwrap_or_default();
-
-    // Use a no-op Interact since we already have the password from keychain.
-    struct NoopInteract;
-    impl Interact for NoopInteract {
-        fn say(&self, _line: &str) {}
-        fn ask(&self, _prompt: &str) -> Result<String> {
-            bail!("unexpected prompt")
-        }
-        fn prompt_password(&self, _email: &str) -> Result<String> {
-            bail!("unexpected password prompt")
-        }
-        fn two_factor(
-            &self,
-            _params: isideload::auth::apple_account::TwoFactorCallbackParams,
-        ) -> Result<isideload::auth::apple_account::TwoFactorCallbackResponse, crate::Report>
-        {
-            Ok(isideload::auth::apple_account::TwoFactorCallbackResponse::Abort)
-        }
-        fn max_certs(
-            &self,
-            _certs: Vec<DevelopmentCertificate>,
-        ) -> Result<Option<Vec<String>>, crate::Report> {
-            Ok(None)
-        }
-        fn warn_install_skipped(&self, _reason: &str, _kept: &std::path::Path) {}
-        fn report_error(&self, _message: &str) {}
-        fn choose_connect_account(
-            &self,
-            _current: Option<&str>,
-            _accounts: &[String],
-        ) -> Result<String> {
-            bail!("unexpected account prompt")
-        }
-        fn choose_existing_account(
-            &self,
-            current: Option<&str>,
-            accounts: &[String],
-        ) -> Result<String> {
-            if let Some(current) = current {
-                if accounts.iter().any(|a| a.eq_ignore_ascii_case(current)) {
-                    return Ok(current.to_string());
-                }
-            }
-            if let [account] = accounts {
-                return Ok(account.clone());
-            }
-            bail!("unexpected account selection prompt")
-        }
-        fn choose_anisette_url(
-            &self,
-            _configured: Option<&str>,
-            _suggestions: &[&str],
-            _extras: &[String],
-        ) -> Result<String> {
-            bail!("unexpected anisette prompt")
-        }
-    }
-
-    let mut account = login::attempt_login(
-        &email,
-        &anisette_url,
-        &password,
-        Arc::new(NoopInteract),
-        Some(&path),
-    )
-    .await
-    .map_err(|err| anyhow!("login failed: {err}"))?;
-    drop(password);
-
-    let mut session = DeveloperSession::from_account(&mut account)
-        .await
-        .map_err(map_certs_error)?;
+/// List development certificates for the configured Apple ID.
+///
+/// Uses the keychain password. Two-factor prompts go through `io` (GUI/CLI).
+pub async fn list_certs(io: Arc<dyn Interact>) -> Result<Vec<CertificateInfo>> {
+    let (mut session, email) = login_configured_account(io).await?;
     let teams = session.list_teams().await.map_err(map_certs_error)?;
     let team = teams
         .into_iter()
@@ -163,103 +76,15 @@ pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
 }
 
 /// Revoke a single development certificate by serial number for the configured
-/// Apple ID without prompting. Returns an error if login fails or the
-/// certificate cannot be revoked.
-pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
-    let (path, cfg) = config::load()?;
-    let email = cfg
-        .apple_id
-        .clone()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
-
-    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
-    let cert_key = credentials::cert_key(&email);
-
-    let Some(password) = credentials::load_password(&email)? else {
-        return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
-    };
-
-    let anisette_url = cfg
-        .anisette_url
-        .filter(|value| !value.is_empty())
-        .unwrap_or_default();
-
-    struct NoopInteract;
-    impl Interact for NoopInteract {
-        fn say(&self, _line: &str) {}
-        fn ask(&self, _prompt: &str) -> Result<String> {
-            bail!("unexpected prompt")
-        }
-        fn prompt_password(&self, _email: &str) -> Result<String> {
-            bail!("unexpected password prompt")
-        }
-        fn two_factor(
-            &self,
-            _params: isideload::auth::apple_account::TwoFactorCallbackParams,
-        ) -> Result<isideload::auth::apple_account::TwoFactorCallbackResponse, crate::Report>
-        {
-            Ok(isideload::auth::apple_account::TwoFactorCallbackResponse::Abort)
-        }
-        fn max_certs(
-            &self,
-            _certs: Vec<DevelopmentCertificate>,
-        ) -> Result<Option<Vec<String>>, crate::Report> {
-            Ok(None)
-        }
-        fn warn_install_skipped(&self, _reason: &str, _kept: &std::path::Path) {}
-        fn report_error(&self, _message: &str) {}
-        fn choose_connect_account(
-            &self,
-            _current: Option<&str>,
-            _accounts: &[String],
-        ) -> Result<String> {
-            bail!("unexpected account prompt")
-        }
-        fn choose_existing_account(
-            &self,
-            current: Option<&str>,
-            accounts: &[String],
-        ) -> Result<String> {
-            if let Some(current) = current {
-                if accounts.iter().any(|a| a.eq_ignore_ascii_case(current)) {
-                    return Ok(current.to_string());
-                }
-            }
-            if let [account] = accounts {
-                return Ok(account.clone());
-            }
-            bail!("unexpected account selection prompt")
-        }
-        fn choose_anisette_url(
-            &self,
-            _configured: Option<&str>,
-            _suggestions: &[&str],
-            _extras: &[String],
-        ) -> Result<String> {
-            bail!("unexpected anisette prompt")
-        }
-    }
-
+/// Apple ID. Two-factor prompts go through `io`.
+pub async fn revoke_cert_by_serial(serial_number: &str, io: Arc<dyn Interact>) -> Result<()> {
     let serial = serial_number.trim().to_string();
     if serial.is_empty() {
         bail!("certificate serial number is empty");
     }
 
-    let mut account = login::attempt_login(
-        &email,
-        &anisette_url,
-        &password,
-        Arc::new(NoopInteract),
-        Some(&path),
-    )
-    .await
-    .map_err(|err| anyhow!("login failed: {err}"))?;
-    drop(password);
-
-    let mut session = DeveloperSession::from_account(&mut account)
-        .await
-        .map_err(map_certs_error)?;
+    let (mut session, email) = login_configured_account(io).await?;
+    let cert_key = credentials::cert_key(&email);
     let teams = session.list_teams().await.map_err(map_certs_error)?;
     let team = teams
         .into_iter()
@@ -296,6 +121,36 @@ pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+async fn login_configured_account(io: Arc<dyn Interact>) -> Result<(DeveloperSession, String)> {
+    let (path, cfg) = config::load()?;
+    let email = cfg
+        .apple_id
+        .clone()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
+
+    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
+
+    let Some(password) = credentials::load_password(&email)? else {
+        return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
+    };
+
+    let anisette_url = cfg
+        .anisette_url
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+
+    let mut account = login::attempt_login(&email, &anisette_url, &password, io, Some(&path))
+        .await
+        .map_err(|err| anyhow!("login failed: {err}"))?;
+    drop(password);
+
+    let session = DeveloperSession::from_account(&mut account)
+        .await
+        .map_err(map_certs_error)?;
+    Ok((session, email))
 }
 
 pub async fn run(io: Arc<dyn Interact>) -> Result<()> {

@@ -3,9 +3,12 @@
 //! Shells call [`load_snapshot`] and render the same fields without probing
 //! the keychain. Login and IPA picking stay out of this module.
 
-use muxdrome_core::{DoctorSnapshot, KeychainSession, ListedDevice};
+use std::sync::Arc;
 
-use super::copy;
+use muxdrome_core::{DoctorSnapshot, Interact, KeychainSession, ListedDevice};
+
+use super::copy::{self, window_error};
+use super::interact::GuiBridge;
 
 /// Load the same summary `muxdrome doctor` reports.
 async fn load_snapshot() -> anyhow::Result<DoctorSnapshot> {
@@ -35,7 +38,9 @@ pub async fn snapshot_on_worker() -> Result<DoctorSnapshot, String> {
 }
 
 /// Load certificates on a worker thread without blocking a shell.
-pub async fn certs_on_worker() -> Result<Vec<muxdrome_core::CertificateInfo>, String> {
+pub async fn certs_on_worker(
+    bridge: GuiBridge,
+) -> Result<Vec<muxdrome_core::CertificateInfo>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("muxdrome-certs".into())
@@ -44,9 +49,12 @@ pub async fn certs_on_worker() -> Result<Vec<muxdrome_core::CertificateInfo>, St
                 .enable_all()
                 .build();
             let result = match runtime {
-                Ok(runtime) => runtime
-                    .block_on(muxdrome_core::list_certs())
-                    .map_err(|err| err.to_string()),
+                Ok(runtime) => {
+                    let io: Arc<dyn Interact> = Arc::new(bridge);
+                    runtime
+                        .block_on(muxdrome_core::list_certs(io))
+                        .map_err(|err| window_error(&err.to_string()))
+                }
                 Err(err) => Err(format!("certs runtime failed: {err}")),
             };
             let _ = tx.send(result);
@@ -57,7 +65,7 @@ pub async fn certs_on_worker() -> Result<Vec<muxdrome_core::CertificateInfo>, St
 }
 
 /// Revoke a certificate by serial number on a worker thread.
-pub async fn revoke_cert_on_worker(serial_number: String) -> Result<(), String> {
+pub async fn revoke_cert_on_worker(serial_number: String, bridge: GuiBridge) -> Result<(), String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("muxdrome-revoke-cert".into())
@@ -66,9 +74,12 @@ pub async fn revoke_cert_on_worker(serial_number: String) -> Result<(), String> 
                 .enable_all()
                 .build();
             let result = match runtime {
-                Ok(runtime) => runtime
-                    .block_on(muxdrome_core::revoke_cert_by_serial(&serial_number))
-                    .map_err(|err| err.to_string()),
+                Ok(runtime) => {
+                    let io: Arc<dyn Interact> = Arc::new(bridge);
+                    runtime
+                        .block_on(muxdrome_core::revoke_cert_by_serial(&serial_number, io))
+                        .map_err(|err| window_error(&err.to_string()))
+                }
                 Err(err) => Err(format!("revoke runtime failed: {err}")),
             };
             let _ = tx.send(result);
