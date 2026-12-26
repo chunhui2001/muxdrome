@@ -28,16 +28,14 @@ pub async fn install_ipa_on_worker(
                 .build();
             let result = match runtime {
                 Ok(runtime) => runtime.block_on(async move {
-                    let progress: ProgressCallback = Arc::new(move |event| {
-                        match *event {
-                            Progress::InstallStage(stage) => {
-                                let _ = progress_tx.send(InstallProgress::Stage(stage));
-                            }
-                            Progress::InstallPercent(percent) => {
-                                let _ = progress_tx.send(InstallProgress::Percent(percent));
-                            }
-                            _ => {}
+                    let progress: ProgressCallback = Arc::new(move |event| match *event {
+                        Progress::InstallStage(stage) => {
+                            let _ = progress_tx.send(InstallProgress::Stage(stage));
                         }
+                        Progress::InstallPercent(percent) => {
+                            let _ = progress_tx.send(InstallProgress::Percent(percent));
+                        }
+                        _ => {}
                     });
                     muxdrome_core::install(path, udid, progress)
                         .await

@@ -14,8 +14,8 @@ use iced::widget::{
     text_input, Space,
 };
 use iced::{
-    mouse, window, Alignment, Border, Color, Element, Fill, Font, Padding, Point, Radians,
-    Rectangle, Renderer, Settings, Size, Subscription, Task, Theme,
+    keyboard, mouse, window, Alignment, Border, Color, Element, Fill, Font, Padding, Point,
+    Radians, Rectangle, Renderer, Settings, Size, Subscription, Task, Theme,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
@@ -25,6 +25,7 @@ use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
 use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
+use crate::common::logging;
 use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{
     certs_on_worker, devices_on_worker, doctor_report, doctor_rows_text, snapshot_on_worker,
@@ -89,8 +90,8 @@ pub fn run() -> anyhow::Result<()> {
         button: loaded.button,
         toggle: loaded.toggle,
     });
-    ::iced::application(CompactApp::boot, CompactApp::update, CompactApp::view)
-        .title(copy::TITLE)
+    ::iced::daemon(CompactApp::boot, CompactApp::update, CompactApp::view)
+        .title(CompactApp::title)
         .settings(Settings {
             default_font: set.text,
             fonts: loaded.data,
@@ -99,14 +100,6 @@ pub fn run() -> anyhow::Result<()> {
             ..Settings::default()
         })
         .subscription(CompactApp::subscription)
-        .window(window::Settings {
-            size: Size::new(WINDOW_WIDTH, crate::common::HOME_HEIGHT),
-            decorations: false,
-            transparent: true,
-            resizable: false,
-            min_size: Some(Size::new(WINDOW_WIDTH, crate::common::HOME_HEIGHT)),
-            ..Default::default()
-        })
         .style(|_, _| iced::theme::Style {
             background_color: Color::TRANSPARENT,
             text_color: rgb(TEXT),
@@ -115,9 +108,36 @@ pub fn run() -> anyhow::Result<()> {
         .map_err(|err| anyhow::anyhow!("iced GUI failed: {err}"))
 }
 
+fn main_window_settings() -> window::Settings {
+    window::Settings {
+        size: Size::new(WINDOW_WIDTH, crate::common::HOME_HEIGHT),
+        decorations: false,
+        transparent: true,
+        resizable: false,
+        min_size: Some(Size::new(WINDOW_WIDTH, crate::common::HOME_HEIGHT)),
+        ..Default::default()
+    }
+}
+
+fn log_window_settings() -> window::Settings {
+    window::Settings {
+        size: Size::new(LOG_WINDOW_WIDTH, LOG_WINDOW_HEIGHT),
+        decorations: false,
+        transparent: true,
+        resizable: true,
+        min_size: Some(Size::new(LOG_WINDOW_MIN_WIDTH, LOG_WINDOW_MIN_HEIGHT)),
+        ..Default::default()
+    }
+}
+
 struct CompactApp {
     app: GuiApp,
     window_id: Option<window::Id>,
+    log_window_id: Option<window::Id>,
+    log_lines: Vec<logging::DisplayLine>,
+    log_generation: u64,
+    log_selection: logging::LineSelection,
+    log_modifiers: keyboard::Modifiers,
     last_height: f32,
     email: String,
     password: String,
@@ -142,6 +162,11 @@ impl Default for CompactApp {
         Self {
             app: GuiApp::new(),
             window_id: None,
+            log_window_id: None,
+            log_lines: Vec::new(),
+            log_generation: 0,
+            log_selection: logging::LineSelection::default(),
+            log_modifiers: keyboard::Modifiers::default(),
             last_height: crate::common::HOME_HEIGHT,
             email: String::new(),
             password: String::new(),
@@ -194,7 +219,14 @@ enum Message {
     ToggleMenu,
     OpenDocker,
     OpenCerts,
+    OpenLogs,
+    LogWindowReady(window::Id),
+    WindowClosed(window::Id),
     OpenAbout,
+    SelectLogLine(u64),
+    SelectAllLogs(window::Id),
+    CopyLogs(window::Id),
+    LogModifiers(keyboard::Modifiers),
     BackFromMenuPage,
     ToggleDeviceDropdown,
     SelectDevice(String),
@@ -216,6 +248,9 @@ enum Message {
     NeedAnotherWay,
     Close,
     Drag,
+    CloseLogs,
+    DragLogs,
+    ResizeLogs(crate::chrome::ResizeEdge),
 }
 
 #[derive(Clone)]
@@ -261,7 +296,14 @@ impl std::fmt::Debug for Message {
             Self::ToggleMenu => f.write_str("ToggleMenu"),
             Self::OpenDocker => f.write_str("OpenDocker"),
             Self::OpenCerts => f.write_str("OpenCerts"),
+            Self::OpenLogs => f.write_str("OpenLogs"),
+            Self::LogWindowReady(_) => f.write_str("LogWindowReady"),
+            Self::WindowClosed(_) => f.write_str("WindowClosed"),
             Self::OpenAbout => f.write_str("OpenAbout"),
+            Self::SelectLogLine(_) => f.write_str("SelectLogLine"),
+            Self::SelectAllLogs(_) => f.write_str("SelectAllLogs"),
+            Self::CopyLogs(_) => f.write_str("CopyLogs"),
+            Self::LogModifiers(_) => f.write_str("LogModifiers"),
             Self::BackFromMenuPage => f.write_str("BackFromMenuPage"),
             Self::ToggleDeviceDropdown => f.write_str("ToggleDeviceDropdown"),
             Self::SelectDevice(_) => f.write_str("SelectDevice"),
@@ -282,6 +324,9 @@ impl std::fmt::Debug for Message {
             Self::NeedAnotherWay => f.write_str("NeedAnotherWay"),
             Self::Close => f.write_str("Close"),
             Self::Drag => f.write_str("Drag"),
+            Self::CloseLogs => f.write_str("CloseLogs"),
+            Self::DragLogs => f.write_str("DragLogs"),
+            Self::ResizeLogs(edge) => write!(f, "ResizeLogs({edge:?})"),
         }
     }
 }
@@ -289,17 +334,28 @@ impl std::fmt::Debug for Message {
 impl CompactApp {
     fn boot() -> (Self, Task<Message>) {
         let mut app = Self::default();
+        let (id, opened) = window::open(main_window_settings());
+        app.window_id = Some(id);
         let refresh = app.start_refresh();
         (
             app,
-            Task::batch([refresh, window::latest().map(Message::WindowId)]),
+            Task::batch([refresh, opened.map(|id| Message::WindowId(Some(id)))]),
         )
+    }
+
+    fn title(&self, id: window::Id) -> String {
+        if self.log_window_id == Some(id) {
+            copy::LOGS_TITLE.to_string()
+        } else {
+            copy::TITLE.to_string()
+        }
     }
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             ::iced::time::every(Duration::from_millis(50)).map(|_| Message::Tick),
-            ::iced::event::listen_with(|event, _, _| match event {
+            ::iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Window(window::Event::Closed) => Some(Message::WindowClosed(id)),
                 iced::Event::Window(window::Event::FileDropped(path)) => {
                     Some(Message::IpaDropped(path))
                 }
@@ -308,6 +364,27 @@ impl CompactApp {
                 }
                 iced::Event::Window(window::Event::FilesHoveredLeft) => {
                     Some(Message::FileHoverEnded)
+                }
+                iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                    Some(Message::LogModifiers(modifiers))
+                }
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) => {
+                    let command = modifiers.command() || modifiers.control();
+                    match key.as_ref() {
+                        keyboard::Key::Character("c") if command => Some(Message::CopyLogs(id)),
+                        keyboard::Key::Character("a") if command => {
+                            Some(Message::SelectAllLogs(id))
+                        }
+                        _ => Some(Message::LogModifiers(modifiers)),
+                    }
+                }
+                iced::Event::Keyboard(keyboard::Event::KeyReleased { modifiers, .. }) => {
+                    Some(Message::LogModifiers(modifiers))
                 }
                 _ => None,
             }),
@@ -516,6 +593,7 @@ impl CompactApp {
                 if self.app.begin_device_refresh() {
                     return Task::perform(devices_on_worker(), Message::DevicesLoaded);
                 }
+                self.sync_log_lines();
                 Task::none()
             }
             Message::OpenWizard => {
@@ -635,6 +713,54 @@ impl CompactApp {
                 if self.app.open_certs() {
                     return self.start_certs_refresh();
                 }
+                Task::none()
+            }
+            Message::OpenLogs => {
+                self.app.menu_open = false;
+                self.open_log_window()
+            }
+            Message::LogWindowReady(id) => window::run(id, |handle| {
+                crate::chrome::apply_log_window_chrome(
+                    handle,
+                    WINDOW_RADIUS,
+                    LOG_WINDOW_MIN_WIDTH,
+                    LOG_WINDOW_MIN_HEIGHT,
+                );
+            })
+            .discard(),
+            Message::WindowClosed(id) => {
+                if self.log_window_id == Some(id) {
+                    self.log_window_id = None;
+                    Task::none()
+                } else if self.window_id == Some(id) {
+                    self.close_all_windows()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::SelectLogLine(seq) => {
+                if self.log_modifiers.shift() {
+                    self.log_selection.shift_click(seq);
+                } else {
+                    self.log_selection.click(seq);
+                }
+                Task::none()
+            }
+            Message::SelectAllLogs(id) => {
+                if self.log_window_id == Some(id) {
+                    self.log_selection.select_all(&self.log_lines);
+                }
+                Task::none()
+            }
+            Message::CopyLogs(id) => {
+                if self.log_window_id == Some(id) {
+                    iced::clipboard::write(self.log_selection.copy_text(&self.log_lines))
+                } else {
+                    Task::none()
+                }
+            }
+            Message::LogModifiers(modifiers) => {
+                self.log_modifiers = modifiers;
                 Task::none()
             }
             Message::OpenAbout => {
@@ -789,16 +915,60 @@ impl CompactApp {
                 self.app.open_two_factor_methods();
                 Task::none()
             }
-            Message::Close => match self.window_id {
-                Some(id) => window::close(id),
-                None => window::latest().and_then(window::close),
-            },
+            Message::Close => self.close_all_windows(),
             Message::Drag => match self.window_id {
                 Some(id) => window::drag(id),
                 None => Task::none(),
             },
+            Message::CloseLogs => match self.log_window_id.take() {
+                Some(id) => window::close(id),
+                None => Task::none(),
+            },
+            Message::DragLogs => match self.log_window_id {
+                Some(id) => window::drag(id),
+                None => Task::none(),
+            },
+            Message::ResizeLogs(edge) => match self.log_window_id {
+                Some(id) => window::run(id, move |handle| {
+                    crate::chrome::start_resize(handle, edge);
+                })
+                .discard(),
+                None => Task::none(),
+            },
         };
         Task::batch([task, self.resize_if_needed()])
+    }
+
+    fn open_log_window(&mut self) -> Task<Message> {
+        if let Some(id) = self.log_window_id {
+            return window::gain_focus(id);
+        }
+        self.sync_log_lines();
+        let (id, opened) = window::open(log_window_settings());
+        self.log_window_id = Some(id);
+        opened.map(Message::LogWindowReady)
+    }
+
+    fn close_all_windows(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if let Some(id) = self.log_window_id.take() {
+            tasks.push(window::close(id));
+        }
+        if let Some(id) = self.window_id.take() {
+            tasks.push(window::close(id));
+        }
+        tasks.push(iced::exit());
+        Task::batch(tasks)
+    }
+
+    fn sync_log_lines(&mut self) {
+        let (generation, lines) = logging::snapshot();
+        if generation == self.log_generation {
+            return;
+        }
+        self.log_generation = generation;
+        self.log_selection.retain(&lines);
+        self.log_lines = lines;
     }
 
     fn sync_drafts(&mut self) {
@@ -816,7 +986,14 @@ impl CompactApp {
         }
     }
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view(&self, window: window::Id) -> Element<'_, Message> {
+        if self.log_window_id == Some(window) {
+            return self.logs_view();
+        }
+        self.compact_view()
+    }
+
+    fn compact_view(&self) -> Element<'_, Message> {
         let body = match self.app.screen {
             Screen::Home => self.home(),
             Screen::IpaPreview => self.home(),
@@ -857,13 +1034,10 @@ impl CompactApp {
         // Revoke confirmation overlay.
         if let Some(index) = self.app.revoke_confirm {
             if let Some(cert) = self.app.certs.get(index) {
-                content = stack![
-                    content,
-                    self.revoke_confirm_dialog(cert, index)
-                ]
-                .width(Fill)
-                .height(Fill)
-                .into();
+                content = stack![content, self.revoke_confirm_dialog(cert, index)]
+                    .width(Fill)
+                    .height(Fill)
+                    .into();
             }
         }
         container(content)
@@ -885,6 +1059,141 @@ impl CompactApp {
                 },
                 ..Default::default()
             })
+            .into()
+    }
+
+    fn logs_view(&self) -> Element<'_, Message> {
+        let bar = container(
+            row![
+                label(copy::LOGS_TITLE, BAR_TITLE_SIZE)
+                    .font(weight(Weight::Semibold))
+                    .width(Fill)
+                    .align_x(Alignment::Center),
+                mouse_area(bar_button(icons::X, Alignment::End)).on_press(Message::CloseLogs),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Fill)
+        .height(BAR_HEIGHT)
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(rgb(LOG_FRAME).into()),
+            text_color: Some(rgb(WHITE)),
+            ..Default::default()
+        });
+        let titlebar = mouse_area(bar).on_press(Message::DragLogs);
+        let body = container(self.log_body())
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::Style {
+                background: Some(rgb(BODY).into()),
+                text_color: Some(rgb(TEXT)),
+                ..Default::default()
+            });
+        let frame = container(column![titlebar, body].width(Fill).height(Fill))
+            .width(Fill)
+            .height(Fill)
+            .padding(Padding {
+                top: WINDOW_BORDER_TOP_WIDTH,
+                right: WINDOW_BORDER_WIDTH,
+                bottom: WINDOW_BORDER_WIDTH,
+                left: WINDOW_BORDER_WIDTH,
+            })
+            .style(move |_| container::Style {
+                background: Some(rgb(BODY).into()),
+                text_color: Some(rgb(TEXT)),
+                border: Border {
+                    color: rgb(LOG_FRAME),
+                    width: WINDOW_BORDER_WIDTH,
+                    radius: WINDOW_RADIUS.into(),
+                },
+                ..Default::default()
+            });
+        stack![frame, log_resize_overlay()]
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    fn log_body(&self) -> Element<'_, Message> {
+        if self.log_lines.is_empty() {
+            return container(label(copy::LOGS_EMPTY, SMALL_SIZE).color(rgb(MUTED)))
+                .width(Fill)
+                .height(Fill)
+                .padding(8.0)
+                .into();
+        }
+        let digits =
+            logging::gutter_digits(self.log_lines.last().map(|line| line.seq).unwrap_or(0));
+        let gutter_width = log_gutter_width(digits);
+        let mut rows = column![];
+        for line in &self.log_lines {
+            let selected = self.log_selection.contains(&self.log_lines, line.seq);
+            let seq_color = if selected { TEXT } else { MUTED };
+            let body_color = match line.level {
+                log::Level::Error => DANGER,
+                _ => TEXT,
+            };
+            let gutter_bg = if selected {
+                DROP_HOVER_BG
+            } else {
+                LOG_GUTTER_BG
+            };
+            let body_bg = if selected { DROP_HOVER_BG } else { BODY };
+            let gutter = container(
+                label(line.seq.to_string(), SMALL_SIZE)
+                    .color(rgb(seq_color))
+                    .width(Fill)
+                    .align_x(Alignment::End),
+            )
+            .width(gutter_width)
+            .height(Fill)
+            .padding(Padding {
+                top: 1.0,
+                right: 6.0,
+                bottom: 1.0,
+                left: 6.0,
+            })
+            .style(move |_| container::Style {
+                background: Some(rgb(gutter_bg).into()),
+                ..Default::default()
+            });
+            let rule = container(Space::new().width(1.0).height(Fill))
+                .width(1.0)
+                .style(|_| container::Style {
+                    background: Some(rgb(LINE).into()),
+                    ..Default::default()
+                });
+            let body = container(
+                label(line.body(), SMALL_SIZE)
+                    .color(rgb(body_color))
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .width(Fill),
+            )
+            .width(Fill)
+            .padding(Padding {
+                top: 1.0,
+                right: 8.0,
+                bottom: 1.0,
+                left: 8.0,
+            })
+            .style(move |_| container::Style {
+                background: Some(rgb(body_bg).into()),
+                ..Default::default()
+            });
+            rows = rows.push(
+                mouse_area(
+                    row![gutter, rule, body]
+                        .width(Fill)
+                        .align_y(Alignment::Start),
+                )
+                .on_press(Message::SelectLogLine(line.seq)),
+            );
+        }
+        scrollable(rows)
+            .anchor_bottom()
+            .width(Fill)
+            .height(Fill)
             .into()
     }
 
@@ -1127,9 +1436,8 @@ impl CompactApp {
                 } else {
                     spinner(self.spin, MUTED, SPINNER_SIZE)
                 };
-                let indicator: Element<'_, Message> = container(indicator)
-                    .padding([0.0, SPINNER_PAD_X])
-                    .into();
+                let indicator: Element<'_, Message> =
+                    container(indicator).padding([0.0, SPINNER_PAD_X]).into();
                 container(
                     row![
                         indicator,
@@ -1170,10 +1478,8 @@ impl CompactApp {
                         col.push(label(line, FONT_SIZE).color(rgb(MUTED)))
                     })
             };
-            let drop_highlighted = on
-                && !self.app.busy
-                && self.file_hovered
-                && !self.app.device_dropdown_open;
+            let drop_highlighted =
+                on && !self.app.busy && self.file_hovered && !self.app.device_dropdown_open;
             let drop: Element<'_, Message> = stack![
                 canvas(DashedBox {
                     highlighted: drop_highlighted,
@@ -1226,7 +1532,9 @@ impl CompactApp {
         if self.app.install_error.is_some() {
             preview_content = preview_content
                 .push(Space::new().height(GAP))
-                .push(error_text(self.app.install_error.clone().unwrap_or_default()));
+                .push(error_text(
+                    self.app.install_error.clone().unwrap_or_default(),
+                ));
         }
         if self.app.installing {
             preview_content = preview_content
@@ -1525,11 +1833,9 @@ impl CompactApp {
             row![
                 label("Info", TITLE_SIZE).font(weight(Weight::Bold)),
                 Space::new().width(Fill),
-                mouse_area(
-                    label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),
-                )
-                .on_press(Message::BackFromMenuPage)
-                .interaction(mouse::Interaction::Pointer),
+                mouse_area(label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),)
+                    .on_press(Message::BackFromMenuPage)
+                    .interaction(mouse::Interaction::Pointer),
             ]
             .align_y(Alignment::Center),
         );
@@ -1556,13 +1862,11 @@ impl CompactApp {
             // Copy button at bottom left, aligned with content padding
             rows = rows.push(
                 row![
-                    mouse_area(
-                        icon_with_color(
-                            icons::COPY,
-                            SMALL_SIZE,
-                            if self.doctor_copied { SUCCESS } else { MUTED },
-                        )
-                    )
+                    mouse_area(icon_with_color(
+                        icons::COPY,
+                        SMALL_SIZE,
+                        if self.doctor_copied { SUCCESS } else { MUTED },
+                    ))
                     .on_press(Message::CopyDoctor(doctor_report(snapshot)))
                     .interaction(mouse::Interaction::Pointer),
                     Space::new().width(Fill),
@@ -1584,6 +1888,7 @@ impl CompactApp {
             column![
                 menu_item(copy::MENU_DOCKER, Message::OpenDocker),
                 menu_item(copy::MENU_CERTS, Message::OpenCerts),
+                menu_item(copy::MENU_LOGS, Message::OpenLogs),
                 menu_item(copy::MENU_ABOUT, Message::OpenAbout),
             ]
             .spacing(2.0)
@@ -1652,11 +1957,9 @@ impl CompactApp {
             row![
                 label(copy::CERTS_TITLE, TITLE_SIZE).font(weight(Weight::Bold)),
                 Space::new().width(Fill),
-                mouse_area(
-                    label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),
-                )
-                .on_press(Message::BackFromMenuPage)
-                .interaction(mouse::Interaction::Pointer),
+                mouse_area(label(copy::BACK, SMALL_SIZE).color(rgb(LINK)),)
+                    .on_press(Message::BackFromMenuPage)
+                    .interaction(mouse::Interaction::Pointer),
             ]
             .align_y(Alignment::Center),
         );
@@ -1693,30 +1996,28 @@ impl CompactApp {
                 let card = container(
                     column![
                         scrollable(
-                            label(card_text.clone(), SMALL_SIZE)
-                                .wrapping(text::Wrapping::None),
+                            label(card_text.clone(), SMALL_SIZE).wrapping(text::Wrapping::None),
                         )
                         .direction(scrollable::Direction::Horizontal(
                             scrollable::Scrollbar::hidden(),
                         )),
                         row![
-                            mouse_area(
-                                icon_with_color(
-                                    icons::COPY,
-                                    SMALL_SIZE,
-                                    if copied { SUCCESS } else { MUTED },
-                                )
-                            )
+                            mouse_area(icon_with_color(
+                                icons::COPY,
+                                SMALL_SIZE,
+                                if copied { SUCCESS } else { MUTED },
+                            ))
                             .on_press(Message::CopyCert(index, card_text.clone()))
                             .interaction(mouse::Interaction::Pointer),
                             Space::new().width(Fill),
                             {
-                                let revoke_label = label(copy::CERTS_REVOKE, SMALL_SIZE)
-                                    .color(rgb(if revoking_this || self.app.revoking {
+                                let revoke_label = label(copy::CERTS_REVOKE, SMALL_SIZE).color(
+                                    rgb(if revoking_this || self.app.revoking {
                                         OFF_GRAY
                                     } else {
                                         DANGER
-                                    }));
+                                    }),
+                                );
                                 let revoke_element: Element<'_, Message> =
                                     if revoking_this || self.app.revoking {
                                         revoke_label.into()
@@ -1761,8 +2062,7 @@ impl CompactApp {
         let copied = self.cert_copied == Some(index);
         let dialog_card = container(
             column![
-                label(copy::CERTS_REVOKE_CONFIRM_TITLE, TITLE_SIZE)
-                    .font(weight(Weight::Bold)),
+                label(copy::CERTS_REVOKE_CONFIRM_TITLE, TITLE_SIZE).font(weight(Weight::Bold)),
                 hint(copy::CERTS_REVOKE_CONFIRM_HINT),
                 row![
                     scrollable(
@@ -1774,13 +2074,11 @@ impl CompactApp {
                         scrollable::Scrollbar::hidden(),
                     ))
                     .width(Fill),
-                    mouse_area(
-                        icon_with_color(
-                            icons::COPY,
-                            SMALL_SIZE,
-                            if copied { SUCCESS } else { MUTED },
-                        )
-                    )
+                    mouse_area(icon_with_color(
+                        icons::COPY,
+                        SMALL_SIZE,
+                        if copied { SUCCESS } else { MUTED },
+                    ))
                     .on_press(Message::CopyCert(index, serial_text.clone()))
                     .interaction(mouse::Interaction::Pointer),
                 ]
@@ -1971,8 +2269,7 @@ impl CompactApp {
         ]
         .spacing(GAP)
         .into();
-        let mut body = column![status, labeled(copy::URL, url_field)]
-            .spacing(GAP);
+        let mut body = column![status, labeled(copy::URL, url_field)].spacing(GAP);
         if !self.app.anisette_extras.is_empty() {
             body = body.push(labeled(copy::EXTRAS, extras.into()));
         }
@@ -2218,10 +2515,7 @@ fn menu_item(label_text: &'static str, message: Message) -> Element<'static, Mes
     .padding(0)
     .on_press(message)
     .style(|_, status| {
-        let hovered = matches!(
-            status,
-            button::Status::Hovered | button::Status::Pressed
-        );
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: hovered.then(|| rgb(MENU_HOVER_BG).into()),
             text_color: rgb(WHITE),
@@ -2499,8 +2793,8 @@ fn anisette_continue(checking: bool, can_submit: bool, spin: f32) -> Element<'st
             Tone::Primary,
             can_submit.then_some(Message::SubmitAnisette),
         )
-            .width(Fill)
-            .into()
+        .width(Fill)
+        .into()
     };
     row![
         btn(copy::BACK, Tone::Secondary, Some(Message::Back)).width(BACK_BUTTON_WIDTH),
@@ -2546,9 +2840,13 @@ fn sign_ipa_button(signing: bool, can_sign: bool, spin: f32) -> Element<'static,
 }
 
 fn install_ipa_button(can_install: bool) -> Element<'static, Message> {
-    btn_regular(copy::INSTALL, Tone::Primary, can_install.then_some(Message::Install))
-        .width(Fill)
-        .into()
+    btn_regular(
+        copy::INSTALL,
+        Tone::Primary,
+        can_install.then_some(Message::Install),
+    )
+    .width(Fill)
+    .into()
 }
 
 fn icon(bytes: &'static [u8], size: f32) -> Element<'static, Message> {
@@ -2605,6 +2903,115 @@ impl iced_text::Highlighter for AboutHighlighter {
     }
 }
 
+fn log_resize_overlay() -> Element<'static, Message> {
+    stack![
+        log_resize_hit(
+            true,
+            false,
+            WINDOW_BORDER_TOP_WIDTH,
+            Alignment::Center,
+            Alignment::Start,
+            crate::chrome::ResizeEdge::North,
+            mouse::Interaction::ResizingVertically,
+        ),
+        log_resize_hit(
+            true,
+            false,
+            WINDOW_BORDER_WIDTH,
+            Alignment::Center,
+            Alignment::End,
+            crate::chrome::ResizeEdge::South,
+            mouse::Interaction::ResizingVertically,
+        ),
+        log_resize_hit(
+            false,
+            true,
+            WINDOW_BORDER_WIDTH,
+            Alignment::Start,
+            Alignment::Center,
+            crate::chrome::ResizeEdge::West,
+            mouse::Interaction::ResizingHorizontally,
+        ),
+        log_resize_hit(
+            false,
+            true,
+            WINDOW_BORDER_WIDTH,
+            Alignment::End,
+            Alignment::Center,
+            crate::chrome::ResizeEdge::East,
+            mouse::Interaction::ResizingHorizontally,
+        ),
+        log_resize_corner(
+            Alignment::Start,
+            Alignment::Start,
+            crate::chrome::ResizeEdge::NorthWest,
+            mouse::Interaction::ResizingDiagonallyDown,
+        ),
+        log_resize_corner(
+            Alignment::End,
+            Alignment::Start,
+            crate::chrome::ResizeEdge::NorthEast,
+            mouse::Interaction::ResizingDiagonallyUp,
+        ),
+        log_resize_corner(
+            Alignment::Start,
+            Alignment::End,
+            crate::chrome::ResizeEdge::SouthWest,
+            mouse::Interaction::ResizingDiagonallyUp,
+        ),
+        log_resize_corner(
+            Alignment::End,
+            Alignment::End,
+            crate::chrome::ResizeEdge::SouthEast,
+            mouse::Interaction::ResizingDiagonallyDown,
+        ),
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn log_resize_hit(
+    fill_width: bool,
+    fill_height: bool,
+    thickness: f32,
+    align_x: Alignment,
+    align_y: Alignment,
+    edge: crate::chrome::ResizeEdge,
+    interaction: mouse::Interaction,
+) -> Element<'static, Message> {
+    let hit = Space::new()
+        .width(if fill_width { Fill } else { thickness.into() })
+        .height(if fill_height { Fill } else { thickness.into() });
+    container(
+        mouse_area(hit)
+            .on_press(Message::ResizeLogs(edge))
+            .interaction(interaction),
+    )
+    .width(Fill)
+    .height(Fill)
+    .align_x(align_x)
+    .align_y(align_y)
+    .into()
+}
+
+fn log_resize_corner(
+    align_x: Alignment,
+    align_y: Alignment,
+    edge: crate::chrome::ResizeEdge,
+    interaction: mouse::Interaction,
+) -> Element<'static, Message> {
+    log_resize_hit(
+        false,
+        false,
+        WINDOW_BORDER_WIDTH,
+        align_x,
+        align_y,
+        edge,
+        interaction,
+    )
+}
+
 struct InfoHighlighter;
 
 impl iced_text::Highlighter for InfoHighlighter {
@@ -2650,6 +3057,47 @@ mod info_highlighter_tests {
             vec![(0..12, ())]
         );
         assert!(highlighter.highlight_line("plain text").next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod log_copy_tests {
+    use super::*;
+
+    fn sample_lines() -> Vec<logging::DisplayLine> {
+        vec![
+            logging::DisplayLine {
+                seq: 4,
+                time: "22:31:04.120".into(),
+                level: log::Level::Info,
+                module: "login".into(),
+                message: "one".into(),
+            },
+            logging::DisplayLine {
+                seq: 12,
+                time: "22:31:04.121".into(),
+                level: log::Level::Error,
+                module: "login".into(),
+                message: "two".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn copy_uses_the_highlighted_line() {
+        let lines = sample_lines();
+        let mut selection = logging::LineSelection::default();
+        selection.click(12);
+        assert!(selection.copy_text(&lines).contains("two"));
+        assert!(!selection.copy_text(&lines).contains("one"));
+    }
+
+    #[test]
+    fn copy_without_highlight_joins_all_bodies() {
+        let text = logging::LineSelection::default().copy_text(&sample_lines());
+        assert!(text.contains("one"));
+        assert!(text.contains("two"));
+        assert!(text.contains('\n'));
     }
 }
 

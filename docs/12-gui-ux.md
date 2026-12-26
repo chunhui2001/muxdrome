@@ -193,7 +193,7 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
   2. `https://new.ani.sidestore.io`
   3. `https://ani3.stikstore.app`
   4. `https://mac-ani.jkcoxson.com`
-- 连接过程中按 `anisette_url` → 用户 extras → 内置 Suggested 自动换下一个；成功的地址写回 `anisette_url`。GUI 保持 Connecting…，不另开选择页。
+- 连接过程中先探测 `/v3/client_info`，再按 `anisette_url` → 用户 extras → 内置 Suggested 自动换下一个；每个 URL 的身份单独保存在钥匙串，换服务器不会清掉上一台。成功的地址写回 `anisette_url`。GUI 保持 Connecting…，不另开选择页。extras 用来加另一台 Mac-ADI v3 主机，不是每次点选服务器。
 - 设置页改 Anisette 时同样是添加备选，不是点选 Suggested。
 - 需要 2FA 时进入验证码页：Submit / Resend / Cancel。三个按钮沉底显示在窗口底部同一行，位于版本号上方。这一页不放 Back。点 **Cancel** 就是返回：登录流程回到登录页，并保留已填 Apple ID；Sign 过程中的 2FA 回到签名前的预览。
 - 默认 2FA 页不列出换方式，也不显示 `Need another way`。
@@ -272,7 +272,7 @@ GUI 与 CLI 一样把签名和安装分成两步。不能直接装到当前设�
 
 Doctor 页面文本可选择并复制；灰色复制图标将整段状态报告复制到系统剪贴板，点击后变绿 300 毫秒作为反馈。Apple ID 保持脱敏。
 
-同一菜单进入 **Certificates**、**Settings**。这两页按迭代 9 做，窗口用 360×420。菜单里不出现密码、token、p12。
+同一菜单进入 **Certificates**、**Settings**、**Logs**。证书和设置按迭代 9 做，窗口用 360×420。**Logs** 打开独立窗口，实时显示与 stderr 相同的日志；两个窗口可分别拖动，关掉主窗口时日志窗口一并退出。内容超出可视高度时贴底滚动；过长的单行会换行；行号与正文同一行对齐。单击选一行，Shift 单击连选，Ctrl/Cmd+A 全选，复制写出选中行。菜单里不出现密码、token、p12。
 
 - 证书页和设置页的 **Back** 沉底。证书页未连接账号时，提示先连接，并提供 **Connect Apple ID**。
 - 设置页可点当前账号去切换。Anisette URL 改完后点 **Save** 写回 `config.toml`。备选项与登录 Anisette 页一样显示主机名，点一项把完整 URL 填入输入框，不立刻保存。

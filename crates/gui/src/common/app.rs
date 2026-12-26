@@ -242,7 +242,10 @@ impl GuiApp {
         true
     }
 
-    pub fn finish_certs_refresh(&mut self, result: Result<Vec<muxdrome_core::CertificateInfo>, String>) {
+    pub fn finish_certs_refresh(
+        &mut self,
+        result: Result<Vec<muxdrome_core::CertificateInfo>, String>,
+    ) {
         self.certs_loading = false;
         self.certs_loaded = true;
         match result {
@@ -1055,11 +1058,13 @@ impl GuiApp {
 
     fn anisette_list_contains(&self, url: &str) -> bool {
         let key = url.trim().trim_end_matches('/');
-        self.anisette_extras.iter().any(|item| {
-            item.trim_end_matches('/').eq_ignore_ascii_case(key)
-        }) || self.suggested_anisette_urls().iter().any(|item| {
-            item.trim_end_matches('/').eq_ignore_ascii_case(key)
-        })
+        self.anisette_extras
+            .iter()
+            .any(|item| item.trim_end_matches('/').eq_ignore_ascii_case(key))
+            || self
+                .suggested_anisette_urls()
+                .iter()
+                .any(|item| item.trim_end_matches('/').eq_ignore_ascii_case(key))
     }
 
     fn finish_anisette_submit(&mut self) {
@@ -1334,9 +1339,7 @@ pub fn prompt_key(prompt: &Prompt) -> String {
     }
 }
 
-fn drain_probe_rx(
-    rx: &mut Option<Receiver<(u64, String, bool)>>,
-) -> Vec<(u64, String, bool)> {
+fn drain_probe_rx(rx: &mut Option<Receiver<(u64, String, bool)>>) -> Vec<(u64, String, bool)> {
     let mut incoming = Vec::new();
     let mut disconnected = false;
     if let Some(channel) = rx.as_ref() {
@@ -1829,22 +1832,38 @@ mod tests {
 
         app.toggle_menu();
         assert!(app.menu_open);
-        assert_eq!(app.screen, Screen::Doctor, "menu overlay should not change screen");
+        assert_eq!(
+            app.screen,
+            Screen::Doctor,
+            "menu overlay should not change screen"
+        );
 
         app.toggle_menu();
         assert!(!app.menu_open);
-        assert_eq!(app.screen, Screen::Doctor, "closing menu should not leave doctor page");
+        assert_eq!(
+            app.screen,
+            Screen::Doctor,
+            "closing menu should not leave doctor page"
+        );
 
         app.open_certs();
         assert_eq!(app.screen, Screen::Certs);
 
         app.toggle_menu();
         assert!(app.menu_open);
-        assert_eq!(app.screen, Screen::Certs, "menu overlay should not change screen");
+        assert_eq!(
+            app.screen,
+            Screen::Certs,
+            "menu overlay should not change screen"
+        );
 
         app.toggle_menu();
         assert!(!app.menu_open);
-        assert_eq!(app.screen, Screen::Certs, "closing menu should not leave certs page");
+        assert_eq!(
+            app.screen,
+            Screen::Certs,
+            "closing menu should not leave certs page"
+        );
     }
 
     #[test]

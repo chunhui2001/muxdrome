@@ -2,18 +2,18 @@
 //!
 //! Does not remove the email from `config.toml` `accounts`. Quitting a single
 //! account clears that email's password and cert key. Quitting all accounts
-//! also clears the shared Anisette state (`ani_state`).
+//! also clears Anisette identities (`ani_state` and per-URL `ani_state:<url>`).
 
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::util::storage::SideloadingStorage;
 
 use crate::config::{self, Config};
 use crate::credentials;
 use crate::interact::Interact;
-use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
+use crate::vault::{KEYCHAIN_SERVICE, VaultStorage};
 
 pub enum LogoutTarget {
     One(String),
@@ -54,7 +54,7 @@ pub fn logout_all(path: &std::path::Path, cfg: &Config) -> Result<()> {
             removed += clear_account(&storage, current)?;
         }
     }
-    removed += delete_item(&storage, ANISETTE_STATE_KEY)?;
+    removed += delete_anisette_identities(&storage)?;
     log::info!("apple_id / accounts left unchanged in {}", path.display());
     report_removed(removed);
     Ok(())
@@ -110,6 +110,22 @@ pub fn clear_account(storage: &VaultStorage, email: &str) -> Result<u32> {
     Ok(removed)
 }
 
+fn delete_anisette_identities(storage: &VaultStorage) -> Result<u32> {
+    let keys = anisette_identity_keys_to_clear(storage.keys_with_prefix("ani_state:")?);
+    let mut removed = 0u32;
+    for key in keys {
+        removed += delete_item(storage, &key)?;
+    }
+    Ok(removed)
+}
+
+fn anisette_identity_keys_to_clear(mut keys: Vec<String>) -> Vec<String> {
+    if !keys.iter().any(|key| key == ANISETTE_STATE_KEY) {
+        keys.push(ANISETTE_STATE_KEY.to_string());
+    }
+    keys
+}
+
 fn delete_item(storage: &VaultStorage, key: &str) -> Result<u32> {
     match storage.delete(key) {
         Ok(true) => {
@@ -135,5 +151,20 @@ mod tests {
         let key = credentials::cert_key("dev@example.com");
         assert!(key.ends_with("/key"), "{key}");
         assert_eq!(key.len(), 64 + "/key".len());
+    }
+
+    #[test]
+    fn quit_all_clears_legacy_and_per_url_identities() {
+        let keys = anisette_identity_keys_to_clear(vec![
+            "ani_state:https://ani.iloader.app".into(),
+            "ani_state:https://new.ani.sidestore.io".into(),
+        ]);
+        assert!(keys.contains(&ANISETTE_STATE_KEY.to_string()));
+        assert!(keys.iter().any(|key| key.contains("iloader")));
+        assert!(keys.iter().any(|key| key.contains("sidestore")));
+        assert_eq!(
+            anisette_identity_keys_to_clear(Vec::new()),
+            vec![ANISETTE_STATE_KEY]
+        );
     }
 }

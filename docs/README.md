@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 / Phase 2 已完成，最新发布 [v0.1.2](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.2)（2026-12-26）。Phase 3 GUI 开发进行中（默认 iced，构建可选 gpui-kit），见 [09-phase3-plan.md](09-phase3-plan.md)。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
+> 状态：Phase 1 / Phase 2 已完成，最新发布 [v0.1.3](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.3)（2026-12-26）。Phase 3 GUI 开发进行中（默认 iced，构建可选 gpui-kit），见 [09-phase3-plan.md](09-phase3-plan.md)。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
 
 ## 文档索引
 

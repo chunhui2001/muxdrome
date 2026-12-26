@@ -113,7 +113,7 @@ flowchart TD
 |------|----------|
 | 当前 / 已知 Apple ID | `config.toml` 的 `apple_id` + `accounts`（可多账号；不含密码） |
 | Apple ID 密码 | macOS Keychain，服务 `muxdrome`，按邮箱 `password:<email>`；`quit` 可按账号清除 |
-| Anisette 状态 | 同上钥匙串账号 `ani_state`（多账号共用；`quit` 全部时清除） |
+| Anisette 状态 | 同上钥匙串账号 `ani_state:<url>`（每台 Anisette 服务器一份；旧键 `ani_state` 会迁到当前 URL；`quit` 全部时清除） |
 | 开发证书私钥 / p12 | 钥匙串 / 本机专用目录 + gitignore；可导出给 SideStore 类工具 |
 | 设备配对文件 | 系统已有配对；AltStore 风格配对文件按需生成 |
 | CLI 配置 | `$MUXDROME_HOME` 或 `~/.config/muxdrome/config.toml` |

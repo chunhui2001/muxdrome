@@ -17,7 +17,9 @@ use serde::Deserialize;
 use tracing::{debug, info, warn};
 
 use crate::anisette::remote_v3::websocket::AppWebSocket;
-use crate::anisette::{AnisetteClientInfo, AnisetteData, AnisetteProvider};
+use crate::anisette::{
+    AnisetteClientInfo, AnisetteData, AnisetteProvider, sanitize_gsa_client_info,
+};
 use crate::anisette::{
     AnisetteDataResponse,
     remote_v3::{state::AnisetteState, websocket::WsMessage},
@@ -27,7 +29,18 @@ use crate::util::plist::PlistDataExtract;
 use crate::util::storage::{SideloadingStorage, new_storage};
 
 pub const DEFAULT_ANISETTE_V3_URL: &str = "https://ani.iloader.app";
-pub const ANISETTE_STATE_KEY: &str = "ani_state"; // TODO: Incorporate hash of client info
+pub const ANISETTE_STATE_KEY: &str = "ani_state";
+
+/// Keychain / vault key for one remote-v3 server. Each URL keeps its own identity
+/// so failover does not destroy a previously working provision.
+pub fn anisette_state_key(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    if url.is_empty() {
+        ANISETTE_STATE_KEY.to_string()
+    } else {
+        format!("{ANISETTE_STATE_KEY}:{url}")
+    }
+}
 
 pub struct RemoteV3AnisetteProvider {
     pub state: Option<AnisetteState>,
@@ -140,7 +153,7 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
 
     async fn get_client_info(&self) -> Result<AnisetteClientInfo, Report> {
         if let Some(client_info_override) = self.client_info_override.as_ref() {
-            return Ok(client_info_override.clone());
+            return Ok(sanitize_fetched_client_info(client_info_override.clone()));
         }
         let info = self
             .client
@@ -153,7 +166,7 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
             .json::<AnisetteClientInfo>()
             .await
             .context("Failed to parse /v3/client_info response")?;
-        Ok(info)
+        Ok(sanitize_fetched_client_info(info))
     }
 
     async fn provision(&mut self, gs: &Arc<GrandSlam>, force_reset: bool) -> Result<(), Report> {
@@ -163,8 +176,13 @@ impl AnisetteProvider for RemoteV3AnisetteProvider {
     }
 
     fn reset_anisette_state(&self) -> Result<bool, Report> {
-        self.storage.delete(ANISETTE_STATE_KEY)
+        self.storage.delete(&anisette_state_key(&self.url))
     }
+}
+
+fn sanitize_fetched_client_info(mut info: AnisetteClientInfo) -> AnisetteClientInfo {
+    info.client_info = sanitize_gsa_client_info(&info.client_info);
+    info
 }
 
 impl RemoteV3AnisetteProvider {
@@ -229,22 +247,12 @@ impl RemoteV3AnisetteProvider {
         gs: &Arc<GrandSlam>,
         force_reset: bool,
     ) -> Result<&mut AnisetteState, Report> {
+        let storage_key = anisette_state_key(&self.url);
         if force_reset {
             warn!("Resetting anisette state");
             self.state = Some(AnisetteState::new());
         } else if self.state.is_none() {
-            if let Ok(Some(state)) = &self.storage.retrieve_data(ANISETTE_STATE_KEY) {
-                if let Ok(state) = plist::from_bytes(state) {
-                    info!("Loaded existing anisette state");
-                    self.state = Some(state);
-                } else {
-                    warn!("Failed to parse existing anisette state, starting fresh");
-                    self.state = Some(AnisetteState::new());
-                }
-            } else {
-                info!("No existing anisette state found");
-                self.state = Some(AnisetteState::new());
-            }
+            self.state = Some(self.load_or_migrate_state(&storage_key));
         }
 
         let state = self.state.as_mut().ok_or_report()?;
@@ -258,9 +266,39 @@ impl RemoteV3AnisetteProvider {
         let mut writer = std::io::BufWriter::new(buf);
         plist::to_writer_xml(&mut writer, &state)?;
         self.storage
-            .store_data(ANISETTE_STATE_KEY, &writer.into_inner()?)?;
+            .store_data(&storage_key, &writer.into_inner()?)?;
 
         Ok(state)
+    }
+
+    fn load_or_migrate_state(&self, storage_key: &str) -> AnisetteState {
+        if let Some(state) = self.parse_stored_state(storage_key) {
+            info!("Loaded existing anisette state");
+            return state;
+        }
+        if storage_key != ANISETTE_STATE_KEY {
+            if let Some(state) = self.parse_stored_state(ANISETTE_STATE_KEY) {
+                info!("Migrating legacy anisette state to {storage_key}");
+                if let Ok(bytes) = plist_bytes(&state) {
+                    let _ = self.storage.store_data(storage_key, &bytes);
+                }
+                let _ = self.storage.delete(ANISETTE_STATE_KEY);
+                return state;
+            }
+        }
+        info!("No existing anisette state found");
+        AnisetteState::new()
+    }
+
+    fn parse_stored_state(&self, key: &str) -> Option<AnisetteState> {
+        let bytes = self.storage.retrieve_data(key).ok().flatten()?;
+        match plist::from_bytes(&bytes) {
+            Ok(state) => Some(state),
+            Err(_) => {
+                warn!("Failed to parse existing anisette state, starting fresh");
+                None
+            }
+        }
     }
 
     async fn provisioning_headers(state: &AnisetteState) -> Result<HeaderMap, Report> {
@@ -459,4 +497,61 @@ enum AnisetteHeaders {
         #[serde(rename = "X-Apple-I-MD-RINFO")]
         routing_info: String,
     },
+}
+
+fn plist_bytes(state: &AnisetteState) -> Result<Vec<u8>, Report> {
+    let buf = Vec::new();
+    let mut writer = std::io::BufWriter::new(buf);
+    plist::to_writer_xml(&mut writer, state)?;
+    Ok(writer.into_inner()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::storage::{InMemoryStorage, SideloadingStorage};
+
+    #[test]
+    fn state_key_is_per_normalized_url() {
+        assert_eq!(
+            anisette_state_key("https://ani.iloader.app/"),
+            "ani_state:https://ani.iloader.app"
+        );
+        assert_eq!(
+            anisette_state_key("https://ani.iloader.app"),
+            anisette_state_key("https://ani.iloader.app/")
+        );
+        assert_ne!(
+            anisette_state_key("https://ani.iloader.app"),
+            anisette_state_key("https://new.ani.sidestore.io")
+        );
+        assert_eq!(anisette_state_key(""), ANISETTE_STATE_KEY);
+        assert_eq!(anisette_state_key("   "), ANISETTE_STATE_KEY);
+    }
+
+    #[test]
+    fn keyed_state_does_not_see_another_url() {
+        let storage = InMemoryStorage::new();
+        let a = anisette_state_key("https://a.example");
+        let b = anisette_state_key("https://b.example");
+        storage.store(&a, "identity-a").unwrap();
+        storage.store(&b, "identity-b").unwrap();
+        assert_eq!(storage.retrieve(&a).unwrap().as_deref(), Some("identity-a"));
+        assert_eq!(storage.retrieve(&b).unwrap().as_deref(), Some("identity-b"));
+        assert!(storage.delete(&a).unwrap());
+        assert_eq!(storage.retrieve(&a).unwrap(), None);
+        assert_eq!(storage.retrieve(&b).unwrap().as_deref(), Some("identity-b"));
+        assert_eq!(storage.retrieve(ANISETTE_STATE_KEY).unwrap(), None);
+    }
+
+    #[test]
+    fn sanitize_macos_label_in_fetched_client_info() {
+        let info = sanitize_fetched_client_info(AnisetteClientInfo {
+            client_info: "<Mac15,7> <macOS;27.0;25A353> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                .into(),
+            user_agent: "akd/1.0".into(),
+        });
+        assert!(info.client_info.contains("<Mac OS X;27.0;"));
+        assert!(!info.client_info.contains("<macOS;"));
+    }
 }

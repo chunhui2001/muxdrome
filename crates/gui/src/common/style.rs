@@ -28,6 +28,10 @@ pub const WINDOW_BORDER_WIDTH: f32 = 5.0;
 pub const WINDOW_BORDER_TOP_WIDTH: f32 = 3.0;
 /// Soft charcoal for the window frame and title bar.
 pub const SOFT_BLACK: u32 = 0x3a3a3c;
+/// Logs window outer frame: lighter than [`SOFT_BLACK`] so it is not the main tool.
+pub const LOG_FRAME: u32 = 0x5c5c60;
+/// Logs gutter behind the line numbers (slightly darker than [`BODY`]).
+pub const LOG_GUTTER_BG: u32 = 0xe4e4e7;
 
 pub const BAR_HEIGHT: f32 = 28.0;
 pub const BAR_LEFT_PAD: f32 = 2.0;
@@ -102,6 +106,11 @@ pub const FOOTER_PAD_X: f32 = 10.0;
 pub const FOOTER_GAP: f32 = 6.0;
 pub const SMALL_SIZE: f32 = 11.0;
 
+/// Pixel width of the Logs gutter for `digits` (at least 4).
+pub fn log_gutter_width(digits: usize) -> f32 {
+    SMALL_SIZE * 0.7 * digits as f32 + 16.0
+}
+
 pub const TITLE_SIZE: f32 = 15.0;
 pub const ERROR_SIZE: f32 = 12.0;
 pub const LINK_SIZE: f32 = 12.0;
@@ -125,3 +134,8 @@ pub const SHEET_PAD_X: f32 = 10.0;
 pub const SHEET_PAD_TOP: f32 = 8.0;
 pub const SHEET_PAD_BOTTOM: f32 = 12.0;
 pub const SHEET_GAP: f32 = 10.0;
+
+pub const LOG_WINDOW_WIDTH: f32 = 520.0;
+pub const LOG_WINDOW_HEIGHT: f32 = 360.0;
+pub const LOG_WINDOW_MIN_WIDTH: f32 = 360.0;
+pub const LOG_WINDOW_MIN_HEIGHT: f32 = 200.0;

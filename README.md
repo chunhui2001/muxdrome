@@ -117,12 +117,12 @@ The DMG targets require the corresponding Rust target (`rustup target add`). GUI
     <tr><td>Phase 0 — Repository and docs</td><td>Completed</td><td>2026-12-13</td><td>v0.1.0</td></tr>
     <tr><td>Phase 1 — MVP CLI</td><td>Completed</td><td>2026-12-19</td><td>v0.1.0</td></tr>
     <tr><td>Phase 2 — Practical enhancements</td><td>Completed</td><td>2026-12-19</td><td>v0.1.0</td></tr>
-    <tr><td>Phase 3 — Experience</td><td>In progress</td><td>Milestones through 2026-12-26</td><td>v0.1.2 released; work continues</td></tr>
+    <tr><td>Phase 3 — Experience</td><td>In progress</td><td>Milestones through 2026-12-26</td><td>v0.1.3 released; work continues</td></tr>
     <tr><td>Phase 4 — Advanced</td><td>Planned</td><td>—</td><td>Future</td></tr>
   </tbody>
 </table>
 
-**Release history:** [v0.1.2](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.2) (2026-12-26) retries Apple ID login across Anisette servers after GSA identity rejection. [v0.1.1](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.1) (2026-12-26) adds the fused hamburger menu chrome. [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was the first public release and was republished with ad-hoc signed Apple Silicon/Intel GUI DMGs after the original installers were rejected as damaged on macOS. Phase 3 remains in progress. See the [HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the complete status and remaining work.
+**Release history:** [v0.1.3](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.3) (2026-12-26) adds a live Logs window and per-URL Anisette identity retries. [v0.1.2](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.2) (2026-12-26) retries Apple ID login across Anisette servers after GSA identity rejection. [v0.1.1](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.1) (2026-12-26) adds the fused hamburger menu chrome. [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was the first public release and was republished with ad-hoc signed Apple Silicon/Intel GUI DMGs after the original installers were rejected as damaged on macOS. Phase 3 remains in progress. See the [HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the complete status and remaining work.
 
 ## Configuration and security
 

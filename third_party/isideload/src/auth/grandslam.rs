@@ -15,7 +15,11 @@ use tracing::warn;
 
 #[cfg(not(feature = "wasm"))]
 use crate::sideload::cert_identity::APPLE_ROOT;
-use crate::{SideloadError, anisette::AnisetteClientInfo, util::plist::PlistDataExtract};
+use crate::{
+    SideloadError,
+    anisette::{AnisetteClientInfo, sanitize_gsa_client_info},
+    util::plist::PlistDataExtract,
+};
 
 const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
 const XCODE_VERSION_CURRENT: &str = "27.0 (27A5218g)";
@@ -259,9 +263,10 @@ impl GrandSlam {
             headers.insert("Content-Type", HeaderValue::from_static("application/json"));
             headers.insert("Accept", HeaderValue::from_static("application/json"));
         }
+        let client_info_header = sanitize_gsa_client_info(&client_info.client_info);
         headers.insert(
             "X-Mme-Client-Info",
-            HeaderValue::from_str(&client_info.client_info)?,
+            HeaderValue::from_str(&client_info_header)?,
         );
         headers.insert(
             "User-Agent",
@@ -269,7 +274,7 @@ impl GrandSlam {
         );
         headers.insert(
             "X-Xcode-Version",
-            HeaderValue::from_static(xcode_version_for_client_info(&client_info.client_info)),
+            HeaderValue::from_static(xcode_version_for_client_info(&client_info_header)),
         );
         headers.insert(
             "X-Apple-App-Info",
@@ -470,7 +475,8 @@ mod tests {
 
     #[test]
     fn xcode_version_matches_sierra_client_info() {
-        let sierra = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+        let sierra =
+            "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
         assert_eq!(os_version_from_client_info(sierra), Some("10.12.6"));
         assert_eq!(xcode_version_for_client_info(sierra), XCODE_VERSION_SIERRA);
         assert_ne!(xcode_version_for_client_info(sierra), XCODE_VERSION_CURRENT);
@@ -481,5 +487,36 @@ mod tests {
         let recent = "<Mac15,7> <macOS;27.0;25A353> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
         assert_eq!(os_version_from_client_info(recent), Some("27.0"));
         assert_eq!(xcode_version_for_client_info(recent), XCODE_VERSION_CURRENT);
+        let sanitized = sanitize_gsa_client_info(recent);
+        assert_eq!(
+            sanitized,
+            "<Mac15,7> <Mac OS X;27.0;25A353> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+        );
+        assert_eq!(os_version_from_client_info(&sanitized), Some("27.0"));
+        assert_eq!(
+            xcode_version_for_client_info(&sanitized),
+            XCODE_VERSION_CURRENT
+        );
+        assert_eq!(
+            xcode_version_for_client_info(&sanitized),
+            xcode_version_for_client_info(recent)
+        );
+    }
+
+    #[test]
+    fn gsa_headers_rewrite_macos_os_label() {
+        let info = AnisetteClientInfo {
+            client_info: "<Mac15,7> <macOS;27.0;25A353> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                .into(),
+            user_agent: "akd/1.0".into(),
+        };
+        let headers = GrandSlam::base_headers(&info, false).unwrap();
+        let client = headers.get("X-Mme-Client-Info").unwrap().to_str().unwrap();
+        assert!(client.contains("<Mac OS X;27.0;"), "{client}");
+        assert!(!client.contains("<macOS;"), "{client}");
+        assert_eq!(
+            headers.get("X-Xcode-Version").unwrap().to_str().unwrap(),
+            XCODE_VERSION_CURRENT
+        );
     }
 }

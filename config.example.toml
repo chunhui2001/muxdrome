@@ -21,7 +21,7 @@ anisette = "remote-v3"
 # 上次连接成功的 Anisette v3 地址。可空：空时用下面内置 Suggested 列表。连接成功后会写回这里。
 # https://anisette.example 是占位符，不是公共服务。
 # 公共服务器都是社区运营的，不是 Apple 提供的。2026-10 起 Apple 拒绝用 Android 库生成的证明，旧地址常常连接 Apple ID 账号失败。
-# 写进本机 config.toml，不要改这个示例文件。连接时按 anisette_url → anisette_urls → 内置 Suggested 自动换下一个；成功的地址写回 anisette_url。长期凭证跟第一次登记的那台服务器绑在一起，中途换地址通常要重新登记。
+# 写进本机 config.toml，不要改这个示例文件。连接时先探测 /v3/client_info，再按 anisette_url → anisette_urls → 内置 Suggested 换下一个；成功的地址写回 anisette_url，该地址的身份单独存在钥匙串，换服务器不会清掉上一台的凭证。extras 用来加另一台 Mac-ADI v3 主机，不是每次点选服务器。
 # 2026-12-26 的建议顺序（当时 /v3/client_info 都返回 HTTP 200；这只说明服务器活着，不代表 Apple 会接受这次连接 Apple ID 账号）：
 #   1. https://ani.iloader.app          isideload 库里的默认地址
 #   2. https://new.ani.sidestore.io     仍在现用名单

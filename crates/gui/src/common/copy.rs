@@ -69,7 +69,10 @@ pub const ANISETTE_FAIL: &str = "❌";
 // Menu items
 pub const MENU_DOCKER: &str = "Docker";
 pub const MENU_CERTS: &str = "Certs";
+pub const MENU_LOGS: &str = "Logs";
 pub const MENU_ABOUT: &str = "About";
+pub const LOGS_TITLE: &str = "Logs";
+pub const LOGS_EMPTY: &str = "Waiting for log lines…";
 
 // About page
 pub const ABOUT_DESCRIPTION: &str =

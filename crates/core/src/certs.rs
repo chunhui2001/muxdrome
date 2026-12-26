@@ -5,18 +5,17 @@
 
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
-use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
+use anyhow::{Result, anyhow, bail};
 use isideload::dev::certificates::{CertificatesApi, DevelopmentCertificate};
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::TeamsApi;
 use isideload::util::storage::SideloadingStorage;
+use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPublicKey;
 use rsa::pkcs8::DecodePrivateKey;
-use rsa::RsaPrivateKey;
 use unicode_width::UnicodeWidthStr;
-use x509_cert::der::Decode;
 use x509_cert::Certificate;
+use x509_cert::der::Decode;
 
 use crate::config;
 use crate::credentials;
@@ -50,13 +49,7 @@ pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
 
-    let password_key = credentials::password_key(&email);
-    let cert_key = credentials::cert_key(&email);
-    VaultStorage::muxdrome().warmup(&[
-        password_key.as_str(),
-        ANISETTE_STATE_KEY,
-        cert_key.as_str(),
-    ])?;
+    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
 
     let Some(password) = credentials::load_password(&email)? else {
         return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
@@ -180,13 +173,8 @@ pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow!("no apple_id configured; run muxdrome connect first"))?;
 
-    let password_key = credentials::password_key(&email);
+    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
     let cert_key = credentials::cert_key(&email);
-    VaultStorage::muxdrome().warmup(&[
-        password_key.as_str(),
-        ANISETTE_STATE_KEY,
-        cert_key.as_str(),
-    ])?;
 
     let Some(password) = credentials::load_password(&email)? else {
         return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
@@ -328,13 +316,8 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
     log::info!("using apple_id {}", green(&email));
 
     // One vault unlock for password, Anisette, and the development-cert key.
-    let password_key = credentials::password_key(&email);
+    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
     let cert_key = credentials::cert_key(&email);
-    VaultStorage::muxdrome().warmup(&[
-        password_key.as_str(),
-        ANISETTE_STATE_KEY,
-        cert_key.as_str(),
-    ])?;
 
     let Some(password) = credentials::load_password(&email)? else {
         log::warn!("⚠ {}", errors::NOT_LOGGED_IN);
@@ -350,26 +333,20 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
     log::info!("anisette_provider {}", green(anisette_provider));
     log::info!("using anisette_url {}", green(&anisette_url));
 
-    let mut account = match login::attempt_login(
-        &email,
-        &anisette_url,
-        &password,
-        io.clone(),
-        Some(&path),
-    )
-    .await
-    {
-        Ok(account) => account,
-        Err(err) if login::looks_like_password_rejection(&err) => {
-            log::error!("{err}");
-            let _ = credentials::delete_password(&email);
-            bail!("keychain password rejected; run muxdrome connect again");
-        }
-        Err(err) => {
-            log::error!("{err}");
-            bail!("{err}");
-        }
-    };
+    let mut account =
+        match login::attempt_login(&email, &anisette_url, &password, io.clone(), Some(&path)).await
+        {
+            Ok(account) => account,
+            Err(err) if login::looks_like_password_rejection(&err) => {
+                log::error!("{err}");
+                let _ = credentials::delete_password(&email);
+                bail!("keychain password rejected; run muxdrome connect again");
+            }
+            Err(err) => {
+                log::error!("{err}");
+                bail!("{err}");
+            }
+        };
     drop(password);
 
     let mut session = DeveloperSession::from_account(&mut account)

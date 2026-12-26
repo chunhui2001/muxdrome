@@ -4,8 +4,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
-use isideload::anisette::remote_v3::{RemoteV3AnisetteProvider, ANISETTE_STATE_KEY};
+use anyhow::{Result, anyhow, bail};
+use isideload::anisette::remote_v3::{
+    ANISETTE_STATE_KEY, RemoteV3AnisetteProvider, anisette_state_key,
+};
 use isideload::auth::apple_account::AppleAccount;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::{DeveloperTeam, TeamsApi};
@@ -14,7 +16,7 @@ use isideload::util::storage::SideloadingStorage;
 use crate::config;
 use crate::interact::Interact;
 use crate::style::green;
-use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
+use crate::vault::{KEYCHAIN_SERVICE, VaultStorage};
 
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -22,10 +24,8 @@ const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Total attempts = 1 + len (3 attempts: immediate, +2s, +4s).
 const ANISETTE_RETRY_BACKOFFS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4)];
 
-/// New Anisette identities to try after Apple GSA -29004 on the chosen URL.
-const IDENTITY_RETRY_ATTEMPTS: usize = 6;
-/// Identities to try on each failover Anisette server.
-const IDENTITY_FAILOVER_ATTEMPTS: usize = 3;
+/// New Anisette identities to try after Apple GSA -29004 on one URL, then hop.
+const IDENTITY_RETRY_ATTEMPTS: usize = 2;
 
 /// Suggested remote-v3 servers (same order as config.example.toml).
 /// Always tried as fallbacks; connect can add extra URLs in front of this list.
@@ -130,24 +130,24 @@ pub async fn attempt_login(
     let mut tried = Vec::new();
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
-        let attempts = if index == 0 {
-            IDENTITY_RETRY_ATTEMPTS
-        } else {
-            IDENTITY_FAILOVER_ATTEMPTS
-        };
         log::info!(
             "trying anisette_url {} ({}/{})",
             green(url),
             index + 1,
             total
         );
-        if index > 0 {
-            reset_ani_state();
+        if let Err(err) = probe_anisette_url(url).await {
+            log::warn!("anisette_url {url} failed: {err}");
+            tried.push(url.clone());
+            continue;
         }
         match retry_anisette_with_backoff(url, ANISETTE_RETRY_BACKOFFS, || {
-            retry_identity_mismatch(url, attempts, reset_ani_state, || {
-                attempt_login_once(email, url, password, io.clone())
-            })
+            retry_identity_mismatch(
+                url,
+                IDENTITY_RETRY_ATTEMPTS,
+                || reset_ani_state(url),
+                || attempt_login_once(email, url, password, io.clone()),
+            )
         })
         .await
         {
@@ -168,6 +168,26 @@ pub async fn attempt_login(
         }
     }
     Err(failover_exhausted(&tried))
+}
+
+/// Vault keys to prefetch: this URL's identity, plus the legacy shared key.
+pub(crate) fn anisette_vault_warmup_keys(url: &str) -> Vec<String> {
+    let keyed = anisette_state_key(url);
+    if keyed == ANISETTE_STATE_KEY {
+        vec![keyed]
+    } else {
+        vec![keyed, ANISETTE_STATE_KEY.to_string()]
+    }
+}
+
+pub(crate) fn warmup_account_vault(email: &str, anisette_url: &str) -> anyhow::Result<()> {
+    let password_key = crate::credentials::password_key(email);
+    let cert_key = crate::credentials::cert_key(email);
+    let ani_keys = anisette_vault_warmup_keys(anisette_url);
+    let mut keys = vec![password_key, cert_key];
+    keys.extend(ani_keys);
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    VaultStorage::muxdrome().warmup(&refs)
 }
 
 fn extras_from_config(path: Option<&Path>) -> Vec<String> {
@@ -204,10 +224,7 @@ pub fn anisette_url_failover_list(current_url: &str, extras: &[String]) -> Vec<S
 }
 
 #[cfg(test)]
-async fn walk_anisette_urls<T, F, Fut>(
-    urls: &[String],
-    mut op: F,
-) -> Result<(T, String), String>
+async fn walk_anisette_urls<T, F, Fut>(urls: &[String], mut op: F) -> Result<(T, String), String>
 where
     F: FnMut(&str, usize) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
@@ -215,21 +232,54 @@ where
     let mut tried = Vec::new();
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
-        let attempts = if index == 0 {
-            IDENTITY_RETRY_ATTEMPTS
-        } else {
-            IDENTITY_FAILOVER_ATTEMPTS
-        };
         log::info!(
             "trying anisette_url {} ({}/{})",
             green(url),
             index + 1,
             total
         );
-        if index > 0 {
-            reset_ani_state();
+        match op(url, IDENTITY_RETRY_ATTEMPTS).await {
+            Ok(value) => return Ok((value, url.clone())),
+            Err(err)
+                if looks_like_identity_mismatch(&err)
+                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
+            {
+                log::warn!("anisette_url {url} failed: {err}");
+                tried.push(url.clone());
+            }
+            Err(err) => return Err(err),
         }
-        match op(url, attempts).await {
+    }
+    Err(failover_exhausted(&tried))
+}
+
+#[cfg(test)]
+async fn walk_anisette_urls_with_probe<T, P, F, PFut, Fut>(
+    urls: &[String],
+    mut probe: P,
+    mut op: F,
+) -> Result<(T, String), String>
+where
+    P: FnMut(&str) -> PFut,
+    PFut: std::future::Future<Output = Result<(), String>>,
+    F: FnMut(&str, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut tried = Vec::new();
+    let total = urls.len();
+    for (index, url) in urls.iter().enumerate() {
+        log::info!(
+            "trying anisette_url {} ({}/{})",
+            green(url),
+            index + 1,
+            total
+        );
+        if let Err(err) = probe(url).await {
+            log::warn!("anisette_url {url} failed: {err}");
+            tried.push(url.clone());
+            continue;
+        }
+        match op(url, IDENTITY_RETRY_ATTEMPTS).await {
             Ok(value) => return Ok((value, url.clone())),
             Err(err)
                 if looks_like_identity_mismatch(&err)
@@ -293,11 +343,12 @@ async fn attempt_login_once(
         .map_err(|err| classify_login_error_from_detail(&err.to_string()))
 }
 
-fn reset_ani_state() {
-    match VaultStorage::muxdrome().delete(ANISETTE_STATE_KEY) {
-        Ok(true) => log::info!("cleared Anisette identity from keychain"),
-        Ok(false) => log::debug!("no stored Anisette identity to clear"),
-        Err(err) => log::warn!("could not clear Anisette identity: {err}"),
+fn reset_ani_state(url: &str) {
+    let key = anisette_state_key(url);
+    match VaultStorage::muxdrome().delete(&key) {
+        Ok(true) => log::info!("cleared Anisette identity {key} from keychain"),
+        Ok(false) => log::debug!("no stored Anisette identity {key} to clear"),
+        Err(err) => log::warn!("could not clear Anisette identity {key}: {err}"),
     }
 }
 
@@ -500,11 +551,8 @@ async fn resolve_anisette_url(
     let existing = extras_from_config(Some(path));
     let mut extras_seed = existing.clone();
     loop {
-        let submitted = io.choose_anisette_url(
-            configured.as_deref(),
-            SUGGESTED_ANISETTE_URLS,
-            &extras_seed,
-        )?;
+        let submitted =
+            io.choose_anisette_url(configured.as_deref(), SUGGESTED_ANISETTE_URLS, &extras_seed)?;
         let extras = match crate::interact::parse_anisette_extras(&submitted) {
             Ok(extras) => custom_extras(extras),
             Err(err) => {
@@ -534,7 +582,8 @@ fn custom_extras(urls: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for url in urls {
         if SUGGESTED_ANISETTE_URLS.iter().any(|item| {
-            item.trim_end_matches('/').eq_ignore_ascii_case(url.trim_end_matches('/'))
+            item.trim_end_matches('/')
+                .eq_ignore_ascii_case(url.trim_end_matches('/'))
         }) {
             continue;
         }
@@ -552,10 +601,7 @@ fn persist_extras(path: &Path, extras: &[String], had_extras: bool) {
             if extras.is_empty() {
                 log::info!("cleared extra anisette_urls in {}", green(path.display()));
             } else {
-                log::info!(
-                    "updated anisette_urls in {}",
-                    green(path.display())
-                );
+                log::info!("updated anisette_urls in {}", green(path.display()));
             }
         }
         Err(err) => log::warn!("could not save anisette_urls: {err}"),
@@ -932,7 +978,11 @@ GrandSlam error during initial login request
         let custom = anisette_url_failover_list("https://ani.example.test", &[]);
         assert_eq!(custom[0], "https://ani.example.test");
         assert_eq!(custom.len(), SUGGESTED_ANISETTE_URLS.len() + 1);
-        assert!(custom[1..].iter().eq(SUGGESTED_ANISETTE_URLS.iter().copied()));
+        assert!(
+            custom[1..]
+                .iter()
+                .eq(SUGGESTED_ANISETTE_URLS.iter().copied())
+        );
     }
 
     #[test]
@@ -1103,7 +1153,7 @@ GrandSlam error during initial login request
                 ("https://ani.iloader.app".into(), IDENTITY_RETRY_ATTEMPTS),
                 (
                     "https://new.ani.sidestore.io".into(),
-                    IDENTITY_FAILOVER_ATTEMPTS
+                    IDENTITY_RETRY_ATTEMPTS
                 ),
             ]
         );
@@ -1137,7 +1187,10 @@ GrandSlam error during initial login request
         })
         .await
         .unwrap_err();
-        assert!(err.starts_with("Could not connect using any Anisette server"), "{err}");
+        assert!(
+            err.starts_with("Could not connect using any Anisette server"),
+            "{err}"
+        );
         assert!(err.contains("https://ani.iloader.app"), "{err}");
         assert!(err.contains("https://new.ani.sidestore.io"), "{err}");
         assert!(!looks_like_password_rejection(&err), "{err}");
@@ -1154,6 +1207,74 @@ GrandSlam error during initial login request
         .await
         .unwrap_err();
         assert_eq!(calls, 1);
+        assert_eq!(err, crate::errors::PASSWORD_REJECTED);
+    }
+
+    #[test]
+    fn anisette_state_key_is_per_url() {
+        assert_eq!(
+            anisette_state_key("https://ani.iloader.app/"),
+            "ani_state:https://ani.iloader.app"
+        );
+        assert_ne!(
+            anisette_state_key("https://ani.iloader.app"),
+            anisette_state_key("https://new.ani.sidestore.io")
+        );
+        let keys = anisette_vault_warmup_keys("https://ani.iloader.app/");
+        assert_eq!(keys[0], "ani_state:https://ani.iloader.app");
+        assert_eq!(keys[1], ANISETTE_STATE_KEY);
+        assert_eq!(anisette_vault_warmup_keys(""), vec![ANISETTE_STATE_KEY]);
+    }
+
+    #[tokio::test]
+    async fn probe_failure_hops_without_login() {
+        let urls = vec![
+            "https://down.example".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let mut logins = Vec::new();
+        let result = walk_anisette_urls_with_probe(
+            &urls,
+            |url| {
+                let url = url.to_string();
+                async move {
+                    if url.contains("down") {
+                        Err(crate::errors::ANISETTE_UNAVAILABLE.to_string())
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            |url, _| {
+                logins.push(url.to_string());
+                async { Ok("ok") }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.0, "ok");
+        assert_eq!(result.1, "https://new.ani.sidestore.io");
+        assert_eq!(logins, vec!["https://new.ani.sidestore.io"]);
+    }
+
+    #[tokio::test]
+    async fn password_errors_abort_before_probe_failover() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let mut probes = 0usize;
+        let err = walk_anisette_urls_with_probe(
+            &urls,
+            |_| {
+                probes += 1;
+                async { Ok(()) }
+            },
+            |_, _| async { Err::<(), String>(crate::errors::PASSWORD_REJECTED.to_string()) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(probes, 1);
         assert_eq!(err, crate::errors::PASSWORD_REJECTED);
     }
 }

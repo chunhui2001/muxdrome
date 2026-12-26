@@ -112,3 +112,4 @@
 | 2026-12-26 | 撤回 v0.1.0 并重发：GUI DMG 改为 ad-hoc 签名（去掉 hardened runtime），修复 macOS 安装时「文件已损坏」 |
 | 2026-12-26 | 发布 v0.1.1：汉堡菜单与展开面板融成标题栏页签（iced / gpui）；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
 | 2026-12-26 | 发布 v0.1.2：Apple ID 登录在 GSA 身份拒绝后按 Anisette 备选轮换重试；X-Xcode-Version 对齐 client_info；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
+| 2026-12-26 | 发布 v0.1.3：独立 Logs 窗口（缩放、换行、贴底、多选复制）；Anisette 按 URL 隔离状态并在 GSA 前探测；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |

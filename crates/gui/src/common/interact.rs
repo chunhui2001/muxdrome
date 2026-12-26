@@ -9,8 +9,8 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use anyhow::{anyhow, Result};
 use muxdrome_core::{
-    suggested_anisette_urls, two_factor_wait_message,
-    DevelopmentCertificate, Interact, Report, TwoFactorCallbackParams, TwoFactorCallbackResponse,
+    suggested_anisette_urls, two_factor_wait_message, DevelopmentCertificate, Interact, Report,
+    TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
 
 use super::account::{CANCELLED, TWO_FACTOR_BAD, TWO_FACTOR_UNKNOWN};

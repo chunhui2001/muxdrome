@@ -4,15 +4,16 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{SelectableText, TextSelectionHandle};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    div, px, relative, rgb, size, svg, AnyElement, App, AppContext, Bounds, ClickEvent,
-    ClipboardItem, Context, Div, ElementId, Entity, ExternalPaths, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, PathPromptOptions, QuitMode,
-    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, TaskExt,
-    TimedTransformation, TitlebarOptions, Transformation, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions,
+    div, px, relative, rgb, size, svg, AnyElement, AnyWindowHandle, App, AppContext, Bounds,
+    ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, ExternalPaths,
+    FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement,
+    PathPromptOptions, QuitMode, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, TaskExt, TimedTransformation, TitlebarOptions,
+    Transformation, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use muxdrome_core::TwoFactorCallbackResponse;
 
@@ -21,6 +22,7 @@ use crate::common::copy;
 use crate::common::icons;
 use crate::common::interact::Prompt;
 use crate::common::ipa::{format_file_size, inspect_ipa_on_worker, truncate_path_head};
+use crate::common::logging;
 use crate::common::signing::sign_ipa_on_worker;
 use crate::common::status::{
     certs_on_worker, devices_on_worker, doctor_report, snapshot_on_worker, status_rows,
@@ -83,6 +85,7 @@ struct CompactPage {
     synced_anisette_draft: Option<String>,
     /// Device row shake animation progress, 1.0 → 0.0.
     device_shake: f32,
+    log_window: Option<AnyWindowHandle>,
     _copy_shortcut_subscription: gpui_kit::Subscription,
 }
 
@@ -126,6 +129,7 @@ impl CompactPage {
             synced_login_email: None,
             synced_anisette_draft: None,
             device_shake: 0.0,
+            log_window: None,
             _copy_shortcut_subscription: copy_shortcut_subscription,
         };
         page.refresh(cx);
@@ -388,10 +392,8 @@ impl CompactPage {
                     let result = cx
                         .background_executor()
                         .spawn(async move {
-                            crate::common::install::install_ipa_on_worker(
-                                path, udid, progress_tx,
-                            )
-                            .await
+                            crate::common::install::install_ipa_on_worker(path, udid, progress_tx)
+                                .await
                         })
                         .await;
                     this.update(cx, |this, cx| {
@@ -408,6 +410,63 @@ impl CompactPage {
                 cx.notify();
             }
             InstallRequest::Unavailable => {}
+        }
+    }
+
+    fn open_logs(&mut self, cx: &mut Context<Self>) {
+        self.app.menu_open = false;
+        if let Some(handle) = self.log_window.as_ref() {
+            if handle
+                .update(cx, |_, window, _cx| {
+                    window.activate_window();
+                })
+                .is_ok()
+            {
+                return;
+            }
+        }
+        let bounds = Bounds::centered(None, size(px(LOG_WINDOW_WIDTH), px(LOG_WINDOW_HEIGHT)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(copy::LOGS_TITLE.into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            app_owns_titlebar_drag: true,
+            is_resizable: true,
+            is_minimizable: false,
+            window_min_size: Some(size(px(LOG_WINDOW_MIN_WIDTH), px(LOG_WINDOW_MIN_HEIGHT))),
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        };
+        let task = gpui_kit::open_window(options, cx, |window, cx| {
+            #[cfg(target_os = "macos")]
+            window.set_native_titlebar_visibility(false);
+            crate::chrome::apply_log_window_chrome(
+                window,
+                WINDOW_RADIUS,
+                LOG_WINDOW_MIN_WIDTH,
+                LOG_WINDOW_MIN_HEIGHT,
+            );
+            cx.new(|cx| LogPage::new(window, cx))
+        });
+        cx.spawn(async move |this, cx| match task.await {
+            Ok((handle, _)) => {
+                let _ = this.update(cx, |this, _cx| {
+                    this.log_window = Some(handle);
+                });
+            }
+            Err(err) => log::error!("could not open log window: {err}"),
+        })
+        .detach();
+    }
+
+    fn close_log_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.log_window.take() {
+            let _ = handle.update(cx, |_, window, _cx| {
+                window.remove_window();
+            });
         }
     }
 
@@ -562,8 +621,9 @@ impl CompactPage {
                     )
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, _, window, cx| {
+                        cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
+                            this.close_log_window(cx);
                             window.remove_window();
                         }),
                     ),
@@ -1032,32 +1092,27 @@ impl CompactPage {
             );
             // Copy button at bottom left, aligned with content padding
             body = body.child(
-                div()
-                    .mt_auto()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("doctor-copy")
-                            .w(px(SMALL_SIZE))
-                            .h(px(SMALL_SIZE))
-                            .flex()
-                            .items_center()
-                            .justify_start()
-                            .cursor_pointer()
-                            .child(
-                                svg()
-                                    .data(icons::COPY)
-                                    .w(px(SMALL_SIZE))
-                                    .h(px(SMALL_SIZE))
-                                    .text_color(rgb(if self.doctor_copied { SUCCESS } else { MUTED })),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
-                                this.flash_doctor_copy(cx);
-                            })),
-                    ),
+                div().mt_auto().flex().flex_row().items_center().child(
+                    div()
+                        .id("doctor-copy")
+                        .w(px(SMALL_SIZE))
+                        .h(px(SMALL_SIZE))
+                        .flex()
+                        .items_center()
+                        .justify_start()
+                        .cursor_pointer()
+                        .child(
+                            svg()
+                                .data(icons::COPY)
+                                .w(px(SMALL_SIZE))
+                                .h(px(SMALL_SIZE))
+                                .text_color(rgb(if self.doctor_copied { SUCCESS } else { MUTED })),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
+                            this.flash_doctor_copy(cx);
+                        })),
+                ),
             );
         } else {
             body = body.child(hint(if self.app.loading {
@@ -1116,12 +1171,7 @@ impl CompactPage {
                             .flex()
                             .flex_col()
                             .child(div().w(px(bw)).flex_1().bg(rgb(edge)))
-                            .child(
-                                div()
-                                    .w(px(bw))
-                                    .h(px(MENU_RIGHT_CAP))
-                                    .bg(rgb(SOFT_BLACK)),
-                            ),
+                            .child(div().w(px(bw)).h(px(MENU_RIGHT_CAP)).bg(rgb(SOFT_BLACK))),
                     ),
             );
         if overlay {
@@ -1166,10 +1216,15 @@ impl CompactPage {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(Self::menu_item(cx, "menu-docker", copy::MENU_DOCKER, |this, _, cx| {
-                this.app.open_doctor();
-                cx.notify();
-            }))
+            .child(Self::menu_item(
+                cx,
+                "menu-docker",
+                copy::MENU_DOCKER,
+                |this, _, cx| {
+                    this.app.open_doctor();
+                    cx.notify();
+                },
+            ))
             .child(Self::menu_item(
                 cx,
                 "menu-certs",
@@ -1179,6 +1234,15 @@ impl CompactPage {
                         this.start_certs_refresh(cx);
                     }
                     this.sync_window_size(window, cx);
+                    cx.notify();
+                },
+            ))
+            .child(Self::menu_item(
+                cx,
+                "menu-logs",
+                copy::MENU_LOGS,
+                |this, _, cx| {
+                    this.open_logs(cx);
                     cx.notify();
                 },
             ))
@@ -1351,8 +1415,7 @@ impl CompactPage {
                     cert.machine_name,
                     cert.serial_number
                 );
-                let revoking_this =
-                    self.app.revoking && self.app.revoke_confirm == Some(index);
+                let revoking_this = self.app.revoking && self.app.revoke_confirm == Some(index);
                 let revoke_enabled = !self.app.revoking && !revoking_this;
                 let card = div()
                     .id(("cert-card", index))
@@ -1368,39 +1431,24 @@ impl CompactPage {
                             .w_full()
                             .text_size(px(SMALL_SIZE))
                             .text_color(rgb(TEXT))
-                            .child(SelectableText::new(
-                                ("cert-text", index),
-                                card_text,
-                            )),
+                            .child(SelectableText::new(("cert-text", index), card_text)),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .child(
-                                div()
-                                    .id(("cert-revoke", index))
-                                    .pl(px(8.))
-                                    .py(px(4.))
-                                    .cursor_pointer()
-                                    .text_color(rgb(if revoke_enabled {
-                                        DANGER
-                                    } else {
-                                        OFF_GRAY
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_size(px(SMALL_SIZE))
-                                            .child(copy::CERTS_REVOKE),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if revoke_enabled {
-                                            this.app.request_revoke(index);
-                                            cx.notify();
-                                        }
-                                    })),
-                            ),
+                        div().flex().flex_row().justify_end().child(
+                            div()
+                                .id(("cert-revoke", index))
+                                .pl(px(8.))
+                                .py(px(4.))
+                                .cursor_pointer()
+                                .text_color(rgb(if revoke_enabled { DANGER } else { OFF_GRAY }))
+                                .child(div().text_size(px(SMALL_SIZE)).child(copy::CERTS_REVOKE))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if revoke_enabled {
+                                        this.app.request_revoke(index);
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
                     );
                 list = list.child(card);
             }
@@ -1437,9 +1485,7 @@ impl CompactPage {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    crate::common::status::revoke_cert_on_worker(serial).await
-                })
+                .spawn(async move { crate::common::status::revoke_cert_on_worker(serial).await })
                 .await;
             this.update(cx, |this, cx| {
                 this.app.finish_revoke(result);
@@ -1656,15 +1702,14 @@ impl CompactPage {
                 .h(px(SPINNER_SIZE))
                 .into_any_element()
         } else {
-            preset_spinner("device-search", DEVICE_SEARCH_LOADER_SIZE, DEVICE_SEARCH_LOADER_PERIOD_MS)
-                .into_any_element()
+            preset_spinner(
+                "device-search",
+                DEVICE_SEARCH_LOADER_SIZE,
+                DEVICE_SEARCH_LOADER_PERIOD_MS,
+            )
+            .into_any_element()
         };
-        panel = panel.child(
-            div()
-                .flex_none()
-                .px(px(SPINNER_PAD_X))
-                .child(indicator),
-        );
+        panel = panel.child(div().flex_none().px(px(SPINNER_PAD_X)).child(indicator));
         panel.child(
             div()
                 .flex()
@@ -1914,7 +1959,8 @@ impl CompactPage {
         let locked = self.app.anisette_checking() || self.app.anisette_adding();
         let mut extras = div().flex().flex_col().gap(px(PRESET_GAP));
         for (index, url) in self.app.anisette_extras.iter().enumerate() {
-            extras = extras.child(self.anisette_row(("anisette-extra", index), url, true, locked, cx));
+            extras =
+                extras.child(self.anisette_row(("anisette-extra", index), url, true, locked, cx));
         }
         let mut presets = div().flex().flex_col().gap(px(PRESET_GAP));
         for (index, url) in suggestions.iter().enumerate() {
@@ -1925,9 +1971,9 @@ impl CompactPage {
             .flex_row()
             .gap(px(GAP))
             .child(
-                div().flex_1().child(
-                    field_input(&self.anisette_input, "anisette-url").disabled(locked),
-                ),
+                div()
+                    .flex_1()
+                    .child(field_input(&self.anisette_input, "anisette-url").disabled(locked)),
             )
             .child(
                 btn(
@@ -2385,7 +2431,12 @@ fn error_text(message: String) -> Div {
         .child(message)
 }
 
-fn device_row(label: String, icon: &'static str, label_color: u32, shake_offset: f32) -> Stateful<Div> {
+fn device_row(
+    label: String,
+    icon: &'static str,
+    label_color: u32,
+    shake_offset: f32,
+) -> Stateful<Div> {
     div()
         .id("device-dropdown-trigger")
         .flex_none()
@@ -2483,11 +2534,7 @@ fn anisette_continue(
     }
 }
 
-fn sign_ipa_button(
-    signing: bool,
-    can_sign: bool,
-    cx: &mut Context<CompactPage>,
-) -> Stateful<Div> {
+fn sign_ipa_button(signing: bool, can_sign: bool, cx: &mut Context<CompactPage>) -> Stateful<Div> {
     if signing {
         div()
             .id("sign-ipa")
@@ -2518,10 +2565,7 @@ fn sign_ipa_button(
     }
 }
 
-fn install_ipa_button(
-    can_install: bool,
-    cx: &mut Context<CompactPage>,
-) -> Stateful<Div> {
+fn install_ipa_button(can_install: bool, cx: &mut Context<CompactPage>) -> Stateful<Div> {
     btn(
         "install-ipa",
         copy::INSTALL,
@@ -2594,4 +2638,352 @@ fn bottom_row(back: Stateful<Div>, primary: Stateful<Div>) -> impl IntoElement {
         .gap(px(GAP))
         .child(back.flex_none().w(px(BACK_BUTTON_WIDTH)))
         .child(primary.flex_1())
+}
+
+struct LogPage {
+    lines: Vec<logging::DisplayLine>,
+    generation: u64,
+    line_selection: logging::LineSelection,
+    selection: TextSelectionHandle,
+    scroll: ScrollHandle,
+    _keys: gpui_kit::Subscription,
+}
+
+impl LogPage {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let _ = window;
+        let keys = cx.observe_keystrokes(|this, event, _, cx| {
+            let modifiers = event.keystroke.modifiers;
+            let command = modifiers.control || modifiers.platform;
+            if !command {
+                return;
+            }
+            if event.keystroke.key.eq_ignore_ascii_case("a") {
+                this.line_selection.select_all(&this.lines);
+                cx.notify();
+                return;
+            }
+            if event.keystroke.key.eq_ignore_ascii_case("c") && !this.line_selection.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    this.line_selection.copy_text(&this.lines),
+                ));
+            }
+        });
+        let mut page = Self {
+            lines: Vec::new(),
+            generation: 0,
+            line_selection: logging::LineSelection::default(),
+            selection: TextSelectionHandle::new("", cx),
+            scroll: ScrollHandle::new(),
+            _keys: keys,
+        };
+        page.sync_lines();
+        page.start_poll(cx);
+        page
+    }
+
+    fn start_poll(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    this.sync_lines();
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn sync_lines(&mut self) {
+        let (generation, lines) = logging::snapshot();
+        if generation == self.generation {
+            return;
+        }
+        self.generation = generation;
+        self.line_selection.retain(&lines);
+        self.lines = lines;
+        self.scroll.scroll_to_bottom();
+    }
+
+    fn log_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = div()
+            .id("log-body")
+            .flex_1()
+            .w_full()
+            .text_size(px(SMALL_SIZE));
+        if self.lines.is_empty() {
+            return body
+                .p(px(8.))
+                .text_color(rgb(MUTED))
+                .child(copy::LOGS_EMPTY);
+        }
+        let digits = logging::gutter_digits(self.lines.last().map(|line| line.seq).unwrap_or(0));
+        let gutter_width = log_gutter_width(digits);
+        let line_selection = self.line_selection;
+        let selection = self.selection.clone();
+        body.flex()
+            .flex_col()
+            .min_w(px(0.))
+            .overflow_x_hidden()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(self.lines.iter().map(|line| {
+                let seq = line.seq;
+                let selected = line_selection.contains(&self.lines, seq);
+                let text = line.body();
+                let highlights = log_level_highlights(&text);
+                let seq_color = if selected { TEXT } else { MUTED };
+                let level_color = match line.level {
+                    log::Level::Error => DANGER,
+                    _ => TEXT,
+                };
+                div()
+                    .id(("log-row", seq))
+                    .w_full()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_row()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .id(("log-gutter", seq))
+                            .w(px(gutter_width))
+                            .flex_none()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .flex()
+                            .justify_end()
+                            .items_start()
+                            .bg(rgb(if selected {
+                                DROP_HOVER_BG
+                            } else {
+                                LOG_GUTTER_BG
+                            }))
+                            .border_r(px(1.))
+                            .border_color(rgb(LINE))
+                            .text_color(rgb(seq_color))
+                            .child(seq.to_string())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    if event.modifiers.shift {
+                                        this.line_selection.shift_click(seq);
+                                    } else {
+                                        this.line_selection.click(seq);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .w_full()
+                            .px(px(8.))
+                            .py(px(1.))
+                            .whitespace_normal()
+                            .bg(rgb(if selected { DROP_HOVER_BG } else { BODY }))
+                            .text_color(rgb(level_color))
+                            .child(
+                                SelectableText::with_handle(
+                                    ("log-text", seq),
+                                    selection.clone(),
+                                    text,
+                                )
+                                .document_order(seq)
+                                .highlights(highlights),
+                            ),
+                    )
+            }))
+    }
+}
+
+impl Render for LogPage {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BODY))
+            .text_color(rgb(TEXT))
+            .rounded(px(WINDOW_RADIUS))
+            .border_x(px(WINDOW_BORDER_WIDTH))
+            .border_b(px(WINDOW_BORDER_WIDTH))
+            .border_t(px(WINDOW_BORDER_TOP_WIDTH))
+            .border_color(rgb(LOG_FRAME))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h(px(BAR_HEIGHT))
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .bg(rgb(LOG_FRAME))
+                    .text_color(rgb(WHITE))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, window, _| {
+                            window.start_window_move();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_center()
+                            .text_size(px(BAR_TITLE_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(copy::LOGS_TITLE),
+                    )
+                    .child(
+                        div()
+                            .id("log-close")
+                            .w(px(BAR_BUTTON_WIDTH))
+                            .h(px(BAR_HEIGHT))
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .items_center()
+                            .child(
+                                svg()
+                                    .data(icons::X)
+                                    .w(px(BAR_ICON_SIZE))
+                                    .h(px(BAR_ICON_SIZE))
+                                    .text_color(rgb(WHITE)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, _, window, cx| {
+                                    cx.stop_propagation();
+                                    window.remove_window();
+                                }),
+                            ),
+                    ),
+            )
+            .child(self.log_body(cx))
+            .child(log_resize_hit(
+                "log-resize-n",
+                crate::chrome::ResizeEdge::North,
+                CursorStyle::ResizeUpDown,
+                cx,
+                |div| {
+                    div.top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(WINDOW_BORDER_TOP_WIDTH))
+                },
+            ))
+            .child(log_resize_hit(
+                "log-resize-s",
+                crate::chrome::ResizeEdge::South,
+                CursorStyle::ResizeUpDown,
+                cx,
+                |div| div.bottom_0().left_0().right_0().h(px(WINDOW_BORDER_WIDTH)),
+            ))
+            .child(log_resize_hit(
+                "log-resize-w",
+                crate::chrome::ResizeEdge::West,
+                CursorStyle::ResizeLeftRight,
+                cx,
+                |div| div.top_0().bottom_0().left_0().w(px(WINDOW_BORDER_WIDTH)),
+            ))
+            .child(log_resize_hit(
+                "log-resize-e",
+                crate::chrome::ResizeEdge::East,
+                CursorStyle::ResizeLeftRight,
+                cx,
+                |div| div.top_0().bottom_0().right_0().w(px(WINDOW_BORDER_WIDTH)),
+            ))
+            .child(log_resize_hit(
+                "log-resize-nw",
+                crate::chrome::ResizeEdge::NorthWest,
+                CursorStyle::ResizeUpLeftDownRight,
+                cx,
+                |div| {
+                    div.top_0()
+                        .left_0()
+                        .w(px(WINDOW_BORDER_WIDTH))
+                        .h(px(WINDOW_BORDER_WIDTH))
+                },
+            ))
+            .child(log_resize_hit(
+                "log-resize-ne",
+                crate::chrome::ResizeEdge::NorthEast,
+                CursorStyle::ResizeUpRightDownLeft,
+                cx,
+                |div| {
+                    div.top_0()
+                        .right_0()
+                        .w(px(WINDOW_BORDER_WIDTH))
+                        .h(px(WINDOW_BORDER_WIDTH))
+                },
+            ))
+            .child(log_resize_hit(
+                "log-resize-sw",
+                crate::chrome::ResizeEdge::SouthWest,
+                CursorStyle::ResizeUpRightDownLeft,
+                cx,
+                |div| {
+                    div.bottom_0()
+                        .left_0()
+                        .w(px(WINDOW_BORDER_WIDTH))
+                        .h(px(WINDOW_BORDER_WIDTH))
+                },
+            ))
+            .child(log_resize_hit(
+                "log-resize-se",
+                crate::chrome::ResizeEdge::SouthEast,
+                CursorStyle::ResizeUpLeftDownRight,
+                cx,
+                |div| {
+                    div.bottom_0()
+                        .right_0()
+                        .w(px(WINDOW_BORDER_WIDTH))
+                        .h(px(WINDOW_BORDER_WIDTH))
+                },
+            ))
+    }
+}
+
+fn log_resize_hit(
+    id: &'static str,
+    edge: crate::chrome::ResizeEdge,
+    cursor: CursorStyle,
+    cx: &mut Context<LogPage>,
+    style: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+) -> impl IntoElement {
+    style(div().id(id).absolute()).cursor(cursor).on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |_, _, window, cx| {
+            cx.stop_propagation();
+            crate::chrome::start_resize(window, edge);
+        }),
+    )
+}
+
+fn log_level_highlights(body: &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    logging::level_span(body)
+        .map(|(range, level)| {
+            let color = match level {
+                log::Level::Error => rgb(DANGER),
+                _ => rgb(MUTED),
+            };
+            vec![(
+                range,
+                HighlightStyle {
+                    color: Some(color.into()),
+                    ..Default::default()
+                },
+            )]
+        })
+        .unwrap_or_default()
 }

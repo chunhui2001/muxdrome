@@ -8,11 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
-use anyhow::{anyhow, bail, Result};
-use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
+use anyhow::{Result, anyhow, bail};
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::devices::DevicesApi;
@@ -75,13 +74,7 @@ pub async fn run_with_output(
 
     // One keychain vault read (plus one-time legacy migration) for password,
     // Anisette state, and the development-cert private key.
-    let password_key = credentials::password_key(&email);
-    let cert_key = credentials::cert_key(&email);
-    VaultStorage::muxdrome().warmup(&[
-        password_key.as_str(),
-        ANISETTE_STATE_KEY,
-        cert_key.as_str(),
-    ])?;
+    login::warmup_account_vault(&email, cfg.anisette_url.as_deref().unwrap_or(""))?;
 
     let Some(password) = password_or_connect(&path, &email, io.clone()).await? else {
         return Err(errors::warned(errors::NOT_LOGGED_IN));
@@ -99,26 +92,20 @@ pub async fn run_with_output(
 
     let stages = Arc::new(SignStages::new(progress));
     stages.report(SignStage::Connecting);
-    let mut account = match login::attempt_login(
-        &email,
-        &anisette_url,
-        &password,
-        io.clone(),
-        Some(&path),
-    )
-    .await
-    {
-        Ok(account) => account,
-        Err(err) if login::looks_like_password_rejection(&err) => {
-            log::error!("{err}");
-            let _ = credentials::delete_password(&email);
-            bail!("keychain password rejected; run muxdrome connect again");
-        }
-        Err(err) => {
-            log::error!("{err}");
-            bail!("{err}");
-        }
-    };
+    let mut account =
+        match login::attempt_login(&email, &anisette_url, &password, io.clone(), Some(&path)).await
+        {
+            Ok(account) => account,
+            Err(err) if login::looks_like_password_rejection(&err) => {
+                log::error!("{err}");
+                let _ = credentials::delete_password(&email);
+                bail!("keychain password rejected; run muxdrome connect again");
+            }
+            Err(err) => {
+                log::error!("{err}");
+                bail!("{err}");
+            }
+        };
     drop(password);
 
     let mut session = DeveloperSession::from_account(&mut account)

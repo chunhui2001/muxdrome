@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{anyhow, Result as AnyResult};
+use anyhow::{Result as AnyResult, anyhow};
 use isideload::util::storage::SideloadingStorage;
 use keyring::Entry;
 use rootcause::prelude::*;
@@ -51,6 +51,13 @@ impl VaultStorage {
         self.inner
             .warmup(keys)
             .map_err(|err| anyhow!("keychain vault warmup failed: {err}"))
+    }
+
+    /// Vault keys whose names start with `prefix` (after the vault is loaded).
+    pub fn keys_with_prefix(&self, prefix: &str) -> AnyResult<Vec<String>> {
+        self.inner
+            .keys_with_prefix(prefix)
+            .map_err(|err| anyhow!("keychain vault list failed: {err}"))
     }
 }
 
@@ -207,6 +214,19 @@ impl VaultInner {
         }
         Ok(removed)
     }
+
+    fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>, Report> {
+        self.ensure_loaded()?;
+        let guard = self.lock_cache()?;
+        let Some(map) = guard.as_ref() else {
+            return Ok(Vec::new());
+        };
+        Ok(map
+            .keys()
+            .filter(|key| key.starts_with(prefix))
+            .cloned()
+            .collect())
+    }
 }
 
 impl SideloadingStorage for VaultStorage {
@@ -245,6 +265,10 @@ mod tests {
             Some("secret")
         );
         assert_eq!(map.get("ani_state").map(String::as_str), Some("abc"));
+        assert!(
+            map.keys()
+                .any(|key| key == "ani_state" || key.starts_with("ani_state:"))
+        );
     }
 
     #[test]

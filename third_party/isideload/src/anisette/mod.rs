@@ -17,6 +17,12 @@ pub struct AnisetteClientInfo {
     pub user_agent: String,
 }
 
+/// Apple GSA has been returning 503 for `macOS;` OS labels since 2026-11.
+/// Keep the rest of the server `client_info` (model, version, build) intact.
+pub fn sanitize_gsa_client_info(client_info: &str) -> String {
+    client_info.replace("<macOS;", "<Mac OS X;")
+}
+
 #[derive(Debug, Clone)]
 pub struct AnisetteData {
     machine_id: String,
