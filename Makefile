@@ -59,11 +59,10 @@ GUI_PACKAGE ?= muxdrome-gui
 
 GUI_BUNDLE_ID ?= com.muxdrome.gui
 GUI_APP_NAME ?= MuxDrome
-# 本地测试可用 -（ad-hoc）；公开发布需指定 Developer ID 并设置 GUI_NOTARY_PROFILE。
+# 默认 ad-hoc（-）。Developer ID 公证需同时设置 GUI_CODESIGN_IDENTITY 与 GUI_NOTARY_PROFILE。
 GUI_CODESIGN_IDENTITY ?= -
 GUI_NOTARY_PROFILE ?=
 GUI_APP_ICON ?= crates/gui/assets/AppIcon.icns
-CREATE_DMG   ?= create-dmg
 GUI_DMG_TARGET ?=
 GUI_DMG_OUTPUT ?=
 GUI_DMG_STAGING = target/dmg/$(GUI_DMG_TARGET)
@@ -186,7 +185,7 @@ package-gui:
 	@cat $(GUI_ARCHIVE).sha256
 
 ## 发布构建并打包 GUI DMG。两个目标分别支持 Apple Silicon 和 Intel。
-# GUI_PROVIDER 与 package-gui 相同；create-dmg 可通过 CREATE_DMG 指定。
+# GUI_PROVIDER 与 package-gui 相同。默认 ad-hoc 签名；hdiutil 打出拖到 Applications 的磁盘镜像。
 package-gui-dmg-apple: ## 打包 Apple Silicon (arm64) GUI DMG
 	@$(MAKE) --no-print-directory _package-gui-dmg GUI_DMG_TARGET=aarch64-apple-darwin GUI_DMG_OUTPUT=$(GUI_DMG_APPLE)
 
@@ -198,10 +197,6 @@ _package-gui-dmg:
 		echo "内部目标需要 GUI_DMG_TARGET 和 GUI_DMG_OUTPUT"; \
 		exit 1; \
 	}
-	@command -v $(CREATE_DMG) >/dev/null 2>&1 || { \
-		echo "缺少 $(CREATE_DMG)，请先安装：brew install create-dmg"; \
-		exit 1; \
-	}
 	@rustup target list --installed 2>/dev/null | grep -qx "$(GUI_DMG_TARGET)" || { \
 		echo "缺少 Rust target $(GUI_DMG_TARGET)，请先执行：rustup target add $(GUI_DMG_TARGET)"; \
 		exit 1; \
@@ -209,8 +204,9 @@ _package-gui-dmg:
 	$(CARGO) build --release -p $(GUI_PACKAGE) $(GUI_CARGO_FLAGS) --target $(GUI_DMG_TARGET)
 	rm -rf "$(GUI_DMG_STAGING)" "$(GUI_NOTARY_DIR)"
 	mkdir -p "$(GUI_APP_CONTENTS)/MacOS" "$(GUI_APP_CONTENTS)/Resources"
-	cp "target/$(GUI_DMG_TARGET)/release/$(GUI_BIN)" "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"
-	cp "$(GUI_APP_ICON)" "$(GUI_APP_CONTENTS)/Resources/AppIcon.icns"
+	COPYFILE_DISABLE=1 cp "target/$(GUI_DMG_TARGET)/release/$(GUI_BIN)" "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"
+	chmod 755 "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"
+	COPYFILE_DISABLE=1 cp "$(GUI_APP_ICON)" "$(GUI_APP_CONTENTS)/Resources/AppIcon.icns"
 	@printf '%s\n' \
 		'<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
@@ -229,9 +225,16 @@ _package-gui-dmg:
 		'  <key>NSHighResolutionCapable</key><true/>' \
 		'</dict>' \
 		'</plist>' > "$(GUI_APP_CONTENTS)/Info.plist"
-	codesign --force --deep --options runtime --sign "$(GUI_CODESIGN_IDENTITY)" "$(GUI_APP_PATH)"
+	printf 'APPL????' > "$(GUI_APP_CONTENTS)/PkgInfo"
+	@if [ "$(GUI_CODESIGN_IDENTITY)" = "-" ]; then \
+		codesign --force --sign - "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"; \
+		codesign --force --sign - "$(GUI_APP_PATH)"; \
+	else \
+		codesign --force --options runtime --sign "$(GUI_CODESIGN_IDENTITY)" "$(GUI_APP_CONTENTS)/MacOS/$(GUI_BIN)"; \
+		codesign --force --options runtime --sign "$(GUI_CODESIGN_IDENTITY)" "$(GUI_APP_PATH)"; \
+	fi
 	codesign --verify --verbose=4 "$(GUI_APP_PATH)"
-	@if [ -n "$(GUI_NOTARY_PROFILE)" ]; then \
+	@if [ -n "$(GUI_NOTARY_PROFILE)" ] && [ "$(GUI_CODESIGN_IDENTITY)" != "-" ]; then \
 		set -e; \
 		mkdir -p "$(GUI_NOTARY_DIR)"; \
 		ditto -c -k --keepParent "$(GUI_APP_PATH)" "$(GUI_NOTARY_ZIP)"; \
@@ -241,12 +244,9 @@ _package-gui-dmg:
 	fi
 	mkdir -p "$(DIST)"
 	rm -f "$(GUI_DMG_OUTPUT)" "$(GUI_DMG_OUTPUT).sha256"
-	$(CREATE_DMG) --overwrite --skip-jenkins \
-		--volname "$(GUI_APP_NAME) $(VERSION)" \
-		--volicon "$(CURDIR)/$(GUI_APP_ICON)" \
-		--window-size 600 300 --icon-size 100 \
-		--app-drop-link 450 120 --hide-extension "$(GUI_APP_NAME).app" \
-		"$(CURDIR)/$(GUI_DMG_OUTPUT)" "$(CURDIR)/$(GUI_DMG_STAGING)"
+	rm -f "$(GUI_DMG_STAGING)/Applications"
+	ln -s /Applications "$(GUI_DMG_STAGING)/Applications"
+	hdiutil create -volname "$(GUI_APP_NAME) $(VERSION)" -srcfolder "$(GUI_DMG_STAGING)" -ov -format UDZO "$(GUI_DMG_OUTPUT)"
 	shasum -a 256 "$(GUI_DMG_OUTPUT)" > "$(GUI_DMG_OUTPUT).sha256"
 	@echo "packed $(GUI_DMG_OUTPUT)"
 	@cat "$(GUI_DMG_OUTPUT).sha256"

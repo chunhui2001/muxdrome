@@ -34,7 +34,6 @@ Installing a local unsigned IPA usually requires re-signing it with an Apple dev
 - Full Xcode and the Metal Toolchain for the optional `gpui-kit` GUI. The default `iced` GUI only requires the macOS Command Line Tools.
 - A trusted iPhone or iPad and a working `usbmuxd` connection for device installation.
 - An explicitly configured Anisette URL for Apple ID connection workflows. muxdrome does not bundle a public Anisette service.
-- `create-dmg` is only needed when building the optional DMG packages.
 
 ## Quick start
 
@@ -99,7 +98,7 @@ make package-gui-dmg-apple   # Apple Silicon / arm64
 make package-gui-dmg-intel   # Intel / x86_64
 ```
 
-The DMG targets require `create-dmg` and the corresponding Rust target. GUI acceptance status and remaining device/account checks are tracked in the [Phase 3 plan](docs/09-phase3-plan.md).
+The DMG targets require the corresponding Rust target (`rustup target add`). GUI disk images are ad-hoc signed. If macOS blocks the app, allow it in **Privacy & Security**. GUI acceptance status and remaining device/account checks are tracked in the [Phase 3 plan](docs/09-phase3-plan.md).
 
 ## Development roadmap
 
@@ -123,7 +122,7 @@ The DMG targets require `create-dmg` and the corresponding Rust target. GUI acce
   </tbody>
 </table>
 
-**Release history:** [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was published on 2026-12-20 with CLI/GUI archives and Apple Silicon/Intel GUI DMGs, including SHA-256 files. It contains the completed Phase 1 and Phase 2 milestones and the verified Phase 3 GUI work; Phase 3 remains in progress. See the [HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the complete status and remaining work.
+**Release history:** [v0.1.0](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.0) was republished with ad-hoc signed Apple Silicon/Intel GUI DMGs after the original installers were rejected as damaged on macOS. It contains the completed Phase 1 and Phase 2 milestones and the verified Phase 3 GUI work; Phase 3 remains in progress. See the [HTML roadmap](https://chunhui2001.github.io/muxdrome/roadmap.html) for the complete status and remaining work.
 
 ## Configuration and security
 

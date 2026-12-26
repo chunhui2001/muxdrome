@@ -85,6 +85,8 @@ make build-gui GUI_PROVIDER=gpui
 make run-gui GUI_PROVIDER=gpui
 make run-release-gui GUI_PROVIDER=gpui
 make package-gui GUI_PROVIDER=gpui
+make package-gui-dmg-apple   # Apple Silicon GUI DMG（ad-hoc 签名，hdiutil）
+make package-gui-dmg-intel   # Intel GUI DMG
 ```
 
 关闭 GUI 窗口后进程退出。当前窗口是紧凑壳：自定义标题栏，会话缺失时 OFF 主屏，会话存在时 ON 主屏。点 OFF 直接进入登录界面（预填当前配置账号；可编辑 Apple ID / 掩码密码、Anisette URL、2FA）。保存的多账号选择仅在 CLI 中提供。点 ON 先确认再断开当前账号（对齐 `quit` 单账号）。密码只进钥匙串。设备下拉、Sign / Install、左上 doctor 菜单分别在迭代 7–9。一次构建只启用一套壳。壳只负责窗口与控件；状态机、文案和 core 调用在 `crates/gui/src/common/`。
@@ -105,7 +107,7 @@ make package-gui GUI_PROVIDER=gpui
 
 `install` / `refresh` 也能装到 usbmuxd 列为 `network` 的设备。前置条件：设备曾用 USB 连过并「信任此电脑」，且在 Finder 里打开了「通过 Wi‑Fi 显示此设备」；手机解锁、与 Mac 同一局域网，`muxdrome devices` 能看到它。选择规则：带 `--udid` 时优先该设备的 USB 连接，没有就走网络；不带时，恰好一台 USB 设备就用它（忽略网络设备），没有 USB 设备时恰好一台网络设备就用它，否则提示用 `--udid` 选一台。签名包的描述文件必须包含目标 UDID（新设备先 `sign --udid`）。规则与失败文案见 [09-phase3-plan.md](09-phase3-plan.md) 迭代 1。
 
-版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。该目标会构建并上传 CLI/GUI 归档、Apple Silicon / Intel GUI DMG 及 SHA-256。发布后需同步更新根 `README.md`、本文、`05-roadmap.md` 和 [roadmap.html](https://chunhui2001.github.io/muxdrome/roadmap.html) 的发布状态。
+版本号取自 `Cargo.toml` 的 `workspace.package.version`。打 release 前先提交改动；要发新版本就改这个号再执行 `make release-tag`。该目标会构建并上传 CLI/GUI 归档、Apple Silicon / Intel GUI DMG 及 SHA-256。GUI DMG 默认 ad-hoc 签名（不启用 hardened runtime）；若系统拦截，在「隐私与安全性」中允许打开。发布后需同步更新根 `README.md`、本文、`05-roadmap.md` 和 [roadmap.html](https://chunhui2001.github.io/muxdrome/roadmap.html) 的发布状态。
 
 ## 日志与排障
 
