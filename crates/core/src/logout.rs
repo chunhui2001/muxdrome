@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::ANISETTE_STATE_KEY;
 use isideload::util::storage::SideloadingStorage;
 
 use crate::config::{self, Config};
 use crate::credentials;
 use crate::interact::Interact;
-use crate::vault::{KEYCHAIN_SERVICE, VaultStorage};
+use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 pub enum LogoutTarget {
     One(String),

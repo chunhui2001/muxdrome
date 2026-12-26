@@ -1117,11 +1117,15 @@ impl CompactApp {
 
     fn log_body(&self) -> Element<'_, Message> {
         if self.log_lines.is_empty() {
-            return container(label(copy::LOGS_EMPTY, SMALL_SIZE).color(rgb(MUTED)))
-                .width(Fill)
-                .height(Fill)
-                .padding(8.0)
-                .into();
+            return container(
+                label(copy::LOGS_EMPTY, SMALL_SIZE)
+                    .font(Font::MONOSPACE)
+                    .color(rgb(MUTED)),
+            )
+            .width(Fill)
+            .height(Fill)
+            .padding(8.0)
+            .into();
         }
         let digits =
             logging::gutter_digits(self.log_lines.last().map(|line| line.seq).unwrap_or(0));
@@ -1142,6 +1146,7 @@ impl CompactApp {
             let body_bg = if selected { DROP_HOVER_BG } else { BODY };
             let gutter = container(
                 label(line.seq.to_string(), SMALL_SIZE)
+                    .font(Font::MONOSPACE)
                     .color(rgb(seq_color))
                     .width(Fill)
                     .align_x(Alignment::End),
@@ -1166,6 +1171,7 @@ impl CompactApp {
                 });
             let body = container(
                 label(line.body(), SMALL_SIZE)
+                    .font(Font::MONOSPACE)
                     .color(rgb(body_color))
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill),

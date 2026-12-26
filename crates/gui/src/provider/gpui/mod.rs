@@ -10,8 +10,7 @@ use gpui_kit::{
     div, px, relative, rgb, size, svg, AnyElement, AnyWindowHandle, App, AppContext, Bounds,
     ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, ExternalPaths,
     FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement,
-    PathPromptOptions, QuitMode, Render, ScrollHandle, SharedString, Stateful,
+    ParentElement, PathPromptOptions, QuitMode, Render, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement, Styled, TaskExt, TimedTransformation, TitlebarOptions,
     Transformation, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
@@ -2717,7 +2716,8 @@ impl LogPage {
             .id("log-body")
             .flex_1()
             .w_full()
-            .text_size(px(SMALL_SIZE));
+            .text_size(px(SMALL_SIZE))
+            .font_family("Menlo");
         if self.lines.is_empty() {
             return body
                 .p(px(8.))

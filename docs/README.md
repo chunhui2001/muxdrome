@@ -4,7 +4,7 @@
 
 目标：把本地未签名 `.ipa` 用免费或付费 Apple ID 重签后，经 USB / Wi‑Fi 安装到本机信任的设备上。
 
-> 状态：Phase 1 / Phase 2 已完成，最新发布 [v0.1.3](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.3)（2026-12-26）。Phase 3 GUI 开发进行中（默认 iced，构建可选 gpui-kit），见 [09-phase3-plan.md](09-phase3-plan.md)。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
+> 状态：Phase 1 / Phase 2 已完成，最新发布 [v0.1.4](https://github.com/chunhui2001/muxdrome/releases/tag/v0.1.4)（2026-12-26）。Phase 3 GUI 开发进行中（默认 iced，构建可选 gpui-kit），见 [09-phase3-plan.md](09-phase3-plan.md)。迭代 11（汉堡页签、登录容错、Logs）已完成。真机签装、冷启动和网络设备验证已完成；真账号成功连接、2FA 与窗口内断开仍待本机补核。
 
 ## 文档索引
 
@@ -18,7 +18,7 @@
 6. [06-unsigned-ipa-pipeline.md](06-unsigned-ipa-pipeline.md) — 如何接入未签名 IPA 流水线
 7. [07-phase1-plan.md](07-phase1-plan.md) — Phase 1 小步迭代、验收清单和功能测试点
 8. [08-phase2-plan.md](08-phase2-plan.md) — Phase 2 小步迭代（覆盖、`--udid`、进度、refresh、脱敏 debug、撤销判定）、验收清单和验收指南
-9. [09-phase3-plan.md](09-phase3-plan.md) — Phase 3 小步迭代（Wi‑Fi 与迭代 6 紧凑壳已落地；下一步设备下拉；刷新守护暂缓）、验收清单和验收指南
+9. [09-phase3-plan.md](09-phase3-plan.md) — Phase 3 小步迭代（Wi‑Fi、迭代 6–8、迭代 11 已落地；迭代 9 Settings 与真账号补核仍待完成；刷新守护暂缓）、验收清单和验收指南
 10. [10-gui-tech-choice.md](10-gui-tech-choice.md) — Phase 3 迭代 1 产出：GUI 选型结论（**gpui-kit**；候选含 egui / iced / Tauri / gpui）
 11. [11-gpui-build-env.md](11-gpui-build-env.md) — 在 macOS 上构建 GPUI 所需的 Xcode / Metal Toolchain、环境依赖与安装步骤。正式 GUI：`make run-gui`（默认 iced）或 `make run-gui GUI_PROVIDER=gpui`
 12. [12-gui-ux.md](12-gui-ux.md) — GUI 窗口、交互与设计稿（v0.17，已确认）。窗口实现按本文，顺序见 `09`。

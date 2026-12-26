@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::devices::DevicesApi;
 use isideload::dev::teams::TeamsApi;

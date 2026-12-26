@@ -5999,7 +5999,7 @@ dependencies = [
 
 [[package]]
 name = "muxdrome-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -6013,7 +6013,7 @@ dependencies = [
 
 [[package]]
 name = "muxdrome-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "idevice",
@@ -6037,7 +6037,7 @@ dependencies = [
 
 [[package]]
 name = "muxdrome-gui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "allsorts",
  "anyhow",

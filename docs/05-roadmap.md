@@ -34,7 +34,7 @@
 
 ## Phase 3 — 体验
 
-迭代拆分、每步验收清单和验收指南见 [09-phase3-plan.md](09-phase3-plan.md)。Wi‑Fi 的 core 和 CLI 已完成。迭代 6 紧凑壳与登录已落地。刷新守护暂缓。下一步设备下拉，再签装，再左上菜单。
+迭代拆分、每步验收清单和验收指南见 [09-phase3-plan.md](09-phase3-plan.md)。Wi‑Fi 的 core 和 CLI 已完成。迭代 6–8 与迭代 11（汉堡页签、登录容错、Logs）已落地。刷新守护暂缓。迭代 9 的 Settings 与真账号补核仍待完成。
 
 - [x] Wi‑Fi 安装（依赖配对与网络条件）。core + CLI 已完成；GUI 安装目标在迭代 8 补勾
 - [ ] 后台 / 定时刷新守护（可选 launchd，暂缓）
@@ -113,3 +113,5 @@
 | 2026-12-26 | 发布 v0.1.1：汉堡菜单与展开面板融成标题栏页签（iced / gpui）；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
 | 2026-12-26 | 发布 v0.1.2：Apple ID 登录在 GSA 身份拒绝后按 Anisette 备选轮换重试；X-Xcode-Version 对齐 client_info；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
 | 2026-12-26 | 发布 v0.1.3：独立 Logs 窗口（缩放、换行、贴底、多选复制）；Anisette 按 URL 隔离状态并在 GSA 前探测；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |
+| 2026-12-26 | Phase 3 迭代 11：汉堡页签、登录容错（身份拒绝后 hop，含身份后再出现的密码形态错误）与 Logs 窗口（含等宽字体）完成 |
+| 2026-12-26 | 发布 v0.1.4：身份拒绝后的笼统「账号不对」继续换 Anisette；Logs 等宽字体；CLI/GUI 归档及双架构 DMG 上传 GitHub Release |

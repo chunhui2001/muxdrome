@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{Result as AnyResult, anyhow};
+use anyhow::{anyhow, Result as AnyResult};
 use isideload::util::storage::SideloadingStorage;
 use keyring::Entry;
 use rootcause::prelude::*;
@@ -265,10 +265,9 @@ mod tests {
             Some("secret")
         );
         assert_eq!(map.get("ani_state").map(String::as_str), Some("abc"));
-        assert!(
-            map.keys()
-                .any(|key| key == "ani_state" || key.starts_with("ani_state:"))
-        );
+        assert!(map
+            .keys()
+            .any(|key| key == "ani_state" || key.starts_with("ani_state:")));
     }
 
     #[test]

@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use isideload::anisette::remote_v3::{
-    ANISETTE_STATE_KEY, RemoteV3AnisetteProvider, anisette_state_key,
+    anisette_state_key, RemoteV3AnisetteProvider, ANISETTE_STATE_KEY,
 };
 use isideload::auth::apple_account::AppleAccount;
 use isideload::dev::developer_session::DeveloperSession;
@@ -16,7 +16,7 @@ use isideload::util::storage::SideloadingStorage;
 use crate::config;
 use crate::interact::Interact;
 use crate::style::green;
-use crate::vault::{KEYCHAIN_SERVICE, VaultStorage};
+use crate::vault::{VaultStorage, KEYCHAIN_SERVICE};
 
 const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -128,6 +128,7 @@ pub async fn attempt_login(
     let extras = extras_from_config(config_path);
     let urls = anisette_url_failover_list(anisette_url, &extras);
     let mut tried = Vec::new();
+    let mut saw_identity_mismatch = false;
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
         log::info!(
@@ -157,10 +158,7 @@ pub async fn attempt_login(
                 }
                 return Ok(account);
             }
-            Err(err)
-                if looks_like_identity_mismatch(&err)
-                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
-            {
+            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
                 log::warn!("anisette_url {url} failed: {err}");
                 tried.push(url.clone());
             }
@@ -230,6 +228,7 @@ where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
     let mut tried = Vec::new();
+    let mut saw_identity_mismatch = false;
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
         log::info!(
@@ -240,10 +239,7 @@ where
         );
         match op(url, IDENTITY_RETRY_ATTEMPTS).await {
             Ok(value) => return Ok((value, url.clone())),
-            Err(err)
-                if looks_like_identity_mismatch(&err)
-                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
-            {
+            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
                 log::warn!("anisette_url {url} failed: {err}");
                 tried.push(url.clone());
             }
@@ -266,6 +262,7 @@ where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
     let mut tried = Vec::new();
+    let mut saw_identity_mismatch = false;
     let total = urls.len();
     for (index, url) in urls.iter().enumerate() {
         log::info!(
@@ -281,10 +278,7 @@ where
         }
         match op(url, IDENTITY_RETRY_ATTEMPTS).await {
             Ok(value) => return Ok((value, url.clone())),
-            Err(err)
-                if looks_like_identity_mismatch(&err)
-                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
-            {
+            Err(err) if hop_after_login_error(&err, &mut saw_identity_mismatch) => {
                 log::warn!("anisette_url {url} failed: {err}");
                 tried.push(url.clone());
             }
@@ -308,6 +302,26 @@ fn persist_winning_url(path: &Path, started: &str, winner: &str) {
         ),
         Err(err) => log::warn!("login ok but could not save anisette_url: {err}"),
     }
+}
+
+/// After Apple already refused the device identity in this walk, a later
+/// "incorrect account" is treated as another identity hop, not a password prompt.
+fn hop_after_login_error(err: &str, saw_identity_mismatch: &mut bool) -> bool {
+    if looks_like_identity_mismatch(err) {
+        *saw_identity_mismatch = true;
+        return true;
+    }
+    if err == crate::errors::ANISETTE_UNAVAILABLE {
+        return true;
+    }
+    if *saw_identity_mismatch && looks_like_password_rejection(err) {
+        log::warn!(
+            "Apple returned a generic account error after identity rejects; \
+trying next Anisette server"
+        );
+        return true;
+    }
+    false
 }
 
 fn failover_exhausted(tried: &[String]) -> String {
@@ -778,7 +792,7 @@ fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
 
 fn classify_login_error_from_detail(detail: &str) -> String {
     let message = classify_login_error(detail);
-    if looks_like_identity_mismatch(&message) {
+    if looks_like_identity_mismatch(&message) || looks_like_password_rejection(&message) {
         log::warn!("connect detail: {detail}");
     } else {
         log::debug!("connect detail: {detail}");
@@ -978,11 +992,9 @@ GrandSlam error during initial login request
         let custom = anisette_url_failover_list("https://ani.example.test", &[]);
         assert_eq!(custom[0], "https://ani.example.test");
         assert_eq!(custom.len(), SUGGESTED_ANISETTE_URLS.len() + 1);
-        assert!(
-            custom[1..]
-                .iter()
-                .eq(SUGGESTED_ANISETTE_URLS.iter().copied())
-        );
+        assert!(custom[1..]
+            .iter()
+            .eq(SUGGESTED_ANISETTE_URLS.iter().copied()));
     }
 
     #[test]
@@ -1159,6 +1171,29 @@ GrandSlam error during initial login request
         );
     }
 
+    #[test]
+    fn hop_after_login_error_password_only_after_identity() {
+        let mut saw = false;
+        assert!(!hop_after_login_error(
+            crate::errors::PASSWORD_REJECTED,
+            &mut saw
+        ));
+        assert!(!saw);
+        assert!(hop_after_login_error(
+            crate::errors::IDENTITY_MISMATCH,
+            &mut saw
+        ));
+        assert!(saw);
+        assert!(hop_after_login_error(
+            "Apple ID password or account rejected: Your account information was entered incorrectly",
+            &mut saw
+        ));
+        assert!(!hop_after_login_error(
+            crate::errors::verification_failed("connect").as_str(),
+            &mut saw
+        ));
+    }
+
     #[tokio::test]
     async fn walk_urls_does_not_failover_on_password_errors() {
         let urls = vec![
@@ -1174,6 +1209,44 @@ GrandSlam error during initial login request
         .unwrap_err();
         assert_eq!(calls, 1);
         assert_eq!(err, crate::errors::PASSWORD_REJECTED);
+    }
+
+    #[tokio::test]
+    async fn walk_urls_hops_on_password_after_identity_mismatch() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+            "https://ani3.stikstore.app".into(),
+        ];
+        let mut seen = Vec::new();
+        let result = walk_anisette_urls(&urls, |url, _| {
+            seen.push(url.to_string());
+            let url = url.to_string();
+            async move {
+                if url.contains("iloader") {
+                    Err(crate::errors::IDENTITY_MISMATCH.to_string())
+                } else if url.contains("sidestore") {
+                    Err(
+                        "Apple ID password or account rejected: Your account information was entered incorrectly"
+                            .into(),
+                    )
+                } else {
+                    Ok("ok")
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.0, "ok");
+        assert_eq!(result.1, "https://ani3.stikstore.app");
+        assert_eq!(
+            seen,
+            vec![
+                "https://ani.iloader.app".to_string(),
+                "https://new.ani.sidestore.io".to_string(),
+                "https://ani3.stikstore.app".to_string(),
+            ]
+        );
     }
 
     #[tokio::test]

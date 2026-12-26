@@ -5,17 +5,17 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use isideload::dev::certificates::{CertificatesApi, DevelopmentCertificate};
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::TeamsApi;
 use isideload::util::storage::SideloadingStorage;
-use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPublicKey;
 use rsa::pkcs8::DecodePrivateKey;
+use rsa::RsaPrivateKey;
 use unicode_width::UnicodeWidthStr;
-use x509_cert::Certificate;
 use x509_cert::der::Decode;
+use x509_cert::Certificate;
 
 use crate::config;
 use crate::credentials;

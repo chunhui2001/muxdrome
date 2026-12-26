@@ -102,9 +102,7 @@ pub trait Interact: Send + Sync {
             }
             match normalize_anisette_url(&entered) {
                 Ok(url) => {
-                    if extras
-                        .iter()
-                        .any(|item| item.eq_ignore_ascii_case(&url))
+                    if extras.iter().any(|item| item.eq_ignore_ascii_case(&url))
                         || suggestions.iter().any(|item| {
                             item.trim_end_matches('/')
                                 .eq_ignore_ascii_case(url.trim_end_matches('/'))
