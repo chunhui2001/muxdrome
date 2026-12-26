@@ -89,16 +89,24 @@ pub async fn run_with_output(
 
     // Connect may have written anisette_url; reload before talking to Apple.
     let (_, cfg) = config::load()?;
-    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome connect first");
-    };
+    let anisette_url = cfg
+        .anisette_url
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {}", green(anisette_provider));
     log::info!("using anisette_url {}", green(&anisette_url));
 
     let stages = Arc::new(SignStages::new(progress));
     stages.report(SignStage::Connecting);
-    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
+    let mut account = match login::attempt_login(
+        &email,
+        &anisette_url,
+        &password,
+        io.clone(),
+        Some(&path),
+    )
+    .await
     {
         Ok(account) => account,
         Err(err) if login::looks_like_password_rejection(&err) => {

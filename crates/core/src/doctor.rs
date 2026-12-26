@@ -144,6 +144,7 @@ mod tests {
             accounts: Vec::new(),
             anisette: None,
             anisette_url: None,
+            anisette_urls: Vec::new(),
         };
         assert_eq!(keychain_session(&cfg), KeychainSession::None);
     }

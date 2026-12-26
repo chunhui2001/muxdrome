@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 
 const FILE_NAME: &str = "config.toml";
-const FIELDS: &str = "apple_id, accounts, anisette, anisette_url";
+const FIELDS: &str = "apple_id, accounts, anisette, anisette_url, anisette_urls";
 const DEFAULT_ANISETTE: &str = "remote-v3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub struct Config {
     pub accounts: Vec<String>,
     pub anisette: Option<Anisette>,
     pub anisette_url: Option<String>,
+    /// Extra remote-v3 servers tried after `anisette_url` and before the built-in list.
+    pub anisette_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,8 @@ struct ConfigFile {
     anisette: Option<String>,
     #[serde(default)]
     anisette_url: Option<String>,
+    #[serde(default)]
+    anisette_urls: Vec<String>,
 }
 
 pub fn config_root() -> Result<PathBuf> {
@@ -155,10 +159,11 @@ fn empty_config() -> Config {
         accounts: Vec::new(),
         anisette: None,
         anisette_url: None,
+        anisette_urls: Vec::new(),
     }
 }
 
-fn load_from(path: &Path) -> Result<Config> {
+pub(crate) fn load_from(path: &Path) -> Result<Config> {
     if !path.exists() {
         log::info!(
             "config file missing at {}; run muxdrome connect to connect an Apple ID account (fields {FIELDS})",
@@ -217,6 +222,41 @@ pub fn set_anisette_url(path: &Path, url: &str) -> Result<()> {
     set_toml_string(path, "anisette_url", url, |parsed, value| {
         parsed.anisette_url.as_deref() == Some(value)
     })
+}
+
+/// Replace `anisette_urls` in place, keeping comments and other fields.
+///
+/// Creates the config directory and file when they do not exist yet.
+pub fn set_anisette_urls(path: &Path, urls: &[String]) -> Result<()> {
+    let mut extras = Vec::new();
+    for url in urls {
+        let url = required_text("anisette_urls", url.clone())?;
+        let url = url.trim_end_matches('/').to_string();
+        if !extras
+            .iter()
+            .any(|item: &String| item.eq_ignore_ascii_case(&url))
+        {
+            extras.push(url);
+        }
+    }
+    let (text, created) = read_config_text_or_empty(path)?;
+    let mut updated = replace_or_insert_string_array(&text, "anisette_urls", &extras);
+    updated = ensure_default_anisette(&updated);
+    let parsed = parse_config_text(&updated)
+        .map_err(|err| logged_error(format!("config file {}: {err}", path.display())))?;
+    if parsed.anisette_urls != extras {
+        let msg = format!(
+            "config file {}: failed to set anisette_urls",
+            path.display()
+        );
+        log::error!("{msg}");
+        bail!(msg);
+    }
+    write_config_file(path, &updated)?;
+    if created {
+        log::info!("created config file {}", path.display());
+    }
+    Ok(())
 }
 
 fn set_toml_string(
@@ -348,9 +388,15 @@ fn replace_or_insert_string_array(text: &str, field: &str, values: &[String]) ->
         out_lines.extend(block.lines().map(str::to_string));
         out_lines.extend(lines.iter().skip(end + 1).cloned());
     } else {
-        // Prefer placing accounts right after apple_id when present.
         let mut insert_at = insert_index_for_field(&lines);
-        if let Some((_, apple_end)) = find_field_block(&lines, "apple_id") {
+        if field == "anisette_urls" {
+            if let Some((_, end)) = find_field_block(&lines, "anisette_url") {
+                insert_at = end + 1;
+            } else if let Some((_, end)) = find_field_block(&lines, "anisette") {
+                insert_at = end + 1;
+            }
+        } else if let Some((_, apple_end)) = find_field_block(&lines, "apple_id") {
+            // Prefer placing accounts right after apple_id when present.
             insert_at = apple_end + 1;
         }
         out_lines.extend(lines.iter().take(insert_at).cloned());
@@ -490,6 +536,11 @@ fn report_root(root: &Path) -> Result<Config> {
     if let Some(url) = &config.anisette_url {
         log::info!("anisette_url {url}");
     }
+    if config.anisette_urls.is_empty() {
+        log::info!("anisette_urls (none)");
+    } else {
+        log::info!("anisette_urls {}", config.anisette_urls.join(", "));
+    }
     Ok(config)
 }
 
@@ -530,12 +581,24 @@ fn parse_config_text(text: &str) -> Result<Config> {
         Some(value) => Some(required_text("anisette_url", value)?),
         None => None,
     };
+    let mut anisette_urls = Vec::new();
+    for value in file.anisette_urls {
+        let url = required_text("anisette_urls", value)?;
+        let url = url.trim_end_matches('/').to_string();
+        if !anisette_urls
+            .iter()
+            .any(|item: &String| item.eq_ignore_ascii_case(&url))
+        {
+            anisette_urls.push(url);
+        }
+    }
 
     Ok(Config {
         apple_id,
         accounts,
         anisette,
         anisette_url,
+        anisette_urls,
     })
 }
 
@@ -662,6 +725,7 @@ mod tests {
         );
         assert_eq!(config.anisette, None);
         assert_eq!(config.anisette_url, None);
+        assert!(config.anisette_urls.is_empty());
     }
 
     #[test]
@@ -799,6 +863,36 @@ mod tests {
     }
 
     #[test]
+    fn set_anisette_urls_writes_extras() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-config-extras-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = config_path(&root);
+        set_anisette_urls(
+            &path,
+            &[
+                "https://ani.example.test".into(),
+                "https://ani.example.test/".into(),
+            ],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = parse_config_text(&text).unwrap();
+        assert_eq!(
+            config.anisette_urls,
+            vec!["https://ani.example.test".to_string()]
+        );
+        assert!(text.contains("anisette_urls = ["));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn replace_apple_id_keeps_comments() {
         let text = include_str!("../../../config.example.toml");
         let updated = replace_or_insert_field(text, "apple_id", "new@example.com");
@@ -845,7 +939,7 @@ mod tests {
         let text = include_str!("../../../config.example.toml");
         let updated = replace_or_insert_field(text, "anisette_url", "https://mac-ani.jkcoxson.com");
         assert!(updated.contains("anisette_url = \"https://mac-ani.jkcoxson.com\""));
-        assert!(updated.contains("# 上面那台 Anisette v3 服务器的地址"));
+        assert!(updated.contains("# 上次连接成功的 Anisette v3 地址"));
         // Placeholder may remain in comments; the assignment must be updated.
         assert!(!updated.contains("anisette_url = \"https://anisette.example\""));
         let config = parse_config_text(&updated).unwrap();

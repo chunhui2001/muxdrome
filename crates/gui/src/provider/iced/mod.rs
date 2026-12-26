@@ -208,7 +208,8 @@ enum Message {
     Login,
     ConnectFinished(Result<(), String>),
     AnisetteChanged(String),
-    FillAnisette(String),
+    AddAnisette,
+    RemoveAnisette(String),
     SubmitAnisette,
     CodeChanged(String),
     TwoFactor(TwoFactorAction),
@@ -273,7 +274,8 @@ impl std::fmt::Debug for Message {
             Self::Login => f.write_str("Login"),
             Self::ConnectFinished(_) => f.write_str("ConnectFinished"),
             Self::AnisetteChanged(_) => f.write_str("AnisetteChanged"),
-            Self::FillAnisette(_) => f.write_str("FillAnisette"),
+            Self::AddAnisette => f.write_str("AddAnisette"),
+            Self::RemoveAnisette(_) => f.write_str("RemoveAnisette"),
             Self::SubmitAnisette => f.write_str("SubmitAnisette"),
             Self::CodeChanged(_) => f.write_str("CodeChanged"),
             Self::TwoFactor(_) => f.write_str("TwoFactor"),
@@ -492,7 +494,11 @@ impl CompactApp {
                 if poll.prompt_changed {
                     self.sync_drafts();
                 }
+                if self.app.screen == Screen::Anisette {
+                    self.anisette = self.app.anisette_draft.clone();
+                }
                 if self.app.anisette_checking()
+                    || self.app.anisette_adding()
                     || self.app.anisette_probes_pending()
                     || self.app.signing
                 {
@@ -739,23 +745,26 @@ impl CompactApp {
                 self.start_refresh()
             }
             Message::AnisetteChanged(value) => {
-                if !self.app.anisette_checking() {
+                if !self.app.anisette_checking() && !self.app.anisette_adding() {
                     self.anisette = value;
                     self.app.anisette_draft = self.anisette.clone();
                 }
                 Task::none()
             }
-            Message::FillAnisette(url) => {
-                self.anisette = url.clone();
-                self.app.fill_anisette(url.clone());
-                if self.app.anisette_draft != url {
-                    self.anisette = self.app.anisette_draft.clone();
-                }
+            Message::AddAnisette => {
+                self.app.anisette_draft = self.anisette.clone();
+                self.app.add_anisette_extra();
+                self.anisette = self.app.anisette_draft.clone();
+                Task::none()
+            }
+            Message::RemoveAnisette(url) => {
+                self.app.remove_anisette_extra(&url);
                 Task::none()
             }
             Message::SubmitAnisette => {
                 self.app.anisette_draft = self.anisette.clone();
                 self.app.submit_anisette();
+                self.anisette = self.app.anisette_draft.clone();
                 Task::none()
             }
             Message::CodeChanged(value) => {
@@ -1931,53 +1940,71 @@ impl CompactApp {
                 .map(|url| (*url).to_string())
                 .collect(),
         };
+        let locked = self.app.anisette_checking() || self.app.anisette_adding();
+        let mut extras = column![].spacing(PRESET_GAP);
+        for url in &self.app.anisette_extras {
+            extras = extras.push(self.anisette_row(url, true, locked));
+        }
         let mut presets = column![].spacing(PRESET_GAP);
-        for url in suggestions {
-            let selected =
-                copy::anisette_host(&url) == copy::anisette_host(&self.app.anisette_draft);
-            let mut text =
-                label(copy::anisette_host(&url), SMALL_SIZE).line_height(PRESET_LINE_HEIGHT);
-            if selected {
-                text = text.font(weight(Weight::Semibold));
-            }
-            let mark: Element<'_, Message> = match self.app.anisette_check(&url) {
-                Some(true) => emoji(copy::ANISETTE_OK, SMALL_SIZE).into(),
-                Some(false) => emoji(copy::ANISETTE_FAIL, SMALL_SIZE).into(),
-                None => spinner(self.spin, MUTED, SMALL_SIZE),
-            };
-            let content = row![text.width(Fill), mark]
-                .spacing(SELECT_GAP)
-                .align_y(Alignment::Center);
-            let mut preset = preset_button(content.into(), [PRESET_PAD_Y, PRESET_PAD_X], selected);
-            if !self.app.anisette_checking() {
-                preset = preset.on_press(Message::FillAnisette(url));
-            }
-            presets = presets.push(preset);
+        for url in &suggestions {
+            presets = presets.push(self.anisette_row(url, false, locked));
         }
         let status: Element<'_, Message> = match &self.app.error {
             Some(error) => error_text(error).into(),
             None => hint(copy::ANISETTE_HINT).into(),
         };
+        let mut url_field: Element<'_, Message> = if locked {
+            field_input("https://…", &self.anisette).into()
+        } else {
+            field_input("https://…", &self.anisette)
+                .on_input(Message::AnisetteChanged)
+                .into()
+        };
+        url_field = row![
+            url_field,
+            btn(
+                copy::ADD,
+                Tone::Secondary,
+                (!locked).then_some(Message::AddAnisette)
+            )
+            .width(52.0),
+        ]
+        .spacing(GAP)
+        .into();
+        let mut body = column![status, labeled(copy::URL, url_field)]
+            .spacing(GAP);
+        if !self.app.anisette_extras.is_empty() {
+            body = body.push(labeled(copy::EXTRAS, extras.into()));
+        }
+        body = body.push(labeled(copy::SUGGESTED, presets.into()));
         form_shell(
             copy::ANISETTE_TITLE,
-            column![
-                status,
-                labeled(
-                    copy::URL,
-                    if self.app.anisette_checking() {
-                        field_input("https://…", &self.anisette).into()
-                    } else {
-                        field_input("https://…", &self.anisette)
-                            .on_input(Message::AnisetteChanged)
-                            .into()
-                    },
-                ),
-                labeled(copy::SUGGESTED, presets.into()),
-            ]
-            .spacing(GAP)
-            .into(),
-            anisette_continue(self.app.anisette_checking(), self.spin),
+            body.into(),
+            anisette_continue(
+                self.app.anisette_checking(),
+                !self.app.anisette_adding(),
+                self.spin,
+            ),
         )
+    }
+
+    fn anisette_row(&self, url: &str, extra: bool, locked: bool) -> Element<'_, Message> {
+        let text = label(copy::anisette_host(url), SMALL_SIZE).line_height(PRESET_LINE_HEIGHT);
+        let mark: Element<'_, Message> = match self.app.anisette_check(url) {
+            Some(true) => emoji(copy::ANISETTE_OK, SMALL_SIZE).into(),
+            Some(false) => emoji(copy::ANISETTE_FAIL, SMALL_SIZE).into(),
+            None => spinner(self.spin, MUTED, SMALL_SIZE),
+        };
+        let mut content = row![text.width(Fill), mark]
+            .spacing(SELECT_GAP)
+            .align_y(Alignment::Center);
+        if extra && !locked {
+            content = content.push(
+                mouse_area(label(copy::REMOVE, SMALL_SIZE).color(rgb(MUTED)))
+                    .on_press(Message::RemoveAnisette(url.to_string())),
+            );
+        }
+        preset_button(content.into(), [PRESET_PAD_Y, PRESET_PAD_X], false).into()
     }
 
     fn two_factor(&self) -> Element<'_, Message> {
@@ -2438,7 +2465,7 @@ fn preset_button<'a>(
         })
 }
 
-fn anisette_continue(checking: bool, spin: f32) -> Element<'static, Message> {
+fn anisette_continue(checking: bool, can_submit: bool, spin: f32) -> Element<'static, Message> {
     let primary: Element<'static, Message> = if checking {
         button(
             container(
@@ -2467,7 +2494,11 @@ fn anisette_continue(checking: bool, spin: f32) -> Element<'static, Message> {
         })
         .into()
     } else {
-        btn(copy::CONTINUE, Tone::Primary, Some(Message::SubmitAnisette))
+        btn(
+            copy::CONTINUE,
+            Tone::Primary,
+            can_submit.then_some(Message::SubmitAnisette),
+        )
             .width(Fill)
             .into()
     };

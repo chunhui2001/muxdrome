@@ -43,7 +43,7 @@ pub struct CertificateInfo {
 /// List development certificates for the configured Apple ID without prompting.
 /// Returns an error if there is no logged-in account or the login fails.
 pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
-    let (_path, cfg) = config::load()?;
+    let (path, cfg) = config::load()?;
     let email = cfg
         .apple_id
         .clone()
@@ -62,9 +62,10 @@ pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
         return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
     };
 
-    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome connect first");
-    };
+    let anisette_url = cfg
+        .anisette_url
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
 
     // Use a no-op Interact since we already have the password from keychain.
     struct NoopInteract;
@@ -117,14 +118,21 @@ pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
             &self,
             _configured: Option<&str>,
             _suggestions: &[&str],
+            _extras: &[String],
         ) -> Result<String> {
             bail!("unexpected anisette prompt")
         }
     }
 
-    let mut account = login::attempt_login(&email, &anisette_url, &password, Arc::new(NoopInteract))
-        .await
-        .map_err(|err| anyhow!("login failed: {err}"))?;
+    let mut account = login::attempt_login(
+        &email,
+        &anisette_url,
+        &password,
+        Arc::new(NoopInteract),
+        Some(&path),
+    )
+    .await
+    .map_err(|err| anyhow!("login failed: {err}"))?;
     drop(password);
 
     let mut session = DeveloperSession::from_account(&mut account)
@@ -165,7 +173,7 @@ pub async fn list_certs() -> Result<Vec<CertificateInfo>> {
 /// Apple ID without prompting. Returns an error if login fails or the
 /// certificate cannot be revoked.
 pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
-    let (_path, cfg) = config::load()?;
+    let (path, cfg) = config::load()?;
     let email = cfg
         .apple_id
         .clone()
@@ -184,9 +192,10 @@ pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
         return Err(anyhow!("{}", errors::NOT_LOGGED_IN));
     };
 
-    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome connect first");
-    };
+    let anisette_url = cfg
+        .anisette_url
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
 
     struct NoopInteract;
     impl Interact for NoopInteract {
@@ -238,6 +247,7 @@ pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
             &self,
             _configured: Option<&str>,
             _suggestions: &[&str],
+            _extras: &[String],
         ) -> Result<String> {
             bail!("unexpected anisette prompt")
         }
@@ -248,9 +258,15 @@ pub async fn revoke_cert_by_serial(serial_number: &str) -> Result<()> {
         bail!("certificate serial number is empty");
     }
 
-    let mut account = login::attempt_login(&email, &anisette_url, &password, Arc::new(NoopInteract))
-        .await
-        .map_err(|err| anyhow!("login failed: {err}"))?;
+    let mut account = login::attempt_login(
+        &email,
+        &anisette_url,
+        &password,
+        Arc::new(NoopInteract),
+        Some(&path),
+    )
+    .await
+    .map_err(|err| anyhow!("login failed: {err}"))?;
     drop(password);
 
     let mut session = DeveloperSession::from_account(&mut account)
@@ -326,14 +342,22 @@ async fn run_with_options(io: Arc<dyn Interact>, revoke_mode: bool) -> Result<()
     };
     log::info!("using keychain password for {}", green(&email));
 
-    let Some(anisette_url) = cfg.anisette_url.filter(|value| !value.is_empty()) else {
-        bail!("anisette_url is not set; run muxdrome connect first");
-    };
+    let anisette_url = cfg
+        .anisette_url
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
     let anisette_provider = cfg.anisette.unwrap_or(config::Anisette::RemoteV3);
     log::info!("anisette_provider {}", green(anisette_provider));
     log::info!("using anisette_url {}", green(&anisette_url));
 
-    let mut account = match login::attempt_login(&email, &anisette_url, &password, io.clone()).await
+    let mut account = match login::attempt_login(
+        &email,
+        &anisette_url,
+        &password,
+        io.clone(),
+        Some(&path),
+    )
+    .await
     {
         Ok(account) => account,
         Err(err) if login::looks_like_password_rejection(&err) => {

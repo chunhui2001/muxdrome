@@ -77,6 +77,10 @@ pub const INVALID_IPA: &str = "invalid IPA: package is not a readable iOS app ar
 /// Anisette server unreachable or misconfigured.
 pub const ANISETTE_UNAVAILABLE: &str = "Anisette is unavailable; check anisette_url and try again";
 
+/// Apple GSA -29004: the fake Mac identity was refused (not the Apple ID).
+pub const IDENTITY_MISMATCH: &str =
+    "Apple rejected this device identity; muxdrome will try a new one";
+
 /// Password / account rejected (no Apple detail).
 pub const PASSWORD_REJECTED: &str =
     "Apple ID password or account rejected; run muxdrome connect again";
@@ -103,6 +107,9 @@ pub fn classify_sign_like(text: &str) -> Option<String> {
     if looks_like_invalid_ipa(&lower) {
         return Some(INVALID_IPA.to_string());
     }
+    if looks_like_identity_mismatch(text) {
+        return Some(IDENTITY_MISMATCH.to_string());
+    }
     if looks_like_password_rejection(text) {
         return Some(PASSWORD_REJECTED.to_string());
     }
@@ -127,6 +134,9 @@ pub fn classify_install_like(text: &str) -> Option<String> {
     }
     if looks_like_invalid_ipa(&lower) {
         return Some(INVALID_IPA.to_string());
+    }
+    if looks_like_identity_mismatch(text) {
+        return Some(IDENTITY_MISMATCH.to_string());
     }
     if looks_like_password_rejection(text) {
         return Some(PASSWORD_REJECTED.to_string());
@@ -160,6 +170,9 @@ pub fn classify_install_like(text: &str) -> Option<String> {
 /// Classify certs-list failures (auth / Anisette / 2FA).
 pub fn classify_certs_like(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
+    if looks_like_identity_mismatch(text) {
+        return Some(IDENTITY_MISMATCH.to_string());
+    }
     if looks_like_password_rejection(text) {
         return Some(PASSWORD_REJECTED.to_string());
     }
@@ -172,8 +185,19 @@ pub fn classify_certs_like(text: &str) -> Option<String> {
     None
 }
 
+/// Apple GSA -29004: refused the Anisette Mac identity, not the password.
+pub fn looks_like_identity_mismatch(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("-29004")
+        || lower.contains("environment mismatch")
+        || lower.starts_with("apple rejected this device identity")
+}
+
 /// Shared with `connect` so password / account rejection wording stays one place.
 pub fn looks_like_password_rejection(message: &str) -> bool {
+    if looks_like_identity_mismatch(message) {
+        return false;
+    }
     let lower = message.to_ascii_lowercase();
     lower.contains("password") || lower.contains("account rejected")
 }
@@ -321,6 +345,15 @@ mod tests {
             classify_sign_like("account rejected by Apple").as_deref(),
             Some(PASSWORD_REJECTED)
         );
+        let mismatch = classify_sign_like(
+            "Auth error -29004: This action could not be completed due to possible environment mismatch.",
+        )
+        .unwrap();
+        assert_eq!(mismatch, IDENTITY_MISMATCH);
+        assert!(!looks_like_password_rejection(&mismatch));
+        assert!(!looks_like_password_rejection(
+            "Apple ID password or account rejected: This action could not be completed due to possible environment mismatch."
+        ));
         assert_eq!(
             classify_install_like("2FA verification failed"),
             Some(verification_failed("install"))

@@ -71,28 +71,53 @@ pub trait Interact: Send + Sync {
         text_choose_existing_account(self, current, accounts)
     }
 
-    /// Pick, keep, or type an Anisette remote-v3 URL.
+    /// Confirm extras for Anisette failover. Empty means use the built-in list.
+    ///
+    /// Return extra URLs joined by newlines. Suggested servers are always tried
+    /// and should not be selected here.
     fn choose_anisette_url(
         &self,
-        configured: Option<&str>,
+        _configured: Option<&str>,
         suggestions: &[&str],
+        extras: &[String],
     ) -> Result<String> {
-        self.say("Choose anisette_url:");
-        if configured.is_some() {
-            self.say("  Enter  keep current");
+        self.say("Suggested Anisette servers are tried automatically:");
+        for url in suggestions {
+            self.say(&format!("  - {url}"));
         }
-        for (index, url) in suggestions.iter().enumerate() {
-            let mark = if configured == Some(*url) {
-                " (current)"
+        let mut extras = extras.to_vec();
+        loop {
+            if extras.is_empty() {
+                self.say("Enter continues; type a https URL to add an extra server.");
             } else {
-                ""
-            };
-            self.say(&format!("  {}  {url}{mark}", index + 1));
+                self.say("Extra servers:");
+                for url in &extras {
+                    self.say(&format!("  - {url}"));
+                }
+                self.say("Enter continues; type a https URL to add another.");
+            }
+            let entered = self.ask("> ")?;
+            if entered.trim().is_empty() {
+                return Ok(extras.join("\n"));
+            }
+            match normalize_anisette_url(&entered) {
+                Ok(url) => {
+                    if extras
+                        .iter()
+                        .any(|item| item.eq_ignore_ascii_case(&url))
+                        || suggestions.iter().any(|item| {
+                            item.trim_end_matches('/')
+                                .eq_ignore_ascii_case(url.trim_end_matches('/'))
+                        })
+                    {
+                        self.say("Already in the list.");
+                        continue;
+                    }
+                    extras.push(url);
+                }
+                Err(err) => self.report_error(&err.to_string()),
+            }
         }
-        self.say("  Or type a full https:// URL");
-
-        let entered = self.ask("> ")?;
-        parse_anisette_choice(&entered, configured, suggestions)
     }
 
     /// Pick one account or all accounts for `quit`.
@@ -255,29 +280,24 @@ pub fn parse_existing_account_choice(
     None
 }
 
-/// Parse Anisette chooser input: empty → current; `1..n` → suggestion; otherwise a URL.
-pub fn parse_anisette_choice(
-    entered: &str,
-    configured: Option<&str>,
-    suggestions: &[&str],
-) -> Result<String> {
-    match entered.trim() {
-        "" => match configured {
-            Some(current) => Ok(current.to_string()),
-            None => {
-                log::error!("{MISSING_ANISETTE_URL}");
-                bail!("{MISSING_ANISETTE_URL}");
-            }
-        },
-        other => {
-            if let Ok(index) = other.parse::<usize>() {
-                if (1..=suggestions.len()).contains(&index) {
-                    return Ok(suggestions[index - 1].to_string());
-                }
-            }
-            normalize_anisette_url(other)
+/// Parse extra Anisette URLs submitted from the GUI (newline-separated).
+/// Empty input means no extras.
+pub fn parse_anisette_extras(entered: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for line in entered.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let url = normalize_anisette_url(line)?;
+        if !out
+            .iter()
+            .any(|item: &String| item.eq_ignore_ascii_case(&url))
+        {
+            out.push(url);
         }
     }
+    Ok(out)
 }
 
 /// Parse quit chooser input: empty → current; `a` → all; `1..n` or listed email → one.
@@ -326,10 +346,6 @@ pub fn normalize_anisette_url(raw: &str) -> Result<String> {
     Ok(url.trim_end_matches('/').to_string())
 }
 
-/// Missing Anisette URL refuses connect before contacting Apple.
-pub const MISSING_ANISETTE_URL: &str =
-    "anisette_url is not set in config.toml; Apple ID account connect refused before contacting Apple";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,17 +393,15 @@ mod tests {
     }
 
     #[test]
-    fn anisette_choice_accepts_index_or_url() {
-        let suggestions = ["https://mac-ani.jkcoxson.com", "https://ani.iloader.app"];
+    fn anisette_extras_parse_urls_and_empty() {
+        assert!(parse_anisette_extras("").unwrap().is_empty());
         assert_eq!(
-            parse_anisette_choice("1", None, &suggestions).unwrap(),
-            "https://mac-ani.jkcoxson.com"
+            parse_anisette_extras("ani.example.test\nhttps://ani.other.test/\n").unwrap(),
+            vec![
+                "https://ani.example.test".to_string(),
+                "https://ani.other.test".to_string()
+            ]
         );
-        assert_eq!(
-            parse_anisette_choice("ani.iloader.app", None, &suggestions).unwrap(),
-            "https://ani.iloader.app"
-        );
-        assert!(parse_anisette_choice("", None, &suggestions).is_err());
     }
 
     #[test]

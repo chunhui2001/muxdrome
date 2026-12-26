@@ -35,9 +35,13 @@ pub const CONNECTING: &str = "Connecting…";
 pub const BACK: &str = "Back";
 pub const CONTINUE: &str = "Continue";
 pub const ANISETTE_TITLE: &str = "Anisette URL";
-pub const ANISETTE_HINT: &str = "Tap a server to fill the URL. You can still edit it.";
+pub const ANISETTE_HINT: &str =
+    "These servers are tried automatically. Add another if you have one.";
 pub const URL: &str = "URL";
+pub const ADD: &str = "Add";
+pub const EXTRAS: &str = "Yours";
 pub const SUGGESTED: &str = "Suggested";
+pub const REMOVE: &str = "×";
 pub const TWO_FACTOR_TITLE: &str = "Two-factor verification";
 pub const TWO_FACTOR_WAIT: &str = "Enter the code sent to your device.";
 pub const TWO_FACTOR_RESENT: &str = "Code resent. Enter the new code.";

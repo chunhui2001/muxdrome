@@ -95,6 +95,10 @@ pub struct GuiApp {
     pub screen: Screen,
     pub login_email: String,
     pub anisette_draft: String,
+    pub anisette_extras: Vec<String>,
+    anisette_pending_extra: Option<String>,
+    anisette_extra_rx: Option<Receiver<(u64, String, bool)>>,
+    anisette_continue_after_add: bool,
     pub two_factor_resent: bool,
     pub two_factor_methods: bool,
     /// Suggested URL probe results. `None` means the probe is still running.
@@ -148,6 +152,10 @@ impl Default for GuiApp {
             screen: Screen::Home,
             login_email: String::new(),
             anisette_draft: String::new(),
+            anisette_extras: Vec::new(),
+            anisette_pending_extra: None,
+            anisette_extra_rx: None,
+            anisette_continue_after_add: false,
             two_factor_resent: false,
             two_factor_methods: false,
             anisette_checks: Vec::new(),
@@ -536,6 +544,8 @@ impl GuiApp {
             self.screen = Screen::Login;
             return;
         }
+        self.anisette_extras.clear();
+        self.anisette_draft.clear();
         match result {
             Ok(()) => {
                 self.error = None;
@@ -919,11 +929,9 @@ impl GuiApp {
                     self.error = Some(window_error(muxdrome_core::PASSWORD_REJECTED));
                 }
             }
-            Prompt::Anisette { current, .. } => {
-                if let Some(url) = current {
-                    if self.anisette_draft.is_empty() {
-                        self.anisette_draft = url.clone();
-                    }
+            Prompt::Anisette { extras, .. } => {
+                if self.anisette_extras.is_empty() && !extras.is_empty() {
+                    self.anisette_extras = extras.clone();
                 }
                 self.screen = Screen::Anisette;
                 self.anisette_probe_armed = true;
@@ -963,9 +971,6 @@ impl GuiApp {
     #[allow(dead_code)]
     pub fn prompt_prefill(&self) -> Option<String> {
         match &self.prompt {
-            Some(Prompt::Anisette {
-                current: Some(url), ..
-            }) => Some(url.clone()),
             Some(Prompt::ConnectAccount {
                 current: Some(email),
                 ..
@@ -1005,20 +1010,79 @@ impl GuiApp {
         self.clear_prompt();
     }
 
-    pub fn fill_anisette(&mut self, url: String) {
-        if self.anisette_checking() {
+    pub fn add_anisette_extra(&mut self) {
+        if self.anisette_pending_extra.is_some() || self.anisette_checking() {
             return;
         }
-        self.anisette_draft = url;
-        self.error = None;
+        if self.anisette_probe_armed {
+            self.start_anisette_probes();
+        }
+        match muxdrome_core::normalize_anisette_url(&self.anisette_draft) {
+            Ok(url) => {
+                if self.anisette_list_contains(&url) {
+                    self.error = Some("Already in the list.".into());
+                    self.anisette_continue_after_add = false;
+                    return;
+                }
+                self.error = None;
+                self.anisette_pending_extra = Some(url.clone());
+                if !self.anisette_checks.iter().any(|(item, _)| item == &url) {
+                    self.anisette_checks.push((url.clone(), None));
+                }
+                self.anisette_extra_rx =
+                    Some(spawn_suggested_probes(self.anisette_probe_id, vec![url]));
+            }
+            Err(err) => {
+                self.error = Some(window_error(&err.to_string()));
+                self.anisette_continue_after_add = false;
+            }
+        }
+    }
+
+    pub fn remove_anisette_extra(&mut self, url: &str) {
+        if self.anisette_checking() || self.anisette_pending_extra.is_some() {
+            return;
+        }
+        self.anisette_extras
+            .retain(|item| !item.eq_ignore_ascii_case(url));
+        self.anisette_checks
+            .retain(|(item, _)| !item.eq_ignore_ascii_case(url));
+    }
+
+    pub fn anisette_adding(&self) -> bool {
+        self.anisette_pending_extra.is_some()
+    }
+
+    fn anisette_list_contains(&self, url: &str) -> bool {
+        let key = url.trim().trim_end_matches('/');
+        self.anisette_extras.iter().any(|item| {
+            item.trim_end_matches('/').eq_ignore_ascii_case(key)
+        }) || self.suggested_anisette_urls().iter().any(|item| {
+            item.trim_end_matches('/').eq_ignore_ascii_case(key)
+        })
+    }
+
+    fn finish_anisette_submit(&mut self) {
+        let extras = self.anisette_extras.join("\n");
+        self.submit_text(extras);
     }
 
     pub fn submit_anisette(&mut self) {
-        if self.anisette_checking() || !matches!(self.prompt, Some(Prompt::Anisette { .. })) {
+        if self.anisette_checking()
+            || self.anisette_pending_extra.is_some()
+            || !matches!(self.prompt, Some(Prompt::Anisette { .. }))
+        {
             return;
         }
-        let url = self.anisette_draft.clone();
-        self.submit_text(url);
+        if !self.anisette_draft.trim().is_empty() {
+            self.anisette_continue_after_add = true;
+            self.add_anisette_extra();
+            if self.anisette_pending_extra.is_none() {
+                self.anisette_continue_after_add = false;
+            }
+            return;
+        }
+        self.finish_anisette_submit();
     }
 
     /// Login request is in flight. A password retry prompt is waiting for input.
@@ -1080,6 +1144,9 @@ impl GuiApp {
         if self.screen != Screen::Anisette {
             self.anisette_probe_armed = false;
             self.anisette_probe_rx = None;
+            self.anisette_extra_rx = None;
+            self.anisette_pending_extra = None;
+            self.anisette_continue_after_add = false;
             return false;
         }
         if self.anisette_probe_armed && !self.anisette_checking() {
@@ -1091,7 +1158,13 @@ impl GuiApp {
     fn start_anisette_probes(&mut self) {
         self.anisette_probe_armed = false;
         self.anisette_probe_id = self.anisette_probe_id.wrapping_add(1);
-        let urls = self.suggested_anisette_urls();
+        let mut urls = self.anisette_extras.clone();
+        if let Some(pending) = &self.anisette_pending_extra {
+            if !urls.iter().any(|item| item.eq_ignore_ascii_case(pending)) {
+                urls.push(pending.clone());
+            }
+        }
+        urls.extend(self.suggested_anisette_urls());
         self.anisette_checks = urls.iter().cloned().map(|url| (url, None)).collect();
         self.anisette_probe_rx = Some(spawn_suggested_probes(self.anisette_probe_id, urls));
     }
@@ -1110,22 +1183,8 @@ impl GuiApp {
 
     fn drain_anisette_probes(&mut self) -> bool {
         let mut incoming = Vec::new();
-        let mut disconnected = false;
-        if let Some(rx) = self.anisette_probe_rx.as_ref() {
-            loop {
-                match rx.try_recv() {
-                    Ok(item) => incoming.push(item),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if disconnected {
-            self.anisette_probe_rx = None;
-        }
+        incoming.extend(drain_probe_rx(&mut self.anisette_probe_rx));
+        incoming.extend(drain_probe_rx(&mut self.anisette_extra_rx));
         let mut changed = false;
         for (id, url, ok) in incoming {
             changed |= self.apply_anisette_probe(id, url, ok);
@@ -1137,17 +1196,35 @@ impl GuiApp {
         if id != self.anisette_probe_id {
             return false;
         }
-        let Some(slot) = self
-            .anisette_checks
-            .iter_mut()
-            .find(|(item, _)| item == &url)
-        else {
-            return false;
-        };
-        if slot.1 == Some(ok) {
-            return false;
+        {
+            let Some(slot) = self
+                .anisette_checks
+                .iter_mut()
+                .find(|(item, _)| item == &url)
+            else {
+                return false;
+            };
+            if slot.1 == Some(ok) {
+                return false;
+            }
+            slot.1 = Some(ok);
         }
-        slot.1 = Some(ok);
+        if self.anisette_pending_extra.as_deref() == Some(url.as_str()) {
+            self.anisette_pending_extra = None;
+            if ok {
+                if !self.anisette_extras.iter().any(|item| item == &url) {
+                    self.anisette_extras.push(url);
+                }
+                self.anisette_draft.clear();
+                if self.anisette_continue_after_add {
+                    self.anisette_continue_after_add = false;
+                    self.finish_anisette_submit();
+                }
+            } else {
+                self.anisette_continue_after_add = false;
+                self.error = Some(window_error(muxdrome_core::ANISETTE_UNAVAILABLE));
+            }
+        }
         true
     }
 
@@ -1255,6 +1332,29 @@ pub fn prompt_key(prompt: &Prompt) -> String {
         Prompt::TwoFactor { params } => format!("2fa:{}:{:?}", params.wait, params.error),
         Prompt::Text { prompt } => format!("text:{prompt}"),
     }
+}
+
+fn drain_probe_rx(
+    rx: &mut Option<Receiver<(u64, String, bool)>>,
+) -> Vec<(u64, String, bool)> {
+    let mut incoming = Vec::new();
+    let mut disconnected = false;
+    if let Some(channel) = rx.as_ref() {
+        loop {
+            match channel.try_recv() {
+                Ok(item) => incoming.push(item),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+    }
+    if disconnected {
+        *rx = None;
+    }
+    incoming
 }
 
 fn unique_devices(devices: Vec<ListedDevice>) -> Vec<ListedDevice> {
@@ -1874,16 +1974,47 @@ mod tests {
         let mut app = GuiApp::new();
         app.busy = true;
         app.screen = Screen::Anisette;
-        app.anisette_draft = "https://ani.iloader.app".into();
         app.prompt = Some(Prompt::Anisette {
             current: None,
             suggestions: Vec::new(),
+            extras: Vec::new(),
         });
         assert!(!app.anisette_checking());
         app.submit_anisette();
         assert!(app.anisette_checking());
         app.submit_anisette();
         assert!(app.anisette_checking());
+    }
+
+    #[test]
+    fn anisette_add_rejects_suggested_and_keeps_extras() {
+        let mut app = GuiApp::new();
+        app.screen = Screen::Anisette;
+        app.prompt = Some(Prompt::Anisette {
+            current: None,
+            suggestions: vec!["https://ani.iloader.app".into()],
+            extras: Vec::new(),
+        });
+        app.anisette_draft = "https://ani.iloader.app".into();
+        app.add_anisette_extra();
+        assert!(app.anisette_extras.is_empty());
+        assert_eq!(app.error.as_deref(), Some("Already in the list."));
+        app.error = None;
+        app.anisette_draft = "https://ani.example.test".into();
+        app.anisette_probe_id = 3;
+        app.add_anisette_extra();
+        assert_eq!(
+            app.anisette_pending_extra.as_deref(),
+            Some("https://ani.example.test")
+        );
+        app.apply_anisette_probe(3, "https://ani.example.test".into(), true);
+        assert_eq!(
+            app.anisette_extras,
+            vec!["https://ani.example.test".to_string()]
+        );
+        assert!(app.anisette_draft.is_empty());
+        app.remove_anisette_extra("https://ani.example.test");
+        assert!(app.anisette_extras.is_empty());
     }
 
     #[test]

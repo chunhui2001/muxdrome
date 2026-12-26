@@ -18,6 +18,46 @@ use crate::sideload::cert_identity::APPLE_ROOT;
 use crate::{SideloadError, anisette::AnisetteClientInfo, util::plist::PlistDataExtract};
 
 const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
+const XCODE_VERSION_CURRENT: &str = "27.0 (27A5218g)";
+const XCODE_VERSION_SIERRA: &str = "8.3.3 (8E3004b)";
+const XCODE_VERSION_HIGH_SIERRA: &str = "9.4.1 (9F2000)";
+const XCODE_VERSION_MOJAVE: &str = "10.3 (10G8)";
+const XCODE_VERSION_CATALINA: &str = "11.7 (11E801a)";
+
+/// Xcode version that matches the OS advertised in Anisette `client_info`.
+fn xcode_version_for_client_info(client_info: &str) -> &'static str {
+    match os_version_from_client_info(client_info) {
+        Some(v) if v.starts_with("10.12") => XCODE_VERSION_SIERRA,
+        Some(v) if v.starts_with("10.13") => XCODE_VERSION_HIGH_SIERRA,
+        Some(v) if v.starts_with("10.14") => XCODE_VERSION_MOJAVE,
+        Some(v) if v.starts_with("10.15") => XCODE_VERSION_CATALINA,
+        _ => XCODE_VERSION_CURRENT,
+    }
+}
+
+/// Parse `<Model> <OSName;version;build> <...>` and return the OS version.
+fn os_version_from_client_info(client_info: &str) -> Option<&str> {
+    for part in client_info.split('>') {
+        let part = part.trim().trim_start_matches('<').trim();
+        let mut segs = part.splitn(3, ';');
+        let Some(name) = segs.next() else {
+            continue;
+        };
+        let Some(ver) = segs.next() else {
+            continue;
+        };
+        let name = name.trim();
+        let ver = ver.trim();
+        if ver.is_empty() || !ver.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if !name.to_ascii_lowercase().contains("os") {
+            continue;
+        }
+        return Some(ver);
+    }
+    None
+}
 
 pub struct GrandSlam {
     pub client: reqwest_middleware::ClientWithMiddleware,
@@ -229,7 +269,7 @@ impl GrandSlam {
         );
         headers.insert(
             "X-Xcode-Version",
-            HeaderValue::from_static("27.0 (27A5218g)"),
+            HeaderValue::from_static(xcode_version_for_client_info(&client_info.client_info)),
         );
         headers.insert(
             "X-Apple-App-Info",
@@ -426,5 +466,20 @@ mod tests {
 
         assert!(out.contains("x-apple-i-md: fake-md-material"));
         assert!(out.contains("<plist>fake-body</plist>"));
+    }
+
+    #[test]
+    fn xcode_version_matches_sierra_client_info() {
+        let sierra = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+        assert_eq!(os_version_from_client_info(sierra), Some("10.12.6"));
+        assert_eq!(xcode_version_for_client_info(sierra), XCODE_VERSION_SIERRA);
+        assert_ne!(xcode_version_for_client_info(sierra), XCODE_VERSION_CURRENT);
+    }
+
+    #[test]
+    fn xcode_version_matches_macos_27_client_info() {
+        let recent = "<Mac15,7> <macOS;27.0;25A353> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+        assert_eq!(os_version_from_client_info(recent), Some("27.0"));
+        assert_eq!(xcode_version_for_client_info(recent), XCODE_VERSION_CURRENT);
     }
 }

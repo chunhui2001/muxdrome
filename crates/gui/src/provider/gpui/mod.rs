@@ -1911,56 +1911,55 @@ impl CompactPage {
                 .map(|url| (*url).to_string())
                 .collect(),
         };
+        let locked = self.app.anisette_checking() || self.app.anisette_adding();
+        let mut extras = div().flex().flex_col().gap(px(PRESET_GAP));
+        for (index, url) in self.app.anisette_extras.iter().enumerate() {
+            extras = extras.child(self.anisette_row(("anisette-extra", index), url, true, locked, cx));
+        }
         let mut presets = div().flex().flex_col().gap(px(PRESET_GAP));
         for (index, url) in suggestions.iter().enumerate() {
-            let value = url.clone();
-            let selected =
-                copy::anisette_host(url) == copy::anisette_host(&self.app.anisette_draft);
-            let mut preset = card(("anisette", index))
-                .px(px(PRESET_PAD_X))
-                .py(px(PRESET_PAD_Y))
-                .text_size(px(SMALL_SIZE))
-                .line_height(relative(PRESET_LINE_HEIGHT))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(SELECT_GAP))
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(copy::anisette_host(url)),
-                )
-                .child(anisette_mark(url, self.app.anisette_check(url)));
-            if selected {
-                preset = preset
-                    .border_color(rgb(CHROME))
-                    .font_weight(FontWeight(650.));
-            }
-            let checking = self.app.anisette_checking();
-            presets = presets.child(if checking {
-                preset
-            } else {
-                preset.on_click(cx.listener(move |this, _, window, cx| {
-                    this.app.fill_anisette(value.clone());
-                    this.anisette_input
-                        .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
-                    cx.notify();
-                }))
-            });
+            presets = presets.child(self.anisette_row(("anisette", index), url, false, locked, cx));
         }
-        let body = form_body()
+        let url_row = div()
+            .flex()
+            .flex_row()
+            .gap(px(GAP))
+            .child(
+                div().flex_1().child(
+                    field_input(&self.anisette_input, "anisette-url").disabled(locked),
+                ),
+            )
+            .child(
+                btn(
+                    "anisette-add",
+                    copy::ADD,
+                    Tone::Secondary,
+                    !locked,
+                    cx.listener(|this, _, window, cx| {
+                        let url = this.anisette_input.read(cx).value().to_string();
+                        this.app.anisette_draft = url;
+                        this.app.add_anisette_extra();
+                        let draft = this.app.anisette_draft.clone();
+                        this.anisette_input.update(cx, |input, cx| {
+                            input.set_value(draft, window, cx);
+                        });
+                        this.synced_anisette_draft = Some(this.app.anisette_draft.clone());
+                        cx.notify();
+                    }),
+                )
+                .w(px(52.)),
+            );
+        let mut body = form_body()
             .child(if let Some(error) = self.app.error.clone() {
                 error_text(error).into_any_element()
             } else {
                 hint(copy::ANISETTE_HINT).into_any_element()
             })
-            .child(labeled(
-                copy::URL,
-                field_input(&self.anisette_input, "anisette-url"),
-            ))
-            .child(labeled(copy::SUGGESTED, presets));
+            .child(labeled(copy::URL, url_row));
+        if !self.app.anisette_extras.is_empty() {
+            body = body.child(labeled(copy::EXTRAS, extras));
+        }
+        body = body.child(labeled(copy::SUGGESTED, presets));
         form_shell(
             "anisette-scroll",
             copy::ANISETTE_TITLE,
@@ -1976,9 +1975,55 @@ impl CompactPage {
                         cx.notify();
                     }),
                 ),
-                anisette_continue(self.app.anisette_checking(), cx),
+                anisette_continue(
+                    self.app.anisette_checking(),
+                    !self.app.anisette_adding(),
+                    cx,
+                ),
             ),
         )
+    }
+
+    fn anisette_row(
+        &self,
+        id: impl Into<ElementId>,
+        url: &str,
+        extra: bool,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut row = card(id)
+            .px(px(PRESET_PAD_X))
+            .py(px(PRESET_PAD_Y))
+            .text_size(px(SMALL_SIZE))
+            .line_height(relative(PRESET_LINE_HEIGHT))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SELECT_GAP))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(copy::anisette_host(url)),
+            )
+            .child(anisette_mark(url, self.app.anisette_check(url)));
+        if extra && !locked {
+            let value = url.to_string();
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("anisette-remove-{url}")))
+                    .cursor_pointer()
+                    .text_color(rgb(MUTED))
+                    .child(copy::REMOVE)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app.remove_anisette_extra(&value);
+                        cx.notify();
+                    })),
+            );
+        }
+        row
     }
 
     fn submit_two_factor(&mut self, response: TwoFactorCallbackResponse, cx: &mut Context<Self>) {
@@ -2393,7 +2438,11 @@ enum Tone {
     Secondary,
 }
 
-fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<Div> {
+fn anisette_continue(
+    checking: bool,
+    can_submit: bool,
+    cx: &mut Context<CompactPage>,
+) -> Stateful<Div> {
     let mut label = div()
         .flex()
         .flex_row()
@@ -2416,14 +2465,21 @@ fn anisette_continue(checking: bool, cx: &mut Context<CompactPage>) -> Stateful<
         .child(label.child(copy::CONTINUE));
     if checking {
         base
-    } else {
+    } else if can_submit {
         base.cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 let url = this.anisette_input.read(cx).value().to_string();
                 this.app.anisette_draft = url;
                 this.app.submit_anisette();
+                let draft = this.app.anisette_draft.clone();
+                this.anisette_input.update(cx, |input, cx| {
+                    input.set_value(draft, window, cx);
+                });
+                this.synced_anisette_draft = Some(this.app.anisette_draft.clone());
                 cx.notify();
             }))
+    } else {
+        base.opacity(DISABLED_OPACITY)
     }
 }
 

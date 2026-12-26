@@ -1,13 +1,15 @@
 //! Apple ID connect with injectable 2FA. Does not sign or install.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
-use isideload::anisette::remote_v3::RemoteV3AnisetteProvider;
+use isideload::anisette::remote_v3::{RemoteV3AnisetteProvider, ANISETTE_STATE_KEY};
 use isideload::auth::apple_account::AppleAccount;
 use isideload::dev::developer_session::DeveloperSession;
 use isideload::dev::teams::{DeveloperTeam, TeamsApi};
+use isideload::util::storage::SideloadingStorage;
 
 use crate::config;
 use crate::interact::Interact;
@@ -20,13 +22,18 @@ const ANISETTE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Total attempts = 1 + len (3 attempts: immediate, +2s, +4s).
 const ANISETTE_RETRY_BACKOFFS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4)];
 
+/// New Anisette identities to try after Apple GSA -29004 on the chosen URL.
+const IDENTITY_RETRY_ATTEMPTS: usize = 6;
+/// Identities to try on each failover Anisette server.
+const IDENTITY_FAILOVER_ATTEMPTS: usize = 3;
+
 /// Suggested remote-v3 servers (same order as config.example.toml).
-/// Not used automatically; connect always asks the user to keep, pick, or type.
+/// Always tried as fallbacks; connect can add extra URLs in front of this list.
 const SUGGESTED_ANISETTE_URLS: &[&str] = &[
-    "https://mac-ani.jkcoxson.com",
     "https://ani.iloader.app",
-    "https://ani3.stikstore.app",
     "https://new.ani.sidestore.io",
+    "https://ani3.stikstore.app",
+    "https://mac-ani.jkcoxson.com",
 ];
 
 /// Suggested remote-v3 servers for CLI menus and GUI pickers.
@@ -67,7 +74,7 @@ pub async fn connect_account(
     let mut password = crate::credentials::resolve_password(email, io.as_ref())?;
 
     let mut account = loop {
-        match attempt_login(email, &anisette_url, &password, io.clone()).await {
+        match attempt_login(email, &anisette_url, &password, io.clone(), Some(path)).await {
             Ok(account) => break account,
             Err(err) if looks_like_password_rejection(&err) => {
                 log::error!("{err}");
@@ -116,11 +123,150 @@ pub async fn attempt_login(
     anisette_url: &str,
     password: &str,
     io: Arc<dyn Interact>,
+    config_path: Option<&Path>,
 ) -> Result<AppleAccount, String> {
-    retry_anisette_with_backoff(anisette_url, ANISETTE_RETRY_BACKOFFS, || {
-        attempt_login_once(email, anisette_url, password, io.clone())
-    })
-    .await
+    let extras = extras_from_config(config_path);
+    let urls = anisette_url_failover_list(anisette_url, &extras);
+    let mut tried = Vec::new();
+    let total = urls.len();
+    for (index, url) in urls.iter().enumerate() {
+        let attempts = if index == 0 {
+            IDENTITY_RETRY_ATTEMPTS
+        } else {
+            IDENTITY_FAILOVER_ATTEMPTS
+        };
+        log::info!(
+            "trying anisette_url {} ({}/{})",
+            green(url),
+            index + 1,
+            total
+        );
+        if index > 0 {
+            reset_ani_state();
+        }
+        match retry_anisette_with_backoff(url, ANISETTE_RETRY_BACKOFFS, || {
+            retry_identity_mismatch(url, attempts, reset_ani_state, || {
+                attempt_login_once(email, url, password, io.clone())
+            })
+        })
+        .await
+        {
+            Ok(account) => {
+                if let Some(path) = config_path {
+                    persist_winning_url(path, anisette_url, url);
+                }
+                return Ok(account);
+            }
+            Err(err)
+                if looks_like_identity_mismatch(&err)
+                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
+            {
+                log::warn!("anisette_url {url} failed: {err}");
+                tried.push(url.clone());
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(failover_exhausted(&tried))
+}
+
+fn extras_from_config(path: Option<&Path>) -> Vec<String> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    config::load_from(path)
+        .map(|cfg| cfg.anisette_urls)
+        .unwrap_or_default()
+}
+
+fn push_unique_url(out: &mut Vec<String>, url: &str) {
+    let url = url.trim().trim_end_matches('/');
+    if url.is_empty() {
+        return;
+    }
+    if out.iter().any(|item| item.eq_ignore_ascii_case(url)) {
+        return;
+    }
+    out.push(url.to_string());
+}
+
+/// Last winner, then extras, then the built-in suggested servers (no duplicates).
+pub fn anisette_url_failover_list(current_url: &str, extras: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    push_unique_url(&mut out, current_url);
+    for extra in extras {
+        push_unique_url(&mut out, extra);
+    }
+    for url in SUGGESTED_ANISETTE_URLS {
+        push_unique_url(&mut out, url);
+    }
+    out
+}
+
+#[cfg(test)]
+async fn walk_anisette_urls<T, F, Fut>(
+    urls: &[String],
+    mut op: F,
+) -> Result<(T, String), String>
+where
+    F: FnMut(&str, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut tried = Vec::new();
+    let total = urls.len();
+    for (index, url) in urls.iter().enumerate() {
+        let attempts = if index == 0 {
+            IDENTITY_RETRY_ATTEMPTS
+        } else {
+            IDENTITY_FAILOVER_ATTEMPTS
+        };
+        log::info!(
+            "trying anisette_url {} ({}/{})",
+            green(url),
+            index + 1,
+            total
+        );
+        if index > 0 {
+            reset_ani_state();
+        }
+        match op(url, attempts).await {
+            Ok(value) => return Ok((value, url.clone())),
+            Err(err)
+                if looks_like_identity_mismatch(&err)
+                    || err == crate::errors::ANISETTE_UNAVAILABLE =>
+            {
+                log::warn!("anisette_url {url} failed: {err}");
+                tried.push(url.clone());
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(failover_exhausted(&tried))
+}
+
+fn persist_winning_url(path: &Path, started: &str, winner: &str) {
+    let start = started.trim().trim_end_matches('/');
+    let win = winner.trim().trim_end_matches('/');
+    if start.eq_ignore_ascii_case(win) {
+        return;
+    }
+    match config::set_anisette_url(path, winner) {
+        Ok(()) => log::info!(
+            "updated anisette_url to {} in {}",
+            green(winner),
+            green(path.display())
+        ),
+        Err(err) => log::warn!("login ok but could not save anisette_url: {err}"),
+    }
+}
+
+fn failover_exhausted(tried: &[String]) -> String {
+    let mut out = String::from("Could not connect using any Anisette server:");
+    for url in tried {
+        out.push_str("\n  - ");
+        out.push_str(url);
+    }
+    out
 }
 
 async fn attempt_login_once(
@@ -134,11 +280,8 @@ async fn attempt_login_once(
         Box::new(VaultStorage::muxdrome()),
         "0".to_string(),
     )
-    .map_err(|err| {
-        let detail = err.to_string();
-        log::debug!("connect provider detail: {detail}");
-        classify_login_error(&detail)
-    })?;
+    .map_err(|err| classify_login_error_from_detail(&err.to_string()))?
+    .set_client_info_override(None);
 
     AppleAccount::builder(email)
         .anisette_provider(provider)
@@ -147,11 +290,45 @@ async fn attempt_login_once(
             async move { io.two_factor(params) }
         })
         .await
-        .map_err(|err| {
-            let detail = err.to_string();
-            log::debug!("connect detail: {detail}");
-            classify_login_error(&detail)
-        })
+        .map_err(|err| classify_login_error_from_detail(&err.to_string()))
+}
+
+fn reset_ani_state() {
+    match VaultStorage::muxdrome().delete(ANISETTE_STATE_KEY) {
+        Ok(true) => log::info!("cleared Anisette identity from keychain"),
+        Ok(false) => log::debug!("no stored Anisette identity to clear"),
+        Err(err) => log::warn!("could not clear Anisette identity: {err}"),
+    }
+}
+
+async fn retry_identity_mismatch<T, F, Fut>(
+    _anisette_url: &str,
+    attempts: usize,
+    mut reset: impl FnMut(),
+    mut op: F,
+) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err) if looks_like_identity_mismatch(&err) => {
+                if attempt >= attempts {
+                    return Err(err);
+                }
+                log::warn!(
+                    "Apple rejected device identity (attempt {attempt}/{attempts}); \
+trying a new Anisette identity"
+                );
+                reset();
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 async fn retry_anisette_with_backoff<T, F, Fut>(
@@ -179,7 +356,7 @@ retrying in {}s",
                     attempt += 1;
                     continue;
                 }
-                return Err(anisette_unavailable_with_alternatives(anisette_url));
+                return Err(crate::errors::ANISETTE_UNAVAILABLE.to_string());
             }
             Err(err) => return Err(err),
         }
@@ -187,7 +364,8 @@ retrying in {}s",
 }
 
 /// Suggested Anisette URLs excluding `current_url` (case-insensitive, ignoring trailing `/`).
-pub fn alternative_anisette_urls(current_url: &str) -> Vec<&'static str> {
+#[cfg(test)]
+fn alternative_anisette_urls(current_url: &str) -> Vec<&'static str> {
     let current = current_url.trim().trim_end_matches('/');
     SUGGESTED_ANISETTE_URLS
         .iter()
@@ -196,22 +374,12 @@ pub fn alternative_anisette_urls(current_url: &str) -> Vec<&'static str> {
         .collect()
 }
 
-pub fn anisette_unavailable_with_alternatives(current_url: &str) -> String {
-    let alternatives = alternative_anisette_urls(current_url);
-    if alternatives.is_empty() {
-        return crate::errors::ANISETTE_UNAVAILABLE.to_string();
-    }
-    let mut out = String::from(crate::errors::ANISETTE_UNAVAILABLE);
-    out.push_str("\nalternative Anisette URLs (switch via `muxdrome connect` or config.toml):");
-    for url in alternatives {
-        out.push_str("\n  - ");
-        out.push_str(url);
-    }
-    out
-}
-
 pub fn looks_like_password_rejection(message: &str) -> bool {
     crate::errors::looks_like_password_rejection(message)
+}
+
+pub fn looks_like_identity_mismatch(message: &str) -> bool {
+    crate::errors::looks_like_identity_mismatch(message)
 }
 
 fn resolve_apple_id(
@@ -312,20 +480,12 @@ async fn resolve_anisette_url_for_login(
         None => log::info!("anisette_url not set"),
     }
 
-    // Consecutive login with a keychain password: keep the configured URL and
-    // only probe it. Fall back to the chooser if probe fails or URL is missing.
+    // Consecutive login with a keychain password and a stored URL: skip the
+    // extras page. Failover walks extras and suggested if this URL is refused.
     if skip_menu_if_configured {
         if let Some(current) = configured.as_deref() {
-            match probe_anisette_url(current).await {
-                Ok(()) => {
-                    log::info!("keeping anisette_url (keychain password present)");
-                    return Ok(current.to_string());
-                }
-                Err(err) => {
-                    log::error!("{err}");
-                    log::info!("configured anisette_url failed; choose another");
-                }
-            }
+            log::info!("keeping anisette_url (keychain password present)");
+            return Ok(current.to_string());
         }
     }
 
@@ -337,30 +497,69 @@ async fn resolve_anisette_url(
     configured: Option<String>,
     io: &dyn Interact,
 ) -> Result<String> {
+    let existing = extras_from_config(Some(path));
+    let mut extras_seed = existing.clone();
     loop {
-        let chosen = prompt_anisette_url_choice(configured.as_deref(), io)?;
-        match probe_anisette_url(&chosen).await {
-            Ok(()) => {
-                if configured.as_deref() != Some(chosen.as_str()) {
-                    config::set_anisette_url(path, &chosen)?;
-                    log::info!("updated anisette_url in {}", green(path.display()));
-                    log::info!(
-                        "switching anisette servers usually needs a fresh device identity; run muxdrome quit if connect fails"
-                    );
-                }
-                return Ok(chosen);
-            }
+        let submitted = io.choose_anisette_url(
+            configured.as_deref(),
+            SUGGESTED_ANISETTE_URLS,
+            &extras_seed,
+        )?;
+        let extras = match crate::interact::parse_anisette_extras(&submitted) {
+            Ok(extras) => custom_extras(extras),
             Err(err) => {
+                io.report_error(&err.to_string());
+                continue;
+            }
+        };
+        let mut failed = false;
+        for url in &extras {
+            if let Err(err) = probe_anisette_url(url).await {
                 log::error!("{err}");
                 io.report_error(&err.to_string());
-                io.say("Choose another anisette_url.");
+                failed = true;
             }
         }
+        if failed {
+            extras_seed = extras;
+            io.say("Add another Anisette URL, or continue without extras.");
+            continue;
+        }
+        persist_extras(path, &extras, !existing.is_empty());
+        return Ok(configured.unwrap_or_default());
     }
 }
 
-fn prompt_anisette_url_choice(configured: Option<&str>, io: &dyn Interact) -> Result<String> {
-    io.choose_anisette_url(configured, SUGGESTED_ANISETTE_URLS)
+fn custom_extras(urls: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for url in urls {
+        if SUGGESTED_ANISETTE_URLS.iter().any(|item| {
+            item.trim_end_matches('/').eq_ignore_ascii_case(url.trim_end_matches('/'))
+        }) {
+            continue;
+        }
+        push_unique_url(&mut out, &url);
+    }
+    out
+}
+
+fn persist_extras(path: &Path, extras: &[String], had_extras: bool) {
+    if extras.is_empty() && !had_extras {
+        return;
+    }
+    match config::set_anisette_urls(path, extras) {
+        Ok(()) => {
+            if extras.is_empty() {
+                log::info!("cleared extra anisette_urls in {}", green(path.display()));
+            } else {
+                log::info!(
+                    "updated anisette_urls in {}",
+                    green(path.display())
+                );
+            }
+        }
+        Err(err) => log::warn!("could not save anisette_urls: {err}"),
+    }
 }
 
 fn anisette_client_info_url(base: &str) -> String {
@@ -526,27 +725,37 @@ fn prompt_2fa_options(
 }
 
 fn map_login_error(err: impl std::fmt::Display) -> anyhow::Error {
-    let detail = err.to_string();
-    let message = classify_login_error(&detail);
+    let message = classify_login_error_from_detail(&err.to_string());
     log::error!("{message}");
-    log::debug!("connect detail: {detail}");
     anyhow!(message)
+}
+
+fn classify_login_error_from_detail(detail: &str) -> String {
+    let message = classify_login_error(detail);
+    if looks_like_identity_mismatch(&message) {
+        log::warn!("connect detail: {detail}");
+    } else {
+        log::debug!("connect detail: {detail}");
+    }
+    message
 }
 
 fn classify_login_error(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
+    if looks_like_identity_mismatch(text) {
+        return crate::errors::IDENTITY_MISMATCH.to_string();
+    }
     if looks_like_anisette(&lower) {
         return crate::errors::ANISETTE_UNAVAILABLE.to_string();
-    }
-    if let Some(apple_message) = auth_error_message(text) {
-        return format!("Apple ID password or account rejected: {apple_message}");
     }
     if crate::errors::looks_like_verification(&lower) {
         return crate::errors::verification_failed("connect");
     }
-    // Transient Apple / Anisette / network failures often land here; account
-    // switches share one ani_state and can flake once before succeeding.
-    "Apple ID account connect failed; retry, or run with RUST_LOG=debug for detail".to_string()
+    if let Some(apple_message) = auth_error_message(text) {
+        return format!("Apple ID password or account rejected: {apple_message}");
+    }
+    // Unclassified GSA / parse failures: keep rotating identity and URL.
+    crate::errors::IDENTITY_MISMATCH.to_string()
 }
 
 fn auth_error_message(text: &str) -> Option<String> {
@@ -638,6 +847,21 @@ mod tests {
     }
 
     #[test]
+    fn environment_mismatch_is_not_a_password_problem() {
+        let report = "\
+GrandSlam error during initial login request
+ ● Auth error -29004: This action could not be completed due to possible environment mismatch.
+";
+        let message = classify_login_error(report);
+        assert_eq!(message, crate::errors::IDENTITY_MISMATCH);
+        assert!(!looks_like_password_rejection(&message));
+        assert!(looks_like_identity_mismatch(&message));
+        assert!(!looks_like_password_rejection(
+            "Apple ID password or account rejected: This action could not be completed due to possible environment mismatch."
+        ));
+    }
+
+    #[test]
     fn auth_errors_are_labeled_as_password_problems() {
         let message =
             classify_login_error("Auth error -20101: Your Apple ID or password is incorrect");
@@ -645,6 +869,26 @@ mod tests {
         assert!(message.contains("incorrect"), "{message}");
         assert!(!message.contains("secret-value"), "{message}");
         assert!(!message.contains('\n'), "{message}");
+    }
+
+    #[test]
+    fn unclassified_grandslam_failures_are_identity_problems() {
+        let missing = classify_login_error("grandslam response missing 'Response'");
+        assert_eq!(missing, crate::errors::IDENTITY_MISMATCH);
+        assert!(!looks_like_password_rejection(&missing));
+        let parse = classify_login_error("Failed to parse initial login response");
+        assert_eq!(parse, crate::errors::IDENTITY_MISMATCH);
+        assert!(!looks_like_password_rejection(&parse));
+        let proof = classify_login_error("Negotiation failed, server proof mismatch: bad mac");
+        assert_eq!(proof, crate::errors::IDENTITY_MISMATCH);
+    }
+
+    #[test]
+    fn verification_failures_are_not_identity_retries() {
+        let message = classify_login_error("verification code incorrect");
+        assert!(message.contains("verification"), "{message}");
+        assert!(!looks_like_identity_mismatch(&message));
+        assert!(!looks_like_password_rejection(&message));
     }
 
     #[test]
@@ -680,6 +924,78 @@ GrandSlam error during initial login request
         assert_eq!(alts.len(), SUGGESTED_ANISETTE_URLS.len() - 1);
     }
 
+    #[test]
+    fn failover_list_puts_current_first_without_dupes() {
+        let list = anisette_url_failover_list("https://ani.iloader.app/", &[]);
+        assert_eq!(list[0], "https://ani.iloader.app");
+        assert_eq!(list.len(), SUGGESTED_ANISETTE_URLS.len());
+        let custom = anisette_url_failover_list("https://ani.example.test", &[]);
+        assert_eq!(custom[0], "https://ani.example.test");
+        assert_eq!(custom.len(), SUGGESTED_ANISETTE_URLS.len() + 1);
+        assert!(custom[1..].iter().eq(SUGGESTED_ANISETTE_URLS.iter().copied()));
+    }
+
+    #[test]
+    fn failover_list_puts_extras_before_suggested() {
+        let extras = vec!["https://ani.example.test".into()];
+        let list = anisette_url_failover_list("", &extras);
+        assert_eq!(list[0], "https://ani.example.test");
+        assert_eq!(list[1], SUGGESTED_ANISETTE_URLS[0]);
+        assert_eq!(list.len(), SUGGESTED_ANISETTE_URLS.len() + 1);
+        let with_winner = anisette_url_failover_list("https://ani.iloader.app", &extras);
+        assert_eq!(with_winner[0], "https://ani.iloader.app");
+        assert_eq!(with_winner[1], "https://ani.example.test");
+        let duped = anisette_url_failover_list("", &["https://ani.iloader.app".into()]);
+        assert_eq!(duped[0], "https://ani.iloader.app");
+        assert_eq!(duped.len(), SUGGESTED_ANISETTE_URLS.len());
+    }
+
+    #[test]
+    fn persist_extras_skips_empty_when_none() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-persist-extras-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = crate::config::config_path(&root);
+        persist_extras(&path, &[], false);
+        assert!(!path.exists());
+        persist_extras(&path, &["https://ani.example.test".into()], false);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("anisette_urls"));
+        assert!(text.contains("https://ani.example.test"));
+        assert!(!text.contains("anisette_url ="));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persist_winning_url_writes_failover_and_skips_same() {
+        let root = std::env::temp_dir().join(format!(
+            "muxdrome-persist-ani-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = crate::config::config_path(&root);
+        persist_winning_url(&path, "https://ani.iloader.app/", "https://ani.iloader.app");
+        assert!(!path.exists());
+        persist_winning_url(
+            &path,
+            "https://ani.iloader.app",
+            "https://new.ani.sidestore.io",
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("anisette_url = \"https://new.ani.sidestore.io\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn retry_anisette_succeeds_after_transient_failure() {
         let mut calls = 0usize;
@@ -711,13 +1027,120 @@ GrandSlam error during initial login request
         .await
         .unwrap_err();
         assert_eq!(calls, 3);
-        assert!(
-            err.starts_with(crate::errors::ANISETTE_UNAVAILABLE),
-            "{err}"
+        assert_eq!(err, crate::errors::ANISETTE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn retry_identity_resets_then_succeeds() {
+        let mut calls = 0usize;
+        let mut resets = 0usize;
+        let result = retry_identity_mismatch(
+            "https://ani.iloader.app",
+            6,
+            || resets += 1,
+            || {
+                calls += 1;
+                let current = calls;
+                async move {
+                    if current < 3 {
+                        Err(crate::errors::IDENTITY_MISMATCH.to_string())
+                    } else {
+                        Ok("ok")
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(calls, 3);
+        assert_eq!(resets, 2);
+    }
+
+    #[tokio::test]
+    async fn retry_identity_exhausted_lists_alternatives() {
+        let mut calls = 0usize;
+        let err = retry_identity_mismatch(
+            "https://ani.iloader.app",
+            3,
+            || {},
+            || {
+                calls += 1;
+                async { Err::<(), String>(crate::errors::IDENTITY_MISMATCH.to_string()) }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 3);
+        assert_eq!(err, crate::errors::IDENTITY_MISMATCH);
+        assert!(!looks_like_password_rejection(&err), "{err}");
+    }
+
+    #[tokio::test]
+    async fn walk_urls_fails_over_after_identity_exhaustion() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let mut seen = Vec::new();
+        let result = walk_anisette_urls(&urls, |url, attempts| {
+            seen.push((url.to_string(), attempts));
+            let url = url.to_string();
+            async move {
+                if url.contains("iloader") {
+                    Err(crate::errors::IDENTITY_MISMATCH.to_string())
+                } else {
+                    Ok("ok")
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.0, "ok");
+        assert_eq!(result.1, "https://new.ani.sidestore.io");
+        assert_eq!(
+            seen,
+            vec![
+                ("https://ani.iloader.app".into(), IDENTITY_RETRY_ATTEMPTS),
+                (
+                    "https://new.ani.sidestore.io".into(),
+                    IDENTITY_FAILOVER_ATTEMPTS
+                ),
+            ]
         );
-        assert!(!err.contains("https://ani.iloader.app"), "{err}");
-        assert!(err.contains("https://mac-ani.jkcoxson.com"), "{err}");
-        assert!(err.contains("muxdrome connect"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn walk_urls_does_not_failover_on_password_errors() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let mut calls = 0usize;
+        let err = walk_anisette_urls(&urls, |_, _| {
+            calls += 1;
+            async { Err::<(), String>(crate::errors::PASSWORD_REJECTED.to_string()) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(err, crate::errors::PASSWORD_REJECTED);
+    }
+
+    #[tokio::test]
+    async fn walk_urls_exhausted_lists_tried_servers() {
+        let urls = vec![
+            "https://ani.iloader.app".into(),
+            "https://new.ani.sidestore.io".into(),
+        ];
+        let err = walk_anisette_urls(&urls, |_, _| async {
+            Err::<(), String>(crate::errors::IDENTITY_MISMATCH.to_string())
+        })
+        .await
+        .unwrap_err();
+        assert!(err.starts_with("Could not connect using any Anisette server"), "{err}");
+        assert!(err.contains("https://ani.iloader.app"), "{err}");
+        assert!(err.contains("https://new.ani.sidestore.io"), "{err}");
+        assert!(!looks_like_password_rejection(&err), "{err}");
     }
 
     #[tokio::test]

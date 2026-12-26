@@ -187,13 +187,14 @@ OFF 主屏点开关，或点底栏账号入口，进入连接向导。
 - 错密时留在登录页，按钮恢复为 **LOGIN**，显示固定文案，可再输入。Anisette 不可用时留在 Anisette 页，显示固定文案，可改 URL 后再 Continue。
 - 登录页点 **Back** 回到 OFF。无 Register account，无 Forgot password。Sign 过程中因钥匙串密码被拒而进入的登录页，Back 回到密码被拒提示页；登录成功后回到当前包预览。
 - 密码成功后写入钥匙串。页面只说明这一点，不放 Remember password。
-- 若配置缺少 Anisette URL，LOGIN 之后进入 Anisette 页，写回 `config.toml` 的非秘密字段。Sign 时若缺少 Anisette URL，也进入这一页；点 **Continue** 后回到当前包预览，再点 Sign。这一路上的 **Back** 回到当前包预览。
-- Anisette 页给出与 CLI 相同的备选地址，点一项就把完整 URL 填进输入框。用户仍可改，再点 **Continue**。这一页显示时，对全部 Suggested URL 做与 Continue 相同的 `/v3/client_info` 预检。预检进行中，每一项右侧显示旋转加载图标。预检通过的右侧换成 ✅，不通的换成 ❌。点 **Continue** 后，按钮保留 Continue，左侧出现旋转加载图标，探测结束前不可再点。探测失败后图标消失，可改 URL 后再 Continue。备选顺序与 `suggested_anisette_urls()` 一致：
-  1. `https://mac-ani.jkcoxson.com`
-  2. `https://ani.iloader.app`
+- 若配置缺少上次成功的 Anisette URL，LOGIN 之后进入 Anisette 页，用来添加自定义备选，不是点选内置服务器。Sign 时若缺少 URL，也进入这一页；点 **Continue** 后回到当前包预览，再点 Sign。这一路上的 **Back** 回到当前包预览。
+- Anisette 页列出内置 Suggested（只展示 + `/v3/client_info` 预检对勾，不可点选）。URL 框用来加自己的服务器：点 **Add** 探测通过后出现在 Suggested 上面，可删。**Continue** 不要求填写；无自定义也走内置列表。预检进行中，每一项右侧显示旋转加载图标。预检通过的右侧换成 ✅，不通的换成 ❌。点 **Continue** 后，按钮保留 Continue，左侧出现旋转加载图标，直到 worker 收下 extras。备选顺序与 `suggested_anisette_urls()` 一致：
+  1. `https://ani.iloader.app`
+  2. `https://new.ani.sidestore.io`
   3. `https://ani3.stikstore.app`
-  4. `https://new.ani.sidestore.io`
-- 设置页改 Anisette URL 时用同一组备选项，同样一键填入。
+  4. `https://mac-ani.jkcoxson.com`
+- 连接过程中按 `anisette_url` → 用户 extras → 内置 Suggested 自动换下一个；成功的地址写回 `anisette_url`。GUI 保持 Connecting…，不另开选择页。
+- 设置页改 Anisette 时同样是添加备选，不是点选 Suggested。
 - 需要 2FA 时进入验证码页：Submit / Resend / Cancel。三个按钮沉底显示在窗口底部同一行，位于版本号上方。这一页不放 Back。点 **Cancel** 就是返回：登录流程回到登录页，并保留已填 Apple ID；Sign 过程中的 2FA 回到签名前的预览。
 - 默认 2FA 页不列出换方式，也不显示 `Need another way`。
 - 验证码错误时仍停在 2FA 页，显示固定文案，可再输入或 Resend。

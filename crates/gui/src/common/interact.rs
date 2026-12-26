@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use anyhow::{anyhow, Result};
 use muxdrome_core::{
-    normalize_anisette_url, suggested_anisette_urls, two_factor_wait_message,
+    suggested_anisette_urls, two_factor_wait_message,
     DevelopmentCertificate, Interact, Report, TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
 
@@ -31,6 +31,7 @@ pub enum Prompt {
     Anisette {
         current: Option<String>,
         suggestions: Vec<String>,
+        extras: Vec<String>,
     },
     Password {
         email: String,
@@ -323,22 +324,18 @@ impl Interact for GuiBridge {
         &self,
         configured: Option<&str>,
         suggestions: &[&str],
+        extras: &[String],
     ) -> Result<String> {
         let suggestions = if suggestions.is_empty() {
             suggested_anisette_urls()
         } else {
             suggestions
         };
-        loop {
-            let entered = self.wait_text(Prompt::Anisette {
-                current: configured.map(str::to_string),
-                suggestions: suggestions.iter().map(|url| (*url).to_string()).collect(),
-            })?;
-            match normalize_anisette_url(&entered) {
-                Ok(url) => return Ok(url),
-                Err(err) => self.report_error(&err.to_string()),
-            }
-        }
+        self.wait_text(Prompt::Anisette {
+            current: configured.map(str::to_string),
+            suggestions: suggestions.iter().map(|url| (*url).to_string()).collect(),
+            extras: extras.to_vec(),
+        })
     }
 }
 
